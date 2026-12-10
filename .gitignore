@@ -12,3 +12,13 @@ cache/
 
 .DS_Store
 node_modules/
+
+# Secrets: never commit (added in the 2026-12-10 security sweep)
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.sample
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
