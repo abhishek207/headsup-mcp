@@ -60,6 +60,9 @@ export async function play(file, signal) {
   await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", PS_PLAY], { windowsHide: true, timeout: 60_000, signal, env: { ...process.env, HEADS_UP_FILE: file } });
 }
 
+// No one-process player for streamed lines yet: they play as files (see core.mjs).
+export const playStream = () => null;
+
 export function openUrl(url) {
   spawn("rundll32", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => {}).unref();
 }

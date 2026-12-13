@@ -75,6 +75,9 @@ export async function play(file, signal) {
   throw new Error(failed ?? "no audio player found (install pipewire-bin, pulseaudio-utils or ffmpeg)");
 }
 
+// No one-process player for streamed lines yet: they play as files (see core.mjs).
+export const playStream = () => null;
+
 export function openUrl(url) {
   spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 }

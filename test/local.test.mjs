@@ -209,6 +209,49 @@ test("local voice: a long line starts playing after its first sentence, then is 
     assert.equal(short.live, true);
   }));
 
+test("streamed pieces: raw samples in and out of WAV, other formats refused", async () => {
+  const { pcmOf, pcmSeconds, silence, wavOf } = await import("../tts.mjs");
+  const pcm = Buffer.alloc(44100 * 2, 7);
+  assert.deepEqual(pcmOf(wavOf(pcm)), pcm);
+  assert.equal(pcmSeconds(pcm), 1);
+  assert.equal(silence(600).length, 2 * 26460);
+  const other = wavOf(pcm);
+  other.writeUInt32LE(24000, 24); // 24 kHz: not what the player streams
+  assert.equal(pcmOf(other), null);
+  assert.equal(pcmOf(Buffer.from("not a wav")), null);
+});
+
+// What a streamed line plays when: [ms after the start, piece] for each push.
+async function streamTimes(ms, msg) {
+  process.env.HEADS_UP_FAKE_TTS_MS = String(ms);
+  try {
+    const c = normalize({ ...optedIn, custom_voices: [{ provider: "local", provider_id: "am_michael" }], voice: "local-am_michael" });
+    const t0 = Date.now();
+    const got = [];
+    const stream = { used: false, push: (x) => got.push([Date.now() - t0, x]), end() {} };
+    const p = await prepare("local-am_michael", "input", { message: msg, stream }, c);
+    await p.done;
+    return { got, total: Date.now() - t0 };
+  } finally {
+    delete process.env.HEADS_UP_FAKE_TTS_MS;
+  }
+}
+
+test("local voice: on a slow computer a long line waits until the rest will be ready in time", needsFfmpeg, () =>
+  withTts(async () => {
+    const msg = "This line is long enough to need streaming. It has four sentences, each of them about the same length. The voice is slow today because the computer is busy. So it should wait before it starts, and then never pause.";
+    // Fake speech lasts 25 ms a character. At 4 ms a character to make, the line is ready far
+    // ahead of the voice: it starts right after the first sentences.
+    const fast = await streamTimes(4, msg);
+    assert.ok(fast.got[0][0] < fast.total * 0.6, `starts early when there's time (${fast.got[0][0]} of ${fast.total} ms)`);
+    // At 40 ms a character, making it is slower than saying it: it holds everything back
+    // until the line is (almost) made, rather than stopping between sentences.
+    const slow = await streamTimes(40, msg.replace("today", "this afternoon")); // a new line: the first one is cached now
+    assert.ok(slow.got[0][0] > slow.total * 0.7, `waits when the computer is slow (${slow.got[0][0]} of ${slow.total} ms)`);
+    const pieces = slow.got.filter(([, x]) => typeof x === "string");
+    assert.equal(pieces.length, 1 + (await import("../speech.mjs")).sentences(msg).length, "every piece still arrives");
+  }));
+
 test("local voice: Claude can say much more than with a paid voice", () => {
   const c = normalize({ ...quiet, live: { enabled: true, max_chars: 160 }, custom_voices: [{ provider: "local", provider_id: "am_michael" }], voice: "local-am_michael" });
   assert.equal(c.local.max_chars, 1000);

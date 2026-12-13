@@ -2,7 +2,7 @@
 // device, the Swift call detector (tools/media-in-use.swift), the Focus files, ioreg for
 // idle time, the router's MAC for locations and the Keychain for provider keys.
 
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,37 @@ export const extraPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebr
 // signal: an AbortSignal that stops the clip mid-sentence (Stop, or a call starting).
 export const play = (file, signal) => run("afplay", [file], { signal });
 export const openUrl = (url) => execFileSync("open", [url]);
+
+// One player for a whole streamed line: ffmpeg playing raw samples (16-bit mono, 44.1 kHz)
+// from its stdin through Core Audio, so sentences follow each other with no gap. afplay
+// per sentence cost about 0.8 s of start-up between them. Returns { write(pcm), end() }
+// (end resolves when the last sample has played), or null if this ffmpeg has no
+// AudioToolbox output; the caller then plays files one by one.
+let toolbox = null;
+const canStream = () =>
+  (toolbox ??= (() => {
+    try {
+      return /\baudiotoolbox\b/.test(execFileSync("ffmpeg", ["-hide_banner", "-devices"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }));
+    } catch {
+      return false;
+    }
+  })());
+export function playStream(signal) {
+  if (process.env.HEADS_UP_NO_STREAM === "1" || !canStream()) return null; // tests: never play for real
+  const args = ["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", "44100", "-ac", "1", "-i", "pipe:0", "-f", "audiotoolbox", "-"];
+  const p = spawn("ffmpeg", args, { stdio: ["pipe", "ignore", "ignore"], signal, killSignal: "SIGKILL" }); // SIGTERM would let it finish what it holds
+  let failed = false;
+  const closed = new Promise((ok) => p.on("close", (code) => ((failed = code !== 0), ok())));
+  p.on("error", () => (failed = true));
+  p.stdin.on("error", () => (failed = true));
+  return {
+    get failed() {
+      return failed;
+    },
+    write: (pcm) => !failed && p.stdin.write(pcm),
+    end: () => (p.stdin.end(), closed),
+  };
+}
 // A Mac always has an output device; afplay plays even with no one logged in at the screen.
 export const audioReady = () => true;
 

@@ -12,6 +12,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { ROOT, STATUSES, TEMPLATES, agentInstructions, alert, detectorProblems, loadConfig, maxChars, projectFor, sessionTitle, textFor } from "./core.mjs";
 import { voiceInfo } from "./speech.mjs";
+import { words } from "./platform/index.mjs";
 
 const config = loadConfig();
 const LOCAL = voiceInfo(config.voice, config)?.provider === "local"; // free, so Claude can say as much as it needs
@@ -46,7 +47,7 @@ const TOOL = {
           `(e.g. "The migration ran, but two tables need your review. Should I roll back or keep going?"). ` +
           `Plain sentences in first person, at most ${maxChars(config.voice, config)} characters (the user's setting): use that room to say ` +
           `exactly what you need, such as which review, which decision and its options, or which input. ` +
-          (LOCAL ? `The user's voice runs on their Mac at no cost, so write the full script you want them to hear; it starts playing a few seconds after it's ready. ` : "") +
+          (LOCAL ? `The user's voice runs on their ${words.machine} at no cost, so write the full script you want them to hear; it starts playing a few seconds after it's ready. ` : "") +
           `No code, paths, links or ` +
           `secrets, because it may go to the user's text-to-speech provider. Still pick the closest status: if the line can't be ` +
           `recorded, the status's line plays instead.`,
@@ -154,7 +155,7 @@ async function handle(msg) {
       return {
         protocolVersion: msg.params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "heads-up", version: "1.7.0" },
+        serverInfo: { name: "heads-up", version: "1.7.1" },
         // Claude Code puts server instructions in the agent's system prompt.
         ...(USER_NOTE && { instructions: USER_NOTE }),
       };

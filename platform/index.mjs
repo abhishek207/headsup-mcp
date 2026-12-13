@@ -5,6 +5,7 @@
 //   words                  what the OS calls things ({ machine: "Mac", focus: "Focus", keyStore: "Keychain", ... })
 //   chimes, extraPath      candidate chime files; directories to add to PATH for MCP and hook processes
 //   play(file, signal?)    play one file to the end; aborting the signal stops it at once
+//   playStream(signal)     a player fed raw samples as they're made ({ write, end, failed }), or null
 //   audioReady()           false where no sound can reach anyone (SSH, containers)
 //   getVolume(), setVolume(vol, muted?), outputDevice()
 //   mediaInUse()           { mic, camera } or null; callsReady(), callsSetup
@@ -21,6 +22,7 @@ export const {
   chimes,
   extraPath,
   play,
+  playStream,
   audioReady,
   getVolume,
   setVolume,
