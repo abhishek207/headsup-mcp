@@ -6,10 +6,11 @@
 // never returned to the page. The free local voice (local.mjs) needs no key.
 // HEADS_UP_FAKE_TTS=1 (tests) returns a short generated tone instead of calling a provider.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { promisify } from "node:util";
 import { LOCAL_VOICES, localReady, speakLocal, speakLocalParts } from "./local.mjs";
 import { DATA, ROOT } from "./paths.mjs";
 import { extraPath, secretDelete, secretRead, secretSave, words } from "./platform/index.mjs";
@@ -225,31 +226,77 @@ export function cachedSegment(segDir, key) {
 // speech compressor first brings the peaks in, so the limiter has almost nothing to do.
 export const LOCAL_FX = "acompressor=threshold=-34dB:ratio=4:attack=3:release=60:knee=4,";
 
-export function joinClips(greetFile, msgFile, out, { local = false } = {}) {
+const joinArgs = (greetFile, msgFile, out, local) => {
   const trim = "silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse";
   const fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono";
-  execFileSync("ffmpeg", [
+  return [
     "-y", "-loglevel", "error",
     "-i", greetFile, "-i", msgFile,
     "-filter_complex",
     `[0:a]${fmt},${trim}[g];[1:a]${fmt},${trim}[m];anullsrc=r=44100:cl=mono,atrim=0:${PAUSE_S}[p];[g][p][m]concat=n=3:v=0:a=1,${local ? LOCAL_FX : ""}loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.15[o]`,
     "-map", "[o]", "-ar", "44100", "-ac", "1", "-b:a", "128k", out,
-  ], { windowsHide: true });
+  ];
+};
+export function joinClips(greetFile, msgFile, out, { local = false } = {}) {
+  execFileSync("ffmpeg", joinArgs(greetFile, msgFile, out, local), { windowsHide: true });
 }
+
+// The streaming path runs ffmpeg without blocking: a synchronous call there froze the
+// player between sentences (the next piece couldn't start until ffmpeg finished).
+const ffmpegAsync = promisify(execFile);
+const ffmpeg = (args) => ffmpegAsync("ffmpeg", args, { windowsHide: true });
+export const joinClipsAsync = (greetFile, msgFile, out, { local = false } = {}) => ffmpeg(joinArgs(greetFile, msgFile, out, local));
 
 export const PAUSE_MS = PAUSE_S * 1000;
 
-// One piece of a streamed line, at the same loudness as a finished clip (WAV).
-export function levelClip(file, out) {
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", file, "-af", `aresample=44100,${LOCAL_FX}loudnorm=I=-16:TP=-1.5:LRA=11`, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out]);
-}
+// One piece of a streamed line, at the same loudness as a finished clip: WAV, 16-bit mono
+// at 44.1 kHz (the format the player streams, see pcmOf).
+export const levelClip = (file, out) =>
+  ffmpeg(["-y", "-loglevel", "error", "-i", file, "-af", `aresample=44100,${LOCAL_FX}loudnorm=I=-16:TP=-1.5:LRA=11`, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out]);
 
 // Pieces of one recording back to back, as WAV (a streamed line's sentences).
 export function concatClips(files, out) {
   const inputs = files.flatMap((f) => ["-i", f]);
   const labels = files.map((_, i) => `[${i}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono[a${i}]`).join(";");
   const filter = `${labels};${files.map((_, i) => `[a${i}]`).join("")}concat=n=${files.length}:v=0:a=1[o]`;
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...inputs, "-filter_complex", filter, "-map", "[o]", "-c:a", "pcm_s16le", out]);
+  return ffmpeg(["-y", "-loglevel", "error", ...inputs, "-filter_complex", filter, "-map", "[o]", "-c:a", "pcm_s16le", out]);
+}
+
+// Streamed pieces as raw audio: 16-bit mono samples at 44.1 kHz, so pieces and pauses can
+// go to one player back to back with no gap between them.
+export const PCM_RATE = 44100;
+export const pcmSeconds = (pcm) => pcm.length / (2 * PCM_RATE);
+export const silence = (ms) => Buffer.alloc(2 * Math.round((PCM_RATE * ms) / 1000));
+// The samples of a WAV in that format, or null for anything else.
+export function pcmOf(wav) {
+  if (wav.length < 12 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") return null;
+  let fmt = null;
+  for (let at = 12; at + 8 <= wav.length; ) {
+    const id = wav.toString("ascii", at, at + 4);
+    const size = wav.readUInt32LE(at + 4);
+    const body = at + 8;
+    if (id === "fmt ") fmt = { tag: wav.readUInt16LE(body), channels: wav.readUInt16LE(body + 2), rate: wav.readUInt32LE(body + 4), bits: wav.readUInt16LE(body + 14) };
+    if (id === "data") return fmt && fmt.tag === 1 && fmt.channels === 1 && fmt.rate === PCM_RATE && fmt.bits === 16 ? wav.subarray(body, Math.min(wav.length, body + size)) : null;
+    at = body + size + (size % 2);
+  }
+  return null;
+}
+// Samples in that format as a WAV file.
+export function wavOf(pcm) {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0, "ascii");
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write("WAVEfmt ", 8, "ascii");
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(PCM_RATE, 24);
+  h.writeUInt32LE(2 * PCM_RATE, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write("data", 36, "ascii");
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
 }
 
 // Several pieces in a local voice from one model load, each handed to onPart(file, i) as
@@ -259,10 +306,13 @@ export async function localParts(voiceId, texts, speed, onPart) {
   const dir = join(STREAM_DIR, `fake-${process.pid}-${Date.now()}`);
   mkdirSync(dir, { recursive: true });
   const files = [];
+  // HEADS_UP_FAKE_TTS_MS: milliseconds per character, to test a slow (busy) computer.
+  const slow = Number(process.env.HEADS_UP_FAKE_TTS_MS) || 0;
   for (const [i, t] of texts.entries()) {
+    if (slow) await new Promise((r) => setTimeout(r, slow * t.length));
     files.push(join(dir, `${i}.wav`));
     writeFileSync(files[i], tone(0.2 + t.length / 40));
-    onPart(files[i], i);
+    onPart(files[i], i, (slow * t.length) / 1000);
   }
   return { files, dir };
 }

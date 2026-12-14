@@ -329,7 +329,8 @@ export async function speakLocal(voiceId, text, speed = 1) {
 }
 
 // Speaks several pieces (a script's sentences) in one child process, so the model loads
-// once, calling onPart(file, i) as each WAV is ready: a long script can start playing
+// once, calling onPart(file, i, seconds) as each WAV is ready (seconds: what making that
+// piece took, model load left out, so the player can tell how far ahead it must buffer): a long script can start playing
 // after its first sentence. Resolves to { files, dir, stats }; the caller removes dir.
 export async function speakLocalParts(voiceId, texts, speed = 1, onPart = () => {}) {
   const v = LOCAL_VOICES.find((x) => x.id === voiceId);
@@ -360,6 +361,7 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
         let err = "";
         let buf = "";
         let memory = null;
+        let last = start; // when the model finished loading, then each piece: what each sentence took
         p.stdout.on("data", (d) => {
           buf += d;
           let nl;
@@ -368,7 +370,10 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
             buf = buf.slice(nl + 1);
             try {
               const m = JSON.parse(line);
-              if (Number.isInteger(m.part) && outs[m.part]) onPart(outs[m.part], m.part);
+              const now = Date.now();
+              if (m.loaded) last = now;
+              if (Number.isInteger(m.part) && outs[m.part]) onPart(outs[m.part], m.part, (now - last) / 1000);
+              if (Number.isInteger(m.part)) last = now;
               if (m.memory) memory = Number(m.memory) || null;
             } catch {
               // not ours
@@ -403,6 +408,7 @@ function speakMain() {
   };
   const tts = sherpa.createOfflineTts({ model: { kokoro, numThreads: THREADS, provider: "cpu", debug: 0 }, maxNumSentences: 1 });
   const speed = Math.min(1.5, Math.max(0.7, Number(job.speed) || 1));
+  process.stdout.write(JSON.stringify({ loaded: true }) + "\n"); // pieces are timed from here
   for (const [i, text] of job.texts.entries()) {
     if (job.parent && process.ppid !== job.parent) process.exit(1); // nobody left to play it
     const audio = sherpa.offlineTtsGenerate(tts, { text, sid: job.sid, speed });

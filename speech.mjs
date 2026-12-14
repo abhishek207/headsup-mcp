@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DATA } from "./paths.mjs";
-import { PAUSE_MS, PROVIDERS, PROVIDER_NAMES, VOICES, cachedSegment, concatClips, extractGreeting, extractMessage, hasKey, joinClips, levelClip, localParts, segKey, synth } from "./tts.mjs";
+import { PAUSE_MS, PROVIDERS, PROVIDER_NAMES, VOICES, cachedSegment, concatClips, extractGreeting, extractMessage, hasKey, joinClips, joinClipsAsync, levelClip, localParts, pcmOf, pcmSeconds, segKey, synth } from "./tts.mjs";
 
 const SEGMENTS = join(DATA, "segments");
 const CLIPS = join(DATA, "cache", "clips");
@@ -185,11 +185,19 @@ export const streamable = (voice, c, o) =>
   voiceInfo(voice, c)?.provider === "local" && !composed(voice, o, c) && hasKey("local") && sentences(o.text).length > 1;
 
 const STREAM = join(DATA, "cache", "stream");
+// How far ahead a streamed line buffers before it starts: what the rest should take to make,
+// at the pace of the sentences so far, times SAFETY, plus a little for each piece's leveling.
+const SAFETY = 1.3;
+const LEVEL_S = 0.15;
+const MIN_PACE_CHARS = 20;
+
 // Like compose, for a long line in the local voice: the model makes it sentence by sentence
-// and push() gets each piece as soon as it's ready (WAVs at clip loudness, with the 0.6 s
-// pause as a number of ms), so playback starts after the first sentence instead of the last.
-// Resolves to the finished clip, cached like any other. The pieces stay until the next
-// stream, ten minutes on, since they may still be playing.
+// and push() gets each piece (WAVs at clip loudness, and the 0.6 s pause as a number of ms).
+// Playback starts as soon as what's made will last until the rest is ready, judged by how
+// fast this computer is making the sentences right now: on an idle Mac that's after the
+// first sentence or two, on a busy one later, but either way the sentences then follow each
+// other without a pause. Resolves to the finished clip, cached like any other. The pieces
+// stay until the next stream, ten minutes on, since they may still be playing.
 export async function composeStream(voice, c, o, push) {
   const speed = speedOf(voice, c);
   const info = voiceInfo(voice, c);
@@ -204,29 +212,70 @@ export async function composeStream(voice, c, o, push) {
   }
   const tmp = join(STREAM, `play-${process.pid}-${Date.now()}`);
   mkdirSync(tmp, { recursive: true });
-  let n = 0;
-  const send = (file) => {
-    const f = join(tmp, `${n++}.wav`);
-    levelClip(file, f);
-    push(f);
-  };
   const greetHit = cachedSegment(dir, greetKey);
-  if (greetHit) (send(greetHit), push(PAUSE_MS));
   const texts = [...(greetHit ? [] : [o.greet]), ...sentences(o.text)];
-  const { files, dir: made } = await localParts(info.provider_id, texts, speed, (file, i) => {
-    send(file);
-    if (!greetHit && i === 0) push(PAUSE_MS);
-  });
+
+  // Pieces wait in held until enough is made; from then on they go straight to push().
+  const held = [];
+  let ahead = 0; // seconds of audio held
+  let flowing = false;
+  let pace = 0; // seconds to make one character, from the slower of the last two sentences
+  let recent = [];
+  let leveled = 0; // texts leveled and ready
+  const release = () => {
+    flowing = true;
+    for (const x of held.splice(0)) push(x);
+  };
+  const add = (x, seconds) => {
+    if (flowing) return push(x);
+    held.push(x);
+    ahead += seconds;
+  };
+  const enough = () => {
+    const left = texts.slice(leveled);
+    const need = left.reduce((n, t) => n + t.length, 0) * pace * SAFETY + left.length * LEVEL_S;
+    return recent.length > 0 && ahead >= need; // not before the first sentence says how fast this is
+  };
+  let n = 0;
+  let chain = Promise.resolve();
+  // Level in order without blocking: the player keeps going while ffmpeg works.
+  const send = (file, then = () => {}) => {
+    const f = join(tmp, `${n++}.wav`);
+    chain = chain.then(async () => {
+      await levelClip(file, f);
+      const pcm = pcmOf(readFileSync(f));
+      add(f, pcm ? pcmSeconds(pcm) : 0);
+      then();
+      if (!flowing && enough()) release();
+    });
+  };
+  if (greetHit) send(greetHit, () => add(PAUSE_MS, PAUSE_MS / 1000));
+  let made;
+  try {
+    made = await localParts(info.provider_id, texts, speed, (file, i, seconds) => {
+      // A short piece (the greeting) is mostly fixed cost, so it says little about the pace.
+      if (texts[i].length >= MIN_PACE_CHARS) recent = [...recent.slice(-1), seconds / texts[i].length];
+      pace = Math.max(0, ...recent);
+      send(file, () => {
+        leveled = i + 1;
+        if (!greetHit && i === 0) add(PAUSE_MS, PAUSE_MS / 1000);
+      });
+    });
+    await chain;
+  } finally {
+    release(); // whatever was made plays, even if the rest failed
+  }
+  const { files, dir: madeDir } = made;
   try {
     mkdirSync(dir, { recursive: true });
     const greetSeg = greetHit ?? join(dir, `${greetKey}.wav`);
     if (!greetHit) renameSync(files[0], greetSeg);
     const msgSeg = join(dir, `${msgKey}.wav`);
-    concatClips(files.slice(greetHit ? 0 : 1), msgSeg);
+    await concatClips(files.slice(greetHit ? 0 : 1), msgSeg);
     mkdirSync(dirname(out), { recursive: true });
-    joinClips(greetSeg, msgSeg, out, { local: true });
+    await joinClipsAsync(greetSeg, msgSeg, out, { local: true });
   } finally {
-    rmSync(made, { recursive: true, force: true });
+    rmSync(madeDir, { recursive: true, force: true });
   }
   if (o.msgId === "live") {
     prune(dir, "live-");

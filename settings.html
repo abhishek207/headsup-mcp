@@ -661,7 +661,7 @@
 
     <section>
       <h2>Volume</h2>
-      <p class="lede">If your <span data-word="machine">Mac</span> is muted or quiet, an alert briefly turns it up, then puts it back. It never goes past the max.</p>
+      <p class="lede">If your <span data-word="machine">Mac</span> is muted or quiet, an alert briefly turns it up, then puts it back. It never turns it up past the max.</p>
       <div class="group">
         <div class="row">
           <div class="text"><div class="title">Adjust volume for alerts</div><div class="desc">Off plays at whatever volume your <span data-word="machine">Mac</span> is set to.</div></div>
@@ -949,7 +949,7 @@ function render() {
 
   const vol = (dev, name) => `
     <h3>${name}</h3>
-    <div class="group">${[["target", "Alert volume", "Used when your " + S.words.machine + " is muted or below " + c.volume[dev].floor + "%."], ["cap", "Max", "Never louder than this. Hard limit " + S.hardCap[dev] + "%."]].map(([f, t, d]) => `
+    <div class="group">${[["target", "Alert volume", "Used when your " + S.words.machine + " is muted or below " + c.volume[dev].floor + "%."], ["cap", "Max", (dev === "headphones" ? "Never louder than this: a louder setting is turned down while the alert plays." : "Never turned up past this. A louder setting of your own is left as it is.") + " Hard limit " + S.hardCap[dev] + "%."]].map(([f, t, d]) => `
       <div class="row">
         <div class="text"><div class="title">${t}</div><div class="desc">${d}</div></div>
         <div class="controls"><input type="range" min="5" max="${S.hardCap[dev]}" value="${c.volume[dev][f]}" data-k="volume.${dev}.${f}" aria-label="${name} ${t}"><span class="val">${c.volume[dev][f]}%</span></div>
