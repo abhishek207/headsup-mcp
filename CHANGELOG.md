@@ -4,6 +4,8 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 
 ## Unreleased
 
+- Use `headsup config` to inspect, edit and check settings. Broken files fall back to the last good settings, and simultaneous CLI changes stay intact.
+
 - Alerts say where they come from (thread, channel, project or folder), what you need to do, and why. Pick Short, Brief or Detailed on the settings page (`say.detail`), and whether the place is spoken (`say.place`).
 - Permission prompts and long turns say what is being asked, in the free local voice with live lines on.
 - Long lines in the local voice start much sooner: the first words play while the rest is recorded.

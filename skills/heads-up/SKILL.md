@@ -25,3 +25,5 @@ Short speaks the place and ask. Brief adds the reason. Detailed also includes us
 Keep code, paths, links, IDs, personal names and secrets out of the spoken fields. They may go to the user's voice provider. The separate `folder` field is only for project lookup when you worked elsewhere.
 
 If the tool says the alert was skipped or used its built-in line, carry on without retrying.
+
+For settings changes, use [the config command](../../README.md#settings) first, and run `headsup config check` after any hand edit.

@@ -12,203 +12,19 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DATA, ROOT, claudeAppData } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
-import { MAC } from "./platform/common.mjs";
-import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo, withoutKeys } from "./speech.mjs";
-import { LOCAL_VOICES } from "./local.mjs";
+import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo } from "./speech.mjs";
 import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
 import { SAY_LEVELS, sayLine } from "./say.mjs";
-import { VOICE_PROVIDERS, cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
+import { cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
+
+import { FALLBACK_VOICE, GREETING, STATUSES, TEMPLATES, builtinVoices, loadConfig } from "./config.mjs";
 
 export { DATA, ROOT, HEADPHONE_TUNINGS, SAY_LEVELS };
+export { AGENT_INSTRUCTIONS_MAX, HARD_CAP, DEFAULTS, GREETING, STATUSES, TEMPLATES, builtinVoices, configProblem, libraryVoiceId, loadConfig, normalize, saveConfig, updateConfig } from "./config.mjs";
 export const { words: PLATFORM_WORDS, getVolume, outputDevice, currentNetworks, idleSeconds, mediaInUse, focusReadable, activeFocus } = platform;
-const CONFIG = join(DATA, "config.json");
 const STATE = join(DATA, "state.json");
 const VOICES = join(ROOT, "voices");
 const chime = () => platform.chimes.find(existsSync) ?? null;
-const FALLBACK_VOICE = "american-male";
-
-const { greeting, templates } = JSON.parse(readFileSync(join(ROOT, "templates.json"), "utf8"));
-export const TEMPLATES = templates;
-export const GREETING = greeting;
-export const STATUSES = Object.fromEntries(templates.map((t) => [t.id, `${greeting} ${t.text}`]));
-
-// Ceilings no config value can exceed (ear safety, AirPods especially).
-export const HARD_CAP = { speakers: 90, headphones: 50 };
-
-export const DEFAULTS = {
-  enabled: true,
-  voice: FALLBACK_VOICE,
-  muted_until: null,
-  location_lock: false,
-  locations: [],
-  statuses: Object.fromEntries(Object.keys(STATUSES).map((s) => [s, true])),
-  quiet_hours: { enabled: false, start: "23:00", end: "08:00" },
-  cooldown_seconds: 20,
-  max_per_hour: 20,
-  chime: true,
-  // Speak only after this long without keyboard or mouse input. Off by default: with several
-  // sessions open you're usually typing in another one when this one needs you.
-  away: { enabled: false, idle_seconds: 60 },
-  // Stay silent while a mic or camera is in use (calls) or a Focus is on.
-  calls: { mic: true, camera: true, focus: true },
-  // "Hello from <project>." instead of "Hello." Opt-in: needs the user's own TTS key or the local voice.
-  project_names: { enabled: false, aliases: {}, muted: [] },
-  // Claude Code hooks (hook.mjs): alerts that don't depend on Claude remembering.
-  hooks: { permission: true, long_turn: true, long_turn_seconds: 120, idle_reminder: false },
-  volume: {
-    auto: true,
-    speakers: { floor: 50, target: 65, cap: 80 },
-    headphones: { floor: 15, target: 25, cap: 35 },
-  },
-  // Playback-time tone softening for earphones/headphones ("off" | "light" | "soft" | "softest").
-  sound: { headphones: "soft" },
-  // The user's own wording for an alert ({ review: "Your review is needed." }), recorded with their key.
-  wording: {},
-  // Voices added from the user's ElevenLabs account, Sarvam's speakers or the local voice (see normalize for the shape).
-  custom_voices: [],
-  // Claude's own lines (notify_user's message), spoken with the user's key or the local voice. Opt-in, like project names.
-  // daily_chars caps everything recorded automatically per paid provider per day (0 = nothing new).
-  live: { enabled: false, max_chars: 160, daily_chars: 1000, fast: false },
-  // How much a spoken line says (say.mjs), and whether it opens with the thread, channel, project or folder.
-  say: { detail: "brief", place: true },
-  // The local voice: speaking speed (1 = normal), and the longest line Claude may say with it.
-  // It's free, so the limit is only a guard against runaway text; live.max_chars is for paid voices.
-  local: { speed: 1, max_chars: 1000 },
-  // The user's own words on how agents should use the alerts (when to call, what to say).
-  // The MCP server hands them to every agent at session start; no agent files are written.
-  agent_instructions: "",
-};
-
-const LIMITS = { wording_chars: 120, custom_voices: 30, agent_instructions: 1500 };
-export const AGENT_INSTRUCTIONS_MAX = LIMITS.agent_instructions;
-const label = (s, n) => String(s ?? "").replace(/[^\p{L}\p{M}\p{N} .,'&()-]/gu, "").trim().slice(0, n);
-
-// The id a library voice gets in config and in DATA folders: "el-<voice id>", "sarvam-<speaker>",
-// "local-<Kokoro voice>".
-export const libraryVoiceId = (v) => `${{ sarvam: "sarvam", local: "local" }[v.provider] ?? "el"}-${v.provider_id}`;
-
-// Library voices: { id, provider, provider_id, name, accent, gender, fallback }. id is derived,
-// fallback is the built-in voice to use when this one can't be recorded (no key, budget).
-function cleanCustomVoices(list) {
-  const builtin = builtinVoices();
-  return (Array.isArray(list) ? list : [])
-    .filter((v) => VOICE_PROVIDERS.includes(v?.provider) && /^[A-Za-z0-9_-]{1,64}$/.test(v.provider_id ?? ""))
-    .filter((v) => v.provider !== "local" || LOCAL_VOICES.some((l) => l.id === v.provider_id))
-    .map((v) => ({
-      id: libraryVoiceId(v),
-      provider: v.provider,
-      provider_id: v.provider_id,
-      name: label(v.name, 40) || v.provider_id,
-      accent: label(v.accent, 30),
-      gender: label(v.gender, 20),
-      fallback: builtin.includes(v.fallback) ? v.fallback : FALLBACK_VOICE,
-    }))
-    .filter((v, i, all) => all.findIndex((x) => x.id === v.id) === i)
-    .slice(0, LIMITS.custom_voices);
-}
-
-const clamp = (n, lo, hi, fallback) => (Number.isFinite(Number(n)) ? Math.min(hi, Math.max(lo, Math.round(Number(n)))) : fallback);
-const isTime = (s) => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
-
-function cleanLimits(v = {}, d, hard) {
-  const cap = clamp(v.cap, 0, hard, d.cap);
-  const target = clamp(v.target, 0, cap, Math.min(d.target, cap));
-  const floor = clamp(v.floor, 0, target, Math.min(d.floor, target));
-  return { floor, target, cap };
-}
-
-// Merge anything (file contents, a form post) onto defaults and enforce limits.
-export function normalize(c = {}) {
-  const d = DEFAULTS;
-  const custom_voices = cleanCustomVoices(c.custom_voices);
-  const voices = [...builtinVoices(), ...custom_voices.map((v) => v.id)];
-  return {
-    enabled: c.enabled !== false,
-    voice: voices.includes(c.voice) ? c.voice : voices.includes(d.voice) ? d.voice : voices[0],
-    muted_until: c.muted_until && !Number.isNaN(Date.parse(c.muted_until)) ? new Date(c.muted_until).toISOString() : null,
-    location_lock: c.location_lock === true,
-    locations: (Array.isArray(c.locations) ? c.locations : [])
-      .filter((l) => MAC.test(l?.mac ?? ""))
-      .map((l) => ({ name: String(l.name || "Unnamed").slice(0, 40), mac: l.mac.toLowerCase() }))
-      .filter((l, i, all) => all.findIndex((x) => x.mac === l.mac) === i),
-    statuses: Object.fromEntries(Object.keys(STATUSES).map((s) => [s, c.statuses?.[s] !== false])),
-    quiet_hours: {
-      enabled: c.quiet_hours?.enabled === true,
-      start: isTime(c.quiet_hours?.start) ? c.quiet_hours.start : d.quiet_hours.start,
-      end: isTime(c.quiet_hours?.end) ? c.quiet_hours.end : d.quiet_hours.end,
-    },
-    cooldown_seconds: clamp(c.cooldown_seconds, 0, 3600, d.cooldown_seconds),
-    max_per_hour: clamp(c.max_per_hour, 1, 120, d.max_per_hour),
-    chime: c.chime !== false,
-    away: {
-      enabled: c.away?.enabled === true,
-      idle_seconds: clamp(c.away?.idle_seconds, 10, 3600, d.away.idle_seconds),
-    },
-    calls: {
-      mic: c.calls?.mic !== false,
-      camera: c.calls?.camera !== false,
-      focus: c.calls?.focus !== false,
-    },
-    project_names: {
-      enabled: c.project_names?.enabled === true,
-      aliases: Object.fromEntries(
-        Object.entries(c.project_names?.aliases ?? {})
-          .map(([k, v]) => [String(k).slice(0, 80), String(v).replace(/[^\p{L}\p{M}\p{N} .'&-]/gu, "").trim().slice(0, 40)])
-          .filter(([, v]) => v),
-      ),
-      muted: [...new Set((Array.isArray(c.project_names?.muted) ? c.project_names.muted : []).map((s) => String(s).slice(0, 80)))],
-    },
-    hooks: {
-      permission: c.hooks?.permission !== false,
-      long_turn: c.hooks?.long_turn !== false,
-      long_turn_seconds: clamp(c.hooks?.long_turn_seconds, 30, 7200, d.hooks.long_turn_seconds),
-      idle_reminder: c.hooks?.idle_reminder === true,
-    },
-    volume: {
-      auto: c.volume?.auto !== false,
-      speakers: cleanLimits(c.volume?.speakers, d.volume.speakers, HARD_CAP.speakers),
-      headphones: cleanLimits(c.volume?.headphones, d.volume.headphones, HARD_CAP.headphones),
-    },
-    sound: {
-      headphones: HEADPHONE_TUNINGS.includes(c.sound?.headphones) ? c.sound.headphones : d.sound.headphones,
-    },
-    wording: Object.fromEntries(
-      Object.entries(c.wording ?? {})
-        .filter(([id]) => Object.hasOwn(STATUSES, id))
-        .map(([id, t]) => [id, cleanMessage(t, LIMITS.wording_chars)])
-        .filter(([id, t]) => t && t !== TEMPLATES.find((x) => x.id === id).text),
-    ),
-    custom_voices,
-    live: {
-      enabled: c.live?.enabled === true,
-      max_chars: clamp(c.live?.max_chars, 40, 400, d.live.max_chars),
-      daily_chars: clamp(c.live?.daily_chars, 0, 20000, d.live.daily_chars),
-      fast: c.live?.fast === true,
-    },
-    say: {
-      detail: SAY_LEVELS.includes(c.say?.detail) ? c.say.detail : d.say.detail,
-      place: typeof c.say?.place === "boolean" ? c.say.place : d.say.place,
-    },
-    local: {
-      // 0.7 to 1.5 in steps of 0.05
-      speed: Number.isFinite(c.local?.speed) ? Math.min(1.5, Math.max(0.7, Math.round(c.local.speed * 20) / 20)) : d.local.speed,
-      max_chars: clamp(c.local?.max_chars, 40, 2000, d.local.max_chars),
-    },
-    agent_instructions: cleanInstructions(c.agent_instructions),
-  };
-}
-
-// Plain text, at most a few short paragraphs, with control characters and anything key-like taken out.
-function cleanInstructions(s) {
-  if (typeof s !== "string") return DEFAULTS.agent_instructions;
-  return withoutKeys(s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ""))
-    .replace(/[ \t]+$/gm, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    .slice(0, LIMITS.agent_instructions)
-    .trim();
-}
-
 // What the MCP server adds to its instructions and the tool description, so every agent reads the
 // user's instructions when a session starts. Empty when there are none.
 export const agentInstructions = (c) =>
@@ -231,28 +47,8 @@ function writeJson(path, data) {
   renameSync(tmp, path);
 }
 
-export function loadConfig() {
-  const c = normalize(readJson(CONFIG, {}));
-  if (!existsSync(CONFIG)) writeJson(CONFIG, c);
-  return c;
-}
-
-export function saveConfig(c) {
-  const clean = normalize(c);
-  writeJson(CONFIG, clean);
-  return clean;
-}
-
 // Every voice the user can pick: the built-in ones, then library voices they added.
 export const listVoices = (c = null) => [...builtinVoices(), ...(c?.custom_voices ?? []).map((v) => v.id)];
-
-export function builtinVoices() {
-  try {
-    return readdirSync(VOICES, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-  } catch {
-    return [];
-  }
-}
 
 export const findClip = (voice, status) =>
   ["mp3", "wav", "m4a", "aiff"].map((ext) => join(VOICES, voice, `${status}.${ext}`)).find(existsSync);
@@ -374,6 +170,7 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
 }
 
 // Only a number and a boolean ever reach the OS, even from a tampered lock file.
+const clamp = (n, lo, hi, fallback) => (Number.isFinite(Number(n)) ? Math.min(hi, Math.max(lo, Math.round(Number(n)))) : fallback);
 const setVolume = (vol, muted) => platform.setVolume(clamp(vol, 0, 100, 0), muted === undefined ? undefined : muted === true);
 
 // Returns the volume to use during the alert, or null to leave it alone.
@@ -790,7 +587,7 @@ function namesMadeToday() {
 }
 
 // The alert's words: the user's own wording if they changed it, else the built-in line.
-export const textFor = (status, c = loadConfig()) => c.wording[status] ?? TEMPLATES.find((t) => t.id === status)?.text;
+export const textFor = (status, c = loadConfig()) => Object.hasOwn(c.wording, status) ? c.wording[status] : TEMPLATES.find((t) => t.id === status)?.text;
 
 // The clip to play and the words in it: { file, line, live, note }. Tries what was asked for
 // first (Claude's own message, a project name, edited wording, a library voice), then the
@@ -811,7 +608,7 @@ export async function prepare(voice, status, { project = null, message = null, f
     if (free || nameRecorded(voice, project, c) || namesMadeToday() < MAX_NEW_NAMES_PER_DAY) greetings.push({ greet: projectGreeting(project, c), greetId: nameId(project) });
     else note = `the daily limit of ${MAX_NEW_NAMES_PER_DAY} new project names is reached`;
   }
-  greetings.push({ greet: greeting, greetId: "greeting", greetTrack: builtin });
+  greetings.push({ greet: GREETING, greetId: "greeting", greetTrack: builtin });
   const wording = textFor(status, c);
   const messages = [{ text: wording, msgId: status, msgTrack: wording === t.text ? builtin : null }];
   if (message && (c.live.enabled || force)) messages.unshift({ text: message, msgId: "live", fast: c.live.fast, live: true });
@@ -855,7 +652,7 @@ export async function prepare(voice, status, { project = null, message = null, f
 export function recordingCost(voice, c = loadConfig(), ids = Object.keys(STATUSES)) {
   const track = (id) => findClip(voice, id);
   const parts = ids.map((id) => ({ id, text: textFor(id, c), track: textFor(id, c) === TEMPLATES.find((t) => t.id === id).text ? track(id) : null }));
-  return costOf(voice, [{ id: "greeting", text: greeting, track: track(ids[0]) }, ...parts]);
+  return costOf(voice, [{ id: "greeting", text: GREETING, track: track(ids[0]) }, ...parts]);
 }
 
 // Records these alerts in a voice now (a page action, so no daily budget). Returns the
@@ -939,7 +736,7 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
       if (stopped) record({ status, source, app, voice: useVoice, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`));
-  const greet = namedGreeting ? projectGreeting(project, c) : greeting;
+  const greet = namedGreeting ? projectGreeting(project, c) : GREETING;
   const line = `${greet} ${said && (c.live.enabled || force) ? said : textFor(status, c)}`;
   return { ok: true, played: true, line, prepared, done: queue };
 }
