@@ -25,7 +25,7 @@ export const HEADPHONE_PRESETS = {
 };
 
 const TUNED_DIR = join(DATA, "cache", "tuned");
-const KEEP_TUNED = 200;
+const KEEP_TUNED = 30; // about 1 MB each
 
 // FFmpeg audio filter string for a headphone tuning strength, or null when off/unknown.
 // chime=true lowers the chime more and rolls off piercing bell highs (macOS Glass.aiff).
