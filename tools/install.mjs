@@ -23,7 +23,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, sep } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA, HELPER, ROOT, rememberRoot } from "../paths.mjs";
 import { has, which } from "../platform/common.mjs";
@@ -302,7 +302,7 @@ async function main() {
 // Whether a folder is on PATH (case-insensitive on Windows, trailing slashes ignored).
 export function onPath(dir, path = process.env.PATH ?? "", platform = process.platform) {
   const norm = (p) => (platform === "win32" ? p.toLowerCase() : p).replace(/[\\/]+$/, "");
-  return path.split(platform === "win32" ? ";" : delimiter).some((p) => p && norm(p) === norm(dir));
+  return path.split(platform === "win32" ? ";" : ":").some((p) => p && norm(p) === norm(dir));
 }
 
 function pathHint() {

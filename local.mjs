@@ -195,10 +195,14 @@ function download(url, out, onBytes) {
   });
 }
 
+// Windows' own tar. A plain "tar" in Git Bash is GNU tar, which can't unpack .tar.bz2 there
+// and reads the C: in a path as the name of another computer.
+export const TAR = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+
 function untar(file, dir) {
   mkdirSync(dir, { recursive: true });
   return new Promise((resolve, reject) => {
-    const p = spawn("tar", ["-xf", file, "-C", dir], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    const p = spawn(TAR, ["-xf", file, "-C", dir], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
     let err = "";
     p.stderr.on("data", (d) => (err += d));
     p.on("error", reject);
