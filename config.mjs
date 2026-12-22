@@ -1,6 +1,6 @@
 // Settings schema, compatibility with older sessions and atomic file updates.
 import { randomUUID } from "node:crypto";
-import * as fs from "node:fs";
+import { readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, ROOT } from "./paths.mjs";
 import { installedModel, LOCAL_VOICES } from "./local.mjs";
@@ -8,9 +8,9 @@ import { MAC } from "./platform/common.mjs";
 import { SAY_LEVELS } from "./say.mjs";
 import { HEADPHONE_TUNINGS } from "./sound.mjs";
 import { cleanMessage, withoutKeys } from "./speech.mjs";
+import { atomicWrite, jsonText, withFileLock } from "./storage.mjs";
 import { VOICE_PROVIDERS } from "./tts.mjs";
 
-const { readFileSync, readdirSync, renameSync, writeFileSync } = fs;
 const VOICES = join(ROOT, "voices");
 export const FALLBACK_VOICE = "american-male";
 
@@ -280,60 +280,9 @@ function toFile(raw, c) {
 export const CONFIG_PATH = join(DATA, "config.json");
 const GOOD = join(DATA, "config.last-good.json");
 const LOCK = join(DATA, "config.lock");
-const STALE_MS = 5000;
-const waitCell = new Int32Array(new SharedArrayBuffer(4));
 let problem = null;
 export const configProblem = () => problem;
 
-function lock(fn) {
-  const until = Date.now() + 1500;
-  const owner = join(LOCK, `${process.pid}-${randomUUID()}`);
-  for (;;) {
-    try {
-      fs.mkdirSync(LOCK);
-      try { writeFileSync(owner, ""); }
-      catch (e) { fs.rmdirSync(LOCK); throw e; }
-      break;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      try {
-        if (Date.now() - fs.statSync(LOCK).mtimeMs > STALE_MS) {
-          const [held] = readdirSync(LOCK);
-          let alive = false;
-          if (/^\d+-/.test(held ?? "")) {
-            try { process.kill(Number(held.split("-")[0]), 0); alive = true; }
-            catch (err) { alive = err.code !== "ESRCH"; }
-          }
-          if (!alive) {
-            if (held) fs.unlinkSync(join(LOCK, held));
-            fs.rmdirSync(LOCK);
-            continue;
-          }
-        }
-      } catch (err) {
-        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(err.code)) throw err;
-      }
-      if (Date.now() >= until) throw new Error("Settings are busy. Try again.");
-      Atomics.wait(waitCell, 0, 0, 15);
-    }
-  }
-  try { return fn(); }
-  finally {
-    fs.unlinkSync(owner);
-    fs.rmdirSync(LOCK);
-  }
-}
-
-function atomic(path, text) {
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
-    renameSync(tmp, path);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
-}
 function read(path) {
   try {
     const text = readFileSync(path, "utf8");
@@ -362,23 +311,22 @@ function current() {
   problem = { message: `${file.error ?? "Config is missing."} Using ${using}.`, using, kept };
   return { ...file, raw: good.raw ?? { enabled: false } };
 }
-const serialize = (file) => JSON.stringify(file, null, 2) + "\n";
 function backupText() {
   try { return readFileSync(GOOD, "utf8"); } catch { return undefined; }
 }
 function remember(text) {
-  try { atomic(GOOD, text); } catch { /* settings can still be read from a read-only folder */ }
+  try { atomicWrite(GOOD, text); } catch { /* settings can still be read from a read-only folder */ }
 }
 
 export function loadConfig() {
   let file = current();
   if (file.missing || (file.text !== undefined && file.text !== backupText())) {
     try {
-      lock(() => {
+      withFileLock(LOCK, () => {
         file = current();
         if (file.missing) {
-          file.text = serialize(toFile({}, normalize()));
-          atomic(CONFIG_PATH, file.text);
+          file.text = jsonText(toFile({}, normalize()));
+          atomicWrite(CONFIG_PATH, file.text);
         }
         if (file.text !== undefined && file.text !== backupText()) remember(file.text);
       });
@@ -389,26 +337,26 @@ export function loadConfig() {
 
 // The callback runs synchronously under the lock. It may edit or replace the config.
 export function updateConfig(fn) {
-  return lock(() => {
+  return withFileLock(LOCK, () => {
     const file = current();
     if (file.unreadable) throw new Error(file.error);
     const before = normalize(fromFile(file.raw));
     const edited = fn(before, { hasTheme: Object.hasOwn(file.raw, "theme") }) ?? before;
     if (!isObject(edited) || typeof edited.then === "function") throw new Error("Settings changes must return an object or edit the existing settings synchronously.");
     const after = normalize(edited);
-    const text = serialize(toFile(file.raw, after));
+    const text = jsonText(toFile(file.raw, after));
     let broken;
     if (file.error) {
       broken = join(DATA, `config.broken-${Date.now()}-${randomUUID()}.json`);
       renameSync(CONFIG_PATH, broken);
     }
-    try { atomic(CONFIG_PATH, text); }
+    try { atomicWrite(CONFIG_PATH, text); }
     catch (e) {
       if (broken) renameSync(broken, CONFIG_PATH);
       throw e;
     }
     remember(text);
-    if (broken) for (const name of archives().slice(3)) fs.rmSync(join(DATA, name), { force: true });
+    if (broken) for (const name of archives().slice(3)) rmSync(join(DATA, name), { force: true });
     problem = null;
     return after;
   });

@@ -7,7 +7,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DATA, ROOT, claudeAppData } from "./paths.mjs";
@@ -15,6 +15,7 @@ import * as platform from "./platform/index.mjs";
 import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo } from "./speech.mjs";
 import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
 import { SAY_LEVELS, sayLine } from "./say.mjs";
+import { withFileLock, writeJson } from "./storage.mjs";
 import { cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
 
 import { FALLBACK_VOICE, GREETING, STATUSES, TEMPLATES, builtinVoices, loadConfig } from "./config.mjs";
@@ -41,12 +42,6 @@ function readJson(path, fallback) {
   }
 }
 
-function writeJson(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-  renameSync(tmp, path);
-}
-
 // Every voice the user can pick: the built-in ones, then library voices they added.
 export const listVoices = (c = null) => [...builtinVoices(), ...(c?.custom_voices ?? []).map((v) => v.id)];
 
@@ -64,49 +59,9 @@ export function loadHistory() {
   return Array.isArray(history) ? history : [];
 }
 
-const HISTORY_LOCK = `${STATE}.lock`;
-const historyWait = new Int32Array(new SharedArrayBuffer(4));
-
-function releaseHistory(dir, owner) {
-  if (owner) {
-    try { rmdirSync(join(dir, owner)); } catch { return; }
-  }
-  try { rmdirSync(dir); } catch {}
-}
-
 function updateHistory(change) {
-  const owner = `${process.pid}-${randomUUID()}`;
-  const mine = `${HISTORY_LOCK}.${owner}`;
-  const deadline = Date.now() + 150;
-  try {
-    mkdirSync(join(mine, owner), { recursive: true, mode: 0o700 });
-    while (Date.now() < deadline) {
-      try {
-        // A nonempty directory cannot replace another writer's nonempty lock.
-        renameSync(mine, HISTORY_LOCK);
-      } catch (e) {
-        if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(e.code)) return;
-        try {
-          if (Date.now() - statSync(HISTORY_LOCK).mtimeMs > 5000) {
-            const [held] = readdirSync(HISTORY_LOCK);
-            if (!held || !alive(Number(held.split("-")[0]))) releaseHistory(HISTORY_LOCK, held);
-          }
-        } catch {}
-        Atomics.wait(historyWait, 0, 0, 5);
-        continue;
-      }
-      try {
-        writeJson(STATE, { history: change(loadHistory()) });
-      } finally {
-        releaseHistory(HISTORY_LOCK, owner);
-      }
-      return;
-    }
-  } catch {
-    // History storage is best effort.
-  } finally {
-    releaseHistory(mine, owner);
-  }
+  try { withFileLock(`${STATE}.lock`, () => writeJson(STATE, { history: change(loadHistory()) }), 150); }
+  catch { /* History storage is best effort. */ }
 }
 
 function record(entry) {

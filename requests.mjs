@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { DATA } from "./paths.mjs";
+import { writeJson } from "./storage.mjs";
 
 const DIR = join(DATA, "requests");
 const SESSION = /^[\w-]{1,128}$/;
@@ -24,11 +25,9 @@ export function openRequest({ app, session, project = null, title = null, kind, 
     transcript: typeof transcript === "string" && isAbsolute(transcript) ? transcript : null, status: "waiting" };
   try {
     mkdirSync(DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(`${file}.tmp`, JSON.stringify(row), { mode: 0o600, flag: "wx" });
-    renameSync(`${file}.tmp`, file);
+    writeJson(file, row);
     return row;
   } catch {
-    remove(`${file}.tmp`);
     return null;
   }
 }

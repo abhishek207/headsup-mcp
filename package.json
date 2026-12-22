@@ -85,6 +85,7 @@
     "server.mjs",
     "settings.mjs",
     "sound.mjs",
+    "storage.mjs",
     "speech.mjs",
     "tts.mjs",
     "tools/headsup-win.cs",
