@@ -197,7 +197,7 @@ jobs:
           });
 
           if (process.platform !== "linux")
-            await check("the native helper was built and runs", () => {
+            await check("the native helper was built", () => {
               helper = join(data, "bin", WIN ? "headsup-win.exe" : "media-in-use");
               assert.ok(existsSync(helper), `${helper} is missing`);
               if (!WIN) return ok(sh(helper)).stdout.trim();
@@ -246,8 +246,14 @@ jobs:
             assert.match(ok(sh(shim, ["status"])).stdout, /blocked \(muted/);
             ok(sh(shim, ["unmute"]));
             ok(sh(shim, ["off"]));
-            assert.match(ok(sh(shim, ["status"])).stdout, /^Alerts: +blocked/m);
+            assert.match(ok(sh(shim, ["status"])).stdout, /blocked \(voice alerts are switched off/);
             ok(sh(shim, ["on"]));
+            assert.doesNotMatch(ok(sh(shim, ["status"])).stdout, /blocked \((muted|voice alerts)/);
+            // A new Windows PC starts with Do not disturb on. Ignore it from here, so the alerts below really start.
+            const file = join(data, "config.json");
+            const config = JSON.parse(readFileSync(file, "utf8"));
+            config.calls = { ...config.calls, focus: false };
+            writeFileSync(file, JSON.stringify(config));
           });
 
           await check("MCP server, as Claude Code starts it", async () => {
@@ -273,7 +279,7 @@ jobs:
             assert.deepEqual(tools.map((t) => t.name), ["notify_user"]);
             const r = await c.call("tools/call", { name: "notify_user", arguments: { status: "completed", folder: work } });
             await c.end();
-            assert.ok(r.content[0].text);
+            assert.match(r.content[0].text, /^Playing "/);
             return r.content[0].text;
           });
 
