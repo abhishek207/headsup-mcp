@@ -6,6 +6,7 @@
 // so it has no budget and isn't logged.
 
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { availableParallelism, loadavg } from "node:os";
 import { dirname, join } from "node:path";
 import { DATA } from "./paths.mjs";
 import { PAUSE_MS, PROVIDERS, PROVIDER_NAMES, VOICES, cachedSegment, concatClips, extractGreeting, extractMessage, hasKey, joinClips, joinClipsAsync, levelClip, localParts, pcmOf, pcmSeconds, segKey, synth } from "./tts.mjs";
@@ -221,6 +222,7 @@ const realClock = {
     const id = setTimeout(fn, seconds * 1000);
     return () => clearTimeout(id);
   },
+  load: () => loadavg()[0] / availableParallelism(), // 0 on Windows, which doesn't report it
 };
 
 // Estimate each sentence's deadline from the audio already buffered and the
@@ -250,8 +252,9 @@ export function streamTiming(units, push, clock = realClock) {
     if (ready === units.length) return release();
     if (latest === null || (units[1]?.hit && ready < 2)) return;
 
-    // The slower of two renders leaves more headroom when their rates diverge.
-    const pace = 1.35 * Math.max(latest, previous);
+    // The slower of two renders leaves more headroom when their rates diverge, and a
+    // computer with more work than cores may slow down again partway.
+    const pace = 1.35 * Math.max(1, clock.load?.() ?? 1) * Math.max(latest, previous);
     const audioPerChar = spokenSeconds / Math.max(1, spokenChars);
     let deadline = ahead;
     let needed = PLAYER_MARGIN_S;

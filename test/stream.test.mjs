@@ -124,6 +124,20 @@ test("per-piece deadlines release a cold opening while the next sentence renders
   assert.deepEqual(queued, ["hello", 600, "place", "body"]);
 });
 
+test("an overloaded computer waits for more of the line before it starts", () => {
+  const start = (load) => {
+    let at = Infinity;
+    const timing = streamTiming(streamPlan(options), () => {}, { now: () => 0, after: (seconds) => ((at = seconds), () => {}), load: () => load });
+    timing.generated(0, options.greet, options.greet.length * 0.023);
+    timing.ready("hello", 0.5);
+    timing.generated(1, lead, lead.length * 0.023);
+    timing.ready("place", 1.2);
+    return at;
+  };
+  assert.ok(start(1.5) > start(0.5) + 0.3);
+  assert.equal(start(0), start(1));
+});
+
 test("different local alerts reuse the same lead and stream joined clauses as one WAV", { skip }, async (t) => {
   const c = normalize({ ...optedIn, custom_voices: [{ provider: "local", provider_id: "am_michael" }] });
   process.env.HEADS_UP_FAKE_TTS = "1";
