@@ -24,7 +24,7 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
   - Stop: `headsup stop`, or the Stop button on the settings page, ends the alert mid-sentence (and drops any waiting behind it). Bind `headsup stop` to a key with a macOS Shortcut (or your desktop's keyboard shortcuts) if you want one keypress.
   - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
   - Quiet hours, a gap between alerts, and an hourly limit.
-- **Ear-safe volume**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. When it turns the volume up, it goes no higher than 90% on speakers and 50% on AirPods and headphones. Headphones set louder than 50% are turned down for the alert; speakers you've set louder yourself are left as they are. When Heads-up can't tell what's playing the sound, it uses the headphone limit.
+- **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
 - **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only.
 
 ## Requirements
