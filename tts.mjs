@@ -8,10 +8,10 @@
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import { LOCAL_VOICES, localReady, speakLocal, speakLocalParts } from "./local.mjs";
+import { LOCAL_VOICES, fakeLocalTiming, localReady, speakLocal, speakLocalParts } from "./local.mjs";
 import { DATA, ROOT } from "./paths.mjs";
 import { extraPath, secretDelete, secretRead, secretSave, words } from "./platform/index.mjs";
 const STREAM_DIR = join(DATA, "cache", "stream"); // pieces of lines being streamed
@@ -255,10 +255,15 @@ export const levelClip = (file, out) =>
   ffmpeg(["-y", "-loglevel", "error", "-i", file, "-af", `aresample=44100,${LOCAL_FX}loudnorm=I=-16:TP=-1.5:LRA=11`, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out]);
 
 // Pieces of one recording back to back, as WAV (a streamed line's sentences).
-export function concatClips(files, out) {
+export function concatClips(files, out, { joinClauses = false } = {}) {
   const inputs = files.flatMap((f) => ["-i", f]);
-  const labels = files.map((_, i) => `[${i}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono[a${i}]`).join(";");
-  const filter = `${labels};${files.map((_, i) => `[a${i}]`).join("")}concat=n=${files.length}:v=0:a=1[o]`;
+  const trim = "silenceremove=start_periods=1:start_threshold=-50dB";
+  const labels = files.map((_, i) => {
+    const edge = !joinClauses ? "" : i === 0 ? `,areverse,${trim},areverse` : `,${trim}`;
+    return `[${i}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono${edge}[a${i}]`;
+  }).join(";");
+  const combine = joinClauses ? "acrossfade=d=0.005" : `concat=n=${files.length}:v=0:a=1`;
+  const filter = `${labels};${files.map((_, i) => `[a${i}]`).join("")}${combine}[o]`;
   return ffmpeg(["-y", "-loglevel", "error", ...inputs, "-filter_complex", filter, "-map", "[o]", "-c:a", "pcm_s16le", out]);
 }
 
@@ -303,16 +308,19 @@ export function wavOf(pcm) {
 // soon as it's ready: { files, dir } (the caller removes dir). Fake TTS makes tones.
 export async function localParts(voiceId, texts, speed, onPart) {
   if (!fake()) return speakLocalParts(voiceId, texts, speed, onPart);
-  const dir = join(STREAM_DIR, `fake-${process.pid}-${Date.now()}`);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(STREAM_DIR, { recursive: true });
+  const dir = mkdtempSync(join(STREAM_DIR, "fake-"));
   const files = [];
-  // HEADS_UP_FAKE_TTS_MS: milliseconds per character, to test a slow (busy) computer.
-  const slow = Number(process.env.HEADS_UP_FAKE_TTS_MS) || 0;
+  const timing = fakeLocalTiming();
+  let elapsed = timing.loadMs;
+  if (elapsed) await new Promise((r) => setTimeout(r, elapsed));
   for (const [i, t] of texts.entries()) {
-    if (slow) await new Promise((r) => setTimeout(r, slow * t.length));
+    const ms = timing.pieceMs(t, i, elapsed);
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    elapsed += ms;
     files.push(join(dir, `${i}.wav`));
-    writeFileSync(files[i], tone(0.2 + t.length / 40));
-    onPart(files[i], i, (slow * t.length) / 1000);
+    writeFileSync(files[i], tone(timing.audioSeconds(t)));
+    onPart(files[i], i, ms / 1000);
   }
   return { files, dir };
 }

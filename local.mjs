@@ -28,6 +28,26 @@ const THREADS = 2; // short bursts on two cores, so the rest of the Mac stays re
 const speakTimeout = (text) => 30_000 + 150 * text.length;
 const SPEAK_WAIT_MS = 180_000;
 
+// Fake local voice timings in milliseconds. Use elapsed time so a slowdown applies
+// at the same instant even when a benchmark splits the text differently.
+export function fakeLocalTiming(env = process.env) {
+  const rate = Math.max(0, Number(env.HEADS_UP_FAKE_TTS_MS) || 0);
+  const loadMs = Math.max(0, Number(env.HEADS_UP_FAKE_TTS_LOAD_MS) || 0);
+  const jitter = Math.min(1, Math.max(0, Number(env.HEADS_UP_FAKE_TTS_JITTER) || 0));
+  const phase = Number(env.HEADS_UP_FAKE_TTS_PHASE) || 0;
+  const after = Number(env.HEADS_UP_FAKE_TTS_SLOW_AFTER_MS ?? Infinity);
+  const factor = Math.max(1, Number(env.HEADS_UP_FAKE_TTS_SLOW_FACTOR) || 1);
+  return {
+    loadMs,
+    pieceMs(text, i, elapsed) {
+      const work = rate * text.length * (1 + jitter * Math.sin((i + phase) * 2.4));
+      const before = Math.min(work, Math.max(0, after - elapsed));
+      return before + (work - before) * factor;
+    },
+    audioSeconds: (text) => 0.2 + text.length / 40,
+  };
+}
+
 // sherpa-onnx 1.13.8 is the last release with espeak-ng. 2.x reads words only from its
 // lexicon and drops the rest, which would cut project names and much of Claude's lines.
 const ENGINE = {
@@ -361,7 +381,6 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
         let err = "";
         let buf = "";
         let memory = null;
-        let last = start; // when the model finished loading, then each piece: what each sentence took
         p.stdout.on("data", (d) => {
           buf += d;
           let nl;
@@ -370,10 +389,7 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
             buf = buf.slice(nl + 1);
             try {
               const m = JSON.parse(line);
-              const now = Date.now();
-              if (m.loaded) last = now;
-              if (Number.isInteger(m.part) && outs[m.part]) onPart(outs[m.part], m.part, (now - last) / 1000);
-              if (Number.isInteger(m.part)) last = now;
+              if (Number.isInteger(m.part) && outs[m.part]) onPart(outs[m.part], m.part, m.seconds);
               if (m.memory) memory = Number(m.memory) || null;
             } catch {
               // not ours
@@ -408,13 +424,13 @@ function speakMain() {
   };
   const tts = sherpa.createOfflineTts({ model: { kokoro, numThreads: THREADS, provider: "cpu", debug: 0 }, maxNumSentences: 1 });
   const speed = Math.min(1.5, Math.max(0.7, Number(job.speed) || 1));
-  process.stdout.write(JSON.stringify({ loaded: true }) + "\n"); // pieces are timed from here
   for (const [i, text] of job.texts.entries()) {
     if (job.parent && process.ppid !== job.parent) process.exit(1); // nobody left to play it
+    const start = performance.now();
     const audio = sherpa.offlineTtsGenerate(tts, { text, sid: job.sid, speed });
     if (!audio?.samples?.length) throw new Error("no audio came back");
     sherpa.writeWave(job.outs[i], { samples: audio.samples, sampleRate: audio.sampleRate });
-    process.stdout.write(JSON.stringify({ part: i }) + "\n"); // the parent can play it now
+    process.stdout.write(JSON.stringify({ part: i, seconds: (performance.now() - start) / 1000 }) + "\n");
   }
   // Peak memory of this process, for the settings page (maxRSS is in kilobytes).
   process.stdout.write(JSON.stringify({ memory: Math.round(process.resourceUsage().maxRSS / 1024) }) + "\n");

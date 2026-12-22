@@ -244,10 +244,15 @@ test("local voice: on a slow computer a long line waits until the rest will be r
     // ahead of the voice: it starts right after the first sentences.
     const fast = await streamTimes(4, msg);
     assert.ok(fast.got[0][0] < fast.total * 0.6, `starts early when there's time (${fast.got[0][0]} of ${fast.total} ms)`);
-    // At 40 ms a character, making it is slower than saying it: it holds everything back
-    // until the line is (almost) made, rather than stopping between sentences.
+    // At 40 ms a character, making it is slower than saying it. Each later piece
+    // must arrive by its own playback deadline, including time spent playing earlier pieces.
     const slow = await streamTimes(40, msg.replace("today", "this afternoon")); // a new line: the first one is cached now
-    assert.ok(slow.got[0][0] > slow.total * 0.7, `waits when the computer is slow (${slow.got[0][0]} of ${slow.total} ms)`);
+    const { pcmOf, pcmSeconds } = await import("../tts.mjs");
+    let deadline = slow.got[0][0];
+    for (const [at, piece] of slow.got) {
+      assert.ok(at - deadline < 500, `piece arrived ${at - deadline} ms past its playback deadline`);
+      deadline = Math.max(deadline, at) + (typeof piece === "number" ? piece : 1000 * pcmSeconds(pcmOf(readFileSync(piece))));
+    }
     const pieces = slow.got.filter(([, x]) => typeof x === "string");
     assert.equal(pieces.length, 1 + (await import("../speech.mjs")).sentences(msg).length, "every piece still arrives");
   }));

@@ -5,7 +5,7 @@
 // DATA/usage.json so the page can show what it cost. The local voice costs nothing,
 // so it has no budget and isn't logged.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DATA } from "./paths.mjs";
 import { PAUSE_MS, PROVIDERS, PROVIDER_NAMES, VOICES, cachedSegment, concatClips, extractGreeting, extractMessage, hasKey, joinClips, joinClipsAsync, levelClip, localParts, pcmOf, pcmSeconds, segKey, synth } from "./tts.mjs";
@@ -168,36 +168,191 @@ export async function compose(voice, c, o) {
   return out;
 }
 
-// A script's sentences, for playing a long local line while the rest is being made.
-// A short sentence is joined to the next so the speech doesn't sound chopped.
+// A short sentence is joined to the next unless it is the reusable thread opening.
+const sentenceList = (text) => text.split(/(?<!\b(?:e\.g|i\.e|vs|Mr|Mrs|Ms|Dr)\.)(?<=[.!?][)"'\]”’]*)\s+/).map((s) => s.trim()).filter(Boolean);
+
 export function sentences(text) {
   const out = [];
-  for (const s of text.split(/(?<!\b(?:e\.g|i\.e|vs|Mr|Mrs|Ms|Dr)\.)(?<=[.!?][)"'\]”’]*)\s+/).map((x) => x.trim()).filter(Boolean)) {
+  for (const s of sentenceList(text)) {
     if (out.length && out[out.length - 1].length < 40) out[out.length - 1] += " " + s;
     else out.push(s);
   }
   return out;
 }
 
-// Whether a line can be streamed: Claude's own words in the local voice, not made yet,
-// and longer than one sentence.
+function opening({ text, lead }) {
+  const first = sentenceList(text)[0];
+  const explicit = typeof lead === "string" ? lead.trim() : "";
+  if (explicit && (text === explicit || text.startsWith(`${explicit} `))) return explicit;
+  return /^(?:Thread:\s+|This is (?:the |your ).+\bthread[.!?]$)/i.test(first ?? "") ? first : "";
+}
+
 export const streamable = (voice, c, o) =>
-  voiceInfo(voice, c)?.provider === "local" && !composed(voice, o, c) && hasKey("local") && sentences(o.text).length > 1;
+  voiceInfo(voice, c)?.provider === "local" && !composed(voice, o, c) && hasKey("local") &&
+  (Boolean(opening(o)) || sentences(o.text).length > 1);
+
+// A split can advance the first pace measurement when the cached opening is ready to play.
+// Use a single strong clause boundary, and keep both clauses in one playback unit.
+function firstClauses(text) {
+  if (text.length < 65 || /["“”()\[\]]/.test(text)) return [text];
+  for (const { index } of text.matchAll(/(?<=[;:])\s+(?=[\p{L}])|(?<=,)\s+(?=(?:and|but|so|because)\s)/giu)) {
+    const left = text.slice(0, index);
+    const right = text.slice(index).trimStart();
+    if (left.length >= 25 && right.length >= 25) return [left, right];
+  }
+  return [text];
+}
+
+export function streamPlan(o, { greetHit, leadHit } = {}) {
+  const lead = opening(o);
+  const body = sentences(o.text.slice(lead.length).trimStart());
+  const unit = (text, hit, pause = 0, parts = [text]) => ({ text, hit, pause, parts });
+  return [
+    unit(o.greet, greetHit, PAUSE_MS),
+    ...(lead ? [unit(lead, leadHit)] : []),
+    ...body.map((text, i) => unit(text, null, 0, i === 0 && greetHit && leadHit ? firstClauses(text) : [text])),
+  ];
+}
 
 const STREAM = join(DATA, "cache", "stream");
-// How far ahead a streamed line buffers before it starts: what the rest should take to make,
-// at the pace of the sentences so far, times SAFETY, plus a little for each piece's leveling.
-const SAFETY = 1.3;
 const LEVEL_S = 0.15;
-const MIN_PACE_CHARS = 20;
+const PLAYER_MARGIN_S = 0.35;
+const PAUSE_CHECK_S = 0.45;
+const MAX_EXTRA_PAUSE_MS = 500;
+const realClock = {
+  now: () => performance.now() / 1000,
+  after: (seconds, fn) => {
+    const id = setTimeout(fn, seconds * 1000);
+    return () => clearTimeout(id);
+  },
+};
 
-// Like compose, for a long line in the local voice: the model makes it sentence by sentence
-// and push() gets each piece (WAVs at clip loudness, and the 0.6 s pause as a number of ms).
-// Playback starts as soon as what's made will last until the rest is ready, judged by how
-// fast this computer is making the sentences right now: on an idle Mac that's after the
-// first sentence or two, on a busy one later, but either way the sentences then follow each
-// other without a pause. Resolves to the finished clip, cached like any other. The pieces
-// stay until the next stream, ten minutes on, since they may still be playing.
+// All durations here are in seconds. Generated clauses update pace immediately, while only
+// complete sentences enter the player. The clock starts at the earliest possible playback.
+export function streamTiming(units, push, clock = realClock) {
+  const remaining = units.map(({ hit, parts }) => hit ? 0 : parts.reduce((n, text) => n + text.length, 0));
+  const held = [];
+  const rates = [];
+  const generatedAt = [];
+  let ready = 0;
+  let lastReady = 0;
+  let ahead = 0;
+  let audioEnd = null;
+  let spokenChars = 0;
+  let spokenSeconds = 0;
+  let lastGenerated = 0;
+  let extraPause = MAX_EXTRA_PAUSE_MS;
+  let cancelStart;
+  let cancelPause;
+
+  function prediction() {
+    const slow = Math.max(...rates);
+    const fast = Math.min(...rates);
+    return slow * (1.18 + (slow > 0 ? (slow - fast) / slow : 0));
+  }
+
+  function maybeStart() {
+    cancelStart?.();
+    if (audioEnd !== null || !held.length) return;
+    if (ready < units.length) {
+      if (!rates.length || (units[1]?.hit && ready < 2)) return;
+      const pace = prediction();
+      const spokenPace = spokenSeconds / Math.max(1, spokenChars);
+      const next = remaining.findIndex((chars) => chars > 0);
+      let deadline = ahead;
+      let needed = PLAYER_MARGIN_S;
+      let deficit = 0;
+      for (let i = ready; i < units.length; i++) {
+        needed += remaining[i] * pace + LEVEL_S * units[i].parts.length;
+        if (needed > deadline && (next < 0 || i < next)) return;
+        deficit = Math.max(deficit, needed - deadline);
+        deadline += units[i].text.length * spokenPace + units[i].pause / 1000;
+      }
+      if (deficit > 0) {
+        // The next render is already running. Credit some elapsed time while
+        // retaining a reserve for an unusually slow piece.
+        const next = remaining.findIndex((chars) => chars > 0);
+        const limit = remaining[next] * pace * 0.75;
+        if (deficit > limit) return;
+        const wait = deficit - (clock.now() - lastGenerated);
+        if (wait > 0.001) {
+          cancelStart = clock.after(wait, maybeStart);
+          return;
+        }
+      }
+    }
+    release();
+  }
+
+  function watchBoundary() {
+    cancelPause?.();
+    if (!extraPause || audioEnd === null || ready === units.length) return;
+    cancelPause = clock.after(Math.max(0, audioEnd - clock.now() - PAUSE_CHECK_S), () => {
+      const timeLeft = audioEnd - clock.now();
+      const rendering = remaining[ready] > 0;
+      const level = LEVEL_S * units[ready].parts.length;
+      const elapsed = clock.now() - (rendering ? lastGenerated : Math.max(lastReady, generatedAt[ready] ?? 0));
+      const expected = rendering ? remaining[ready] * prediction() : level;
+      // An overdue render has no reliable finish estimate. Use the remaining allowance.
+      const shortfall = expected - elapsed + (rendering ? level : 0) + PLAYER_MARGIN_S - timeLeft;
+      const pause = elapsed >= expected ? extraPause : Math.min(extraPause, Math.max(0, Math.ceil(shortfall * 1000)));
+      if (pause > 0) {
+        push(pause);
+        audioEnd += pause / 1000;
+        extraPause -= pause;
+      }
+    });
+  }
+
+  function release() {
+    if (audioEnd === null) {
+      audioEnd = clock.now() + ahead;
+      for (const value of held.splice(0)) push(value);
+    }
+    watchBoundary();
+  }
+
+  return {
+    generated(i, text, seconds) {
+      remaining[i] -= text.length;
+      lastGenerated = clock.now();
+      if (!remaining[i]) generatedAt[i] = lastGenerated;
+      if (text.length >= 20) {
+        rates.push(seconds / text.length);
+        if (rates.length > 3) rates.shift();
+      }
+      maybeStart();
+    },
+    ready(value, seconds) {
+      const { text, pause } = units[ready];
+      if (ready > 0) {
+        spokenChars += text.length;
+        spokenSeconds += seconds;
+      }
+      ready++;
+      lastReady = clock.now();
+      const values = pause ? [value, pause] : [value];
+      const duration = seconds + pause / 1000;
+      if (audioEnd === null) {
+        held.push(...values);
+        ahead += duration;
+        maybeStart();
+      } else {
+        audioEnd = Math.max(audioEnd, clock.now()) + duration;
+        for (const item of values) push(item);
+        watchBoundary();
+      }
+    },
+    finish() {
+      if (held.length) release();
+      cancelStart?.();
+      cancelPause?.();
+    },
+  };
+}
+
+// One local model per alert. Level each sentence in order while the model makes the next.
+// The player may still be reading the leveled files when the complete clip is cached.
 export async function composeStream(voice, c, o, push) {
   const speed = speedOf(voice, c);
   const info = voiceInfo(voice, c);
@@ -205,82 +360,88 @@ export async function composeStream(voice, c, o, push) {
   const dir = join(SEGMENTS, voice);
   const greetKey = keyOf(o.greetId, o.greet, false, speed);
   const msgKey = keyOf(o.msgId, o.text, o.fast, speed);
+  const lead = opening(o);
+  const leadKey = lead && keyOf("lead", lead, false, speed);
+  const greetHit = cachedSegment(dir, greetKey);
+  const leadHit = leadKey && cachedSegment(dir, leadKey);
+  const units = streamPlan(o, { greetHit, leadHit });
   mkdirSync(STREAM, { recursive: true });
   for (const d of readdirSync(STREAM)) {
     const p = join(STREAM, d);
-    if (Date.now() - statSync(p).mtimeMs > 600_000) rmSync(p, { recursive: true, force: true });
+    const stat = statSync(p, { throwIfNoEntry: false });
+    if (stat && Date.now() - stat.mtimeMs > 600_000) rmSync(p, { recursive: true, force: true });
   }
-  const tmp = join(STREAM, `play-${process.pid}-${Date.now()}`);
-  mkdirSync(tmp, { recursive: true });
-  const greetHit = cachedSegment(dir, greetKey);
-  const texts = [...(greetHit ? [] : [o.greet]), ...sentences(o.text)];
+  const tmp = mkdtempSync(join(STREAM, "play-"));
+  mkdirSync(dir, { recursive: true });
 
-  // Pieces wait in held until enough is made; from then on they go straight to push().
-  const held = [];
-  let ahead = 0; // seconds of audio held
-  let flowing = false;
-  let pace = 0; // seconds to make one character, from the slower of the last two sentences
-  let recent = [];
-  let leveled = 0; // texts leveled and ready
-  const release = () => {
-    flowing = true;
-    for (const x of held.splice(0)) push(x);
-  };
-  const add = (x, seconds) => {
-    if (flowing) return push(x);
-    held.push(x);
-    ahead += seconds;
-  };
-  const enough = () => {
-    const left = texts.slice(leveled);
-    const need = left.reduce((n, t) => n + t.length, 0) * pace * SAFETY + left.length * LEVEL_S;
-    return recent.length > 0 && ahead >= need; // not before the first sentence says how fast this is
-  };
-  let n = 0;
+  const timing = streamTiming(units, push);
+  const raw = [];
+  const job = [];
   let chain = Promise.resolve();
-  // Level in order without blocking: the player keeps going while ffmpeg works.
-  const send = (file, then = () => {}) => {
-    const f = join(tmp, `${n++}.wav`);
+  const send = (i, files, key) => {
     chain = chain.then(async () => {
-      await levelClip(file, f);
-      const pcm = pcmOf(readFileSync(f));
-      add(f, pcm ? pcmSeconds(pcm) : 0);
-      then();
-      if (!flowing && enough()) release();
+      const file = files.length === 1 ? files[0] : join(tmp, `clauses-${i}.wav`);
+      if (files.length > 1) await concatClips(files, file, { joinClauses: true });
+      const leveled = join(tmp, `${i}.wav`);
+      await levelClip(file, leveled);
+      const pcm = pcmOf(readFileSync(leveled));
+      if (!pcm) throw new Error("the local voice produced an invalid WAV");
+      if (key) {
+        const staged = join(tmp, `cache-${i}.wav`);
+        copyFileSync(file, staged);
+        raw[i] = join(dir, `${key}.wav`);
+        renameSync(staged, raw[i]);
+      } else raw[i] = file;
+      timing.ready(leveled, pcmSeconds(pcm));
     });
+    chain.catch(() => {}); // observed below, even if leveling fails before generation ends
   };
-  if (greetHit) send(greetHit, () => add(PAUSE_MS, PAUSE_MS / 1000));
-  let made;
-  try {
-    made = await localParts(info.provider_id, texts, speed, (file, i, seconds) => {
-      // A short piece (the greeting) is mostly fixed cost, so it says little about the pace.
-      if (texts[i].length >= MIN_PACE_CHARS) recent = [...recent.slice(-1), seconds / texts[i].length];
-      pace = Math.max(0, ...recent);
-      send(file, () => {
-        leveled = i + 1;
-        if (!greetHit && i === 0) add(PAUSE_MS, PAUSE_MS / 1000);
-      });
-    });
-    await chain;
-  } finally {
-    release(); // whatever was made plays, even if the rest failed
+  let next = 0;
+  const sendHits = () => {
+    while (units[next]?.hit) {
+      send(next, [units[next].hit]);
+      next++;
+    }
+  };
+  sendHits();
+  for (const [i, { hit, parts }] of units.entries()) {
+    if (!hit) for (const text of parts) job.push({ i, text });
   }
-  const { files, dir: madeDir } = made;
+
+  let made;
+  let files = [];
   try {
-    mkdirSync(dir, { recursive: true });
-    const greetSeg = greetHit ?? join(dir, `${greetKey}.wav`);
-    if (!greetHit) renameSync(files[0], greetSeg);
-    const msgSeg = join(dir, `${msgKey}.wav`);
-    await concatClips(files.slice(greetHit ? 0 : 1), msgSeg);
+    if (job.length) {
+      made = await localParts(info.provider_id, job.map(({ text }) => text), speed, (file, j, seconds) => {
+        const { i, text } = job[j];
+        files.push(file);
+        timing.generated(i, text, seconds);
+        if (job[j + 1]?.i !== i) {
+          send(i, files, i === 0 ? greetKey : i === 1 ? leadKey : null);
+          files = [];
+          next = i + 1;
+          sendHits();
+        }
+      });
+    }
+    await chain;
+    const msg = join(tmp, "message.wav");
+    await concatClips(raw.slice(1), msg);
     mkdirSync(dirname(out), { recursive: true });
-    await joinClipsAsync(greetSeg, msgSeg, out, { local: true });
+    const clip = join(tmp, "clip.mp3");
+    await joinClipsAsync(raw[0], msg, clip, { local: true });
+    renameSync(msg, join(dir, `${msgKey}.wav`));
+    renameSync(clip, out);
   } finally {
-    rmSync(madeDir, { recursive: true, force: true });
+    await chain.catch(() => {});
+    timing.finish();
+    if (made) rmSync(made.dir, { recursive: true, force: true });
   }
   if (o.msgId === "live") {
     prune(dir, "live-");
     prune(dirname(out), "live-");
   }
+  if (leadKey && !leadHit) prune(dir, "lead-");
   return out;
 }
 
