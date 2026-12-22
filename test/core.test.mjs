@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const core = await import("../core.mjs");
-const { HARD_CAP, DEFAULTS, normalize, blockedReason, alertVolume, detectorProblems, spokenName, isProjectName, alert, withPlayLock } = core;
+const { HARD_CAP, HEADPHONE_TUNINGS, DEFAULTS, normalize, blockedReason, alertVolume, detectorProblems, spokenName, isProjectName, alert, withPlayLock } = core;
 // macOS Focus parsing reads files, so it runs on any system.
 const { activeFocus, focusReadable } = await import("../platform/darwin.mjs");
 const platform = await import("../platform/index.mjs");
@@ -19,7 +19,15 @@ test("normalize fills defaults for an empty config", () => {
   assert.equal(c.enabled, true);
   assert.equal(c.voice, DEFAULTS.voice);
   assert.deepEqual(c.volume, DEFAULTS.volume);
+  assert.deepEqual(c.sound, DEFAULTS.sound);
+  assert.equal(c.sound.headphones, "soft");
+  assert.deepEqual(HEADPHONE_TUNINGS, ["off", "light", "soft", "softest"]);
   assert.equal(Object.keys(c.statuses).length, 20);
+});
+
+test("normalize validates sound.headphones against HEADPHONE_TUNINGS", () => {
+  for (const t of HEADPHONE_TUNINGS) assert.equal(normalize({ sound: { headphones: t } }).sound.headphones, t);
+  for (const bad of ["loud", "high", "", null, 42, "__proto__"]) assert.equal(normalize({ sound: { headphones: bad } }).sound.headphones, "soft");
 });
 
 test("away detection is off out of the box, and a saved choice is kept either way", () => {
@@ -100,15 +108,17 @@ test("guardrails: cooldown and hourly limit", () => {
   assert.equal(blockedReason("completed", normalize({ ...quiet, cooldown_seconds: 20 }), now), null, "skipped alerts don't start a cooldown");
 });
 
-test("alert volume: raise when quiet, cap headphones, cap requests", () => {
+test("alert volume: raise when quiet, cap speakers and headphones above max, cap requests", () => {
   const sp = DEFAULTS.volume.speakers;
   const hp = DEFAULTS.volume.headphones;
   assert.equal(alertVolume({ vol: 30, muted: false }, sp, false), sp.target);
   assert.equal(alertVolume({ vol: 10, muted: true }, sp, false), sp.target);
   assert.equal(alertVolume({ vol: 70, muted: false }, sp, false), null);
+  assert.equal(alertVolume({ vol: 95, muted: false }, sp, false), sp.cap, "speakers above cap are turned down for the alert");
   assert.equal(alertVolume({ vol: 90, muted: false }, hp, true), hp.cap);
   assert.equal(alertVolume({ vol: 20, muted: false }, hp, true), null);
   assert.equal(alertVolume({ vol: 20, muted: false }, hp, true, 100), hp.cap);
+  assert.equal(alertVolume({ vol: 60, muted: false }, sp, false, 100), sp.cap);
 });
 
 function focusDb({ manual, schedule }) {
