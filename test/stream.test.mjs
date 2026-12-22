@@ -134,7 +134,8 @@ test("an overloaded computer waits for more of the line before it starts", () =>
     timing.ready("place", 1.2);
     return at;
   };
-  assert.ok(start(1.5) > start(0.5) + 0.3);
+  assert.ok(start(1.25) > start(0.5) + 0.3);
+  assert.equal(start(3), start(1.25));
   assert.equal(start(0), start(1));
 });
 
