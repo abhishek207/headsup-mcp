@@ -81,7 +81,7 @@ export const DEFAULTS = {
 
 const LIMITS = { wording_chars: 120, custom_voices: 30, agent_instructions: 1500 };
 export const AGENT_INSTRUCTIONS_MAX = LIMITS.agent_instructions;
-const label = (s, n) => String(s ?? "").replace(/[^\p{L}\p{N} .,'&()-]/gu, "").trim().slice(0, n);
+const label = (s, n) => String(s ?? "").replace(/[^\p{L}\p{M}\p{N} .,'&()-]/gu, "").trim().slice(0, n);
 
 // The id a library voice gets in config and in DATA folders: "el-<voice id>", "sarvam-<speaker>",
 // "local-<Kokoro voice>".
@@ -153,7 +153,7 @@ export function normalize(c = {}) {
       enabled: c.project_names?.enabled === true,
       aliases: Object.fromEntries(
         Object.entries(c.project_names?.aliases ?? {})
-          .map(([k, v]) => [String(k).slice(0, 80), String(v).replace(/[^\p{L}\p{N} .'&-]/gu, "").trim().slice(0, 40)])
+          .map(([k, v]) => [String(k).slice(0, 80), String(v).replace(/[^\p{L}\p{M}\p{N} .'&-]/gu, "").trim().slice(0, 40)])
           .filter(([, v]) => v),
       ),
       muted: [...new Set((Array.isArray(c.project_names?.muted) ? c.project_names.muted : []).map((s) => String(s).slice(0, 80)))],
@@ -586,6 +586,7 @@ async function* sequence(p, times, bell) {
   if (p.stream) {
     yield { pieces: p.stream };
     file = await p.done.catch(() => null); // the whole line, for repeats
+    if (!file) yield p.rescue; // it broke off partway: the stock line still says what's needed
   } else yield file;
   for (; file && times > 1; times--) yield* [300, file];
 }
@@ -696,7 +697,7 @@ export function projectFor(cwd) {
         const commonFile = join(git, "commondir");
         const commonInfo = statSync(commonFile, { throwIfNoEntry: false });
         const common = commonInfo?.isFile() && commonInfo.size < 8192 ? resolve(git, readFileSync(commonFile, "utf8").trim()) : git;
-        if (basename(common) === ".git") name = basename(dirname(common));
+        if (basename(common) === ".git" && existsSync(join(common, "HEAD"))) name = basename(dirname(common));
         break;
       }
       const parent = dirname(dir);
@@ -784,10 +785,10 @@ export async function prepare(voice, status, { project = null, message = null, f
         const first = new Promise((ok) => (started = ok));
         let playing = false;
         const done = composeStream(voice, c, o, (x) => ((playing = true), started(), stream.push(x))).finally(() => stream.end());
-        done.catch(() => {}); // a failure after playback started just ends the line early
+        done.catch(() => {}); // after playback started, sequence plays the stock line instead
         try {
           await Promise.race([first, done]);
-          if (playing) return { stream, done, line, live: true, note };
+          if (playing) return { stream, done, line, live: true, note, rescue: fallback };
         } catch (e) {
           note ??= `recording failed (${String(e.message).slice(0, 120)})`;
           continue;

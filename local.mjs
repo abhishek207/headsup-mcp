@@ -28,26 +28,6 @@ const THREADS = 2; // short bursts on two cores, so the rest of the Mac stays re
 const speakTimeout = (text) => 30_000 + 150 * text.length;
 const SPEAK_WAIT_MS = 180_000;
 
-// Fake local voice timings in milliseconds. Use elapsed time so a slowdown applies
-// at the same instant even when a benchmark splits the text differently.
-export function fakeLocalTiming(env = process.env) {
-  const rate = Math.max(0, Number(env.HEADS_UP_FAKE_TTS_MS) || 0);
-  const loadMs = Math.max(0, Number(env.HEADS_UP_FAKE_TTS_LOAD_MS) || 0);
-  const jitter = Math.min(1, Math.max(0, Number(env.HEADS_UP_FAKE_TTS_JITTER) || 0));
-  const phase = Number(env.HEADS_UP_FAKE_TTS_PHASE) || 0;
-  const after = Number(env.HEADS_UP_FAKE_TTS_SLOW_AFTER_MS ?? Infinity);
-  const factor = Math.max(1, Number(env.HEADS_UP_FAKE_TTS_SLOW_FACTOR) || 1);
-  return {
-    loadMs,
-    pieceMs(text, i, elapsed) {
-      const work = rate * text.length * (1 + jitter * Math.sin((i + phase) * 2.4));
-      const before = Math.min(work, Math.max(0, after - elapsed));
-      return before + (work - before) * factor;
-    },
-    audioSeconds: (text) => 0.2 + text.length / 40,
-  };
-}
-
 // sherpa-onnx 1.13.8 is the last release with espeak-ng. 2.x reads words only from its
 // lexicon and drops the rest, which would cut project names and much of Claude's lines.
 const ENGINE = {

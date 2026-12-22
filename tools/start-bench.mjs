@@ -2,8 +2,27 @@
 // Outputs seconds from request to first audio, then extra silence at every piece boundary.
 // The fixed 600 ms greeting pause, chime, OS player startup and audio already inside WAVs
 // are outside the gap measurement. Model 150 ms to level each playback unit.
-import { fakeLocalTiming } from "../local.mjs";
 import { sentences, streamPlan, streamTiming } from "../speech.mjs";
+
+// Fake local voice timings in milliseconds. Use elapsed time so a slowdown applies
+// at the same instant even when a benchmark splits the text differently.
+function fakeLocalTiming(env) {
+  const rate = Math.max(0, Number(env.HEADS_UP_FAKE_TTS_MS) || 0);
+  const loadMs = Math.max(0, Number(env.HEADS_UP_FAKE_TTS_LOAD_MS) || 0);
+  const jitter = Math.min(1, Math.max(0, Number(env.HEADS_UP_FAKE_TTS_JITTER) || 0));
+  const phase = Number(env.HEADS_UP_FAKE_TTS_PHASE) || 0;
+  const after = Number(env.HEADS_UP_FAKE_TTS_SLOW_AFTER_MS ?? Infinity);
+  const factor = Math.max(1, Number(env.HEADS_UP_FAKE_TTS_SLOW_FACTOR) || 1);
+  return {
+    loadMs,
+    pieceMs(text, i, elapsed) {
+      const work = rate * text.length * (1 + jitter * Math.sin((i + phase) * 2.4));
+      const before = Math.min(work, Math.max(0, after - elapsed));
+      return before + (work - before) * factor;
+    },
+    audioSeconds: (text) => 0.2 + text.length / 40,
+  };
+}
 
 const greet = "Hello from Kosh.";
 const lead = "Thread: Fix pricing page, in Kosh.";

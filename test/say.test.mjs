@@ -103,3 +103,12 @@ test("long-turn words use real sentences and omit markup and links", () => {
   assert.equal(stopWords("~~~sh\nprivate command"), null);
   assert.equal(stopWords({ text: "ignored" }), null);
 });
+
+test("other scripts, abbreviations, code and Windows paths survive or stay out as they should", () => {
+  assert.ok(sayLine({ where: "कोश", need: "Need review." }).includes("कोश"));
+  assert.ok(stopWords("I asked Dr. Sharma about it. Should I wait?").need.includes("wait"));
+  assert.ok(sayLine({ need: "Ask Dr. Sharma to review it.", detail: "short" }).includes("Sharma"));
+  assert.ok(!sayLine({ title: "Thread: Fix pricing", need: "Need review." }).includes("Thread: Thread:"));
+  assert.ok(!JSON.stringify(stopWords("Done.\n```sh\nset A=1\n```js\nsecret123\n```\nShall I go on?")).includes("secret123"));
+  assert.ok(!sayLine({ need: "Open C:\\Users\\abhi\\secret.txt please." }).includes("abhi"));
+});

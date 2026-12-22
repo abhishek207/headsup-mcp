@@ -1,19 +1,12 @@
-import { cleanMessage } from "./speech.mjs";
+import { cleanMessage, sentenceList } from "./speech.mjs";
 
 export const SAY_LEVELS = Object.freeze(["short", "brief", "detailed"]);
 const LIMITS = { short: 160, brief: 360, detailed: Infinity };
-let segmenter;
-
 const spoken = (value) => typeof value === "string" ? cleanMessage(value, Infinity) : "";
-function* sentences(value) {
-  segmenter ??= new Intl.Segmenter("en", { granularity: "sentence" });
-  for (const { segment } of segmenter.segment(value)) if (segment.trim()) yield segment.trim();
-}
-
 function fit(text, limit, required) {
   if (text.length <= limit) return text;
   let whole = "";
-  for (const sentence of sentences(text)) {
+  for (const sentence of sentenceList(text)) {
     const next = whole ? `${whole} ${sentence}` : sentence;
     if (next.length > limit) break;
     whole = next;
@@ -22,13 +15,13 @@ function fit(text, limit, required) {
   return required && limit >= 2 ? cleanMessage(text, limit) : "";
 }
 
-const nameKey = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const nameKey = (text) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 const names = (text, name) => Boolean(nameKey(name)) && ` ${nameKey(text)} `.includes(` ${nameKey(name)} `);
-const barePlace = (text) => spoken(text).replace(/[.!?]+$/, "").replace(/^this is(?:\s+|$)/i, "");
+const barePlace = (text) => spoken(text).replace(/[.!?]+$/, "");
 
 function placeLine(title, where, project, body) {
-  const thread = barePlace(title);
-  const place = thread || barePlace(where);
+  const thread = barePlace(title).replace(/^thread:\s*/i, "");
+  const place = thread || barePlace(where).replace(/^this is(?:\s+|$)/i, "");
   const extra = project && !names(place, project) && !names(body, project) ? project : "";
   if (!place || names(body, place.replace(/^the\s+/i, ""))) return extra ? `This is ${extra}.` : "";
   return `${thread ? "Thread:" : "This is"} ${place}${extra ? `, in ${extra}` : ""}.`;
@@ -41,7 +34,7 @@ export function sayLine({ detail = "brief", limit = 360, place = true, title, wh
   const structured = spoken(need);
   const body = structured || spoken(message);
   if (!body) return "";
-  const first = sentences(body).next().value;
+  const first = sentenceList(body)[0];
   const room = Math.max(Math.floor(cap / 3), cap - first.length - 1);
   const labelFor = (text) => fit(placeLine(title, where, barePlace(project), text), room, true);
   let line = fit(body, cap, true);
@@ -70,7 +63,7 @@ function prose(value) {
   return value.split(/\r?\n/).flatMap((line, i, lines) => {
     const marker = line.match(/^\s{0,3}(`{3,}|~{3,})/)?.[1];
     if (fence) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = "";
+      if (marker?.[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = "";
       return [];
     }
     if (marker) fence = marker;
@@ -85,7 +78,7 @@ function prose(value) {
 }
 
 export function stopWords(message) {
-  const parts = [...sentences(spoken(prose(message)))];
+  const parts = sentenceList(spoken(prose(message)));
   if (!parts.length) return null;
   const question = /\?$/.test(parts.at(-1));
   const asked = question ? parts.pop() : parts.shift();

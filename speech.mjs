@@ -26,6 +26,7 @@ export const voiceInfo = (voice, c) => VOICES[voice] ?? c.custom_voices.find((v)
 function plainWord(word) {
   const [, lead, core, tail] = word.match(/^([("'“‘]*)(.*?)([)"'”’.,;:!?]*)$/s);
   if (/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(core)) return `${lead}an email address${tail}`;
+  if (/^[A-Za-z]:\\|^\\\\|\\[^\\]*\\/.test(core)) return `${lead}a file${tail}`;
   const slashes = core.split("/").length - 1;
   if (slashes && (/^(~|\.{1,2})?\//.test(core) || slashes > 1 || /\/[^/]*\.\w{1,5}$/.test(core))) return `${lead}a file${tail}`;
   if (looksLikeKey(core)) return `${lead}a code${tail}`;
@@ -59,7 +60,7 @@ export function cleanMessage(text, max = 160) {
     .replace(/\s+/g, " ")
     .trim();
   if (!/[\p{L}\p{N}]/u.test(s)) return "";
-  if (s.length > max) {
+  if (s.length > max || (s.length === max && !/[.!?]$/.test(s))) {
     s = s.slice(0, max - 1);
     const cut = s.lastIndexOf(" ");
     s = (cut > max * 0.6 ? s.slice(0, cut) : s).replace(/[\s,;:–-]+$/, "");
@@ -169,7 +170,7 @@ export async function compose(voice, c, o) {
 }
 
 // A short sentence is joined to the next unless it is the reusable thread opening.
-const sentenceList = (text) => text.split(/(?<!\b(?:e\.g|i\.e|vs|Mr|Mrs|Ms|Dr)\.)(?<=[.!?][)"'\]”’]*)\s+/).map((s) => s.trim()).filter(Boolean);
+export const sentenceList = (text) => text.split(/(?<!\b(?:e\.g|i\.e|vs|Mr|Mrs|Ms|Dr)\.)(?<=[.!?][)"'\]”’]*)\s+/).map((s) => s.trim()).filter(Boolean);
 
 export function sentences(text) {
   const out = [];
@@ -387,9 +388,9 @@ export async function composeStream(voice, c, o, push) {
     await joinClipsAsync(raw[0], msg, clip, { local: true });
     renameSync(msg, join(dir, `${msgKey}.wav`));
     renameSync(clip, out);
+    timing.finish(); // all of it is ready, however short
   } finally {
     await chain.catch(() => {});
-    timing.finish();
     if (made) rmSync(made.dir, { recursive: true, force: true });
   }
   if (o.msgId === "live") {

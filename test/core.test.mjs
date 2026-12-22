@@ -171,6 +171,7 @@ test("project lookup reads repository and worktree metadata", () => {
   mkdirSync(join(worktree, "checkout"), { recursive: true });
   writeFileSync(join(worktree, ".git"), `gitdir: ${gitdir}\n`);
   writeFileSync(join(gitdir, "commondir"), "../..\n");
+  writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
   assert.equal(core.projectFor(join(repo, "nested")), "catalog");
   assert.equal(core.projectFor(join(worktree, "checkout")), "catalog");
   assert.equal(core.projectFor(join(DATA, "scratch")), null);

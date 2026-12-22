@@ -127,11 +127,9 @@ test("per-piece deadlines release a cold opening while the next sentence renders
 test("different local alerts reuse the same lead and stream joined clauses as one WAV", { skip }, async (t) => {
   const c = normalize({ ...optedIn, custom_voices: [{ provider: "local", provider_id: "am_michael" }] });
   process.env.HEADS_UP_FAKE_TTS = "1";
-  process.env.HEADS_UP_FAKE_TTS_LOAD_MS = "40";
-  process.env.HEADS_UP_FAKE_TTS_JITTER = "0.1";
   process.env.HEADS_UP_FAKE_TTS_MS = "2";
   t.after(() => {
-    for (const name of ["FAKE_TTS", "FAKE_TTS_LOAD_MS", "FAKE_TTS_JITTER", "FAKE_TTS_MS"]) delete process.env[`HEADS_UP_${name}`];
+    for (const name of ["FAKE_TTS", "FAKE_TTS_MS"]) delete process.env[`HEADS_UP_${name}`];
   });
   const seconds = (f) => pcmSeconds(pcmOf(readFileSync(f)));
   const dir = join(DATA, "segments", voice);
@@ -156,4 +154,30 @@ test("different local alerts reuse the same lead and stream joined clauses as on
   await composeStream(voice, c, { ...updated, greet: "Hello.", greetId: "short-greeting" }, (value) => changedGreet.push(value));
   assert.ok(seconds(changedGreet[0]) < seconds(changedGreet[2]), "a cached lead follows a newly made greeting");
   assert.equal(changedGreet[1], 600);
+});
+
+test("a line that breaks off partway is followed by the stock line", { skip }, async (t) => {
+  const real = process.env.PATH;
+  process.env.HEADS_UP_FAKE_TTS = "1";
+  t.after(() => {
+    delete process.env.HEADS_UP_FAKE_TTS;
+    process.env.PATH = real;
+  });
+  saveConfig(normalize({ ...optedIn, chime: false, volume: { auto: false }, sound: { headphones: "off" }, custom_voices: [{ provider: "local", provider_id: "am_michael" }], voice }));
+  await alert("review", { force: true, message: "Warm up first. Then once more." }).done; // caches the greeting
+  const bad = join(DATA, "bad-ffmpeg");
+  const ffmpeg = spawnSync("which", ["ffmpeg"], { encoding: "utf8" }).stdout.trim();
+  mkdirSync(bad, { recursive: true });
+  // Leveling the second sentence fails.
+  writeFileSync(join(bad, "ffmpeg"), `#!/bin/sh\nfor a; do :; done\ncase "$a" in */play-*/2.wav) exit 1;; esac\nexec "${ffmpeg}" "$@"\n`);
+  chmodSync(join(bad, "ffmpeg"), 0o755);
+  process.env.PATH = `${bad}:${real}`;
+  const before = readdirSync(played).length;
+  const r = alert("review", { force: true, message: "The first sentence of this line plays without any trouble at all. The second sentence breaks off while it is being made for the player." });
+  const p = await r.prepared;
+  await r.done;
+  const files = readdirSync(played).sort().slice(before);
+  assert.ok(p.rescue, "it had started playing");
+  const stock = readFileSync(p.rescue);
+  assert.ok(files.some((f) => readFileSync(join(played, f)).equals(stock)), "the stock line played");
 });

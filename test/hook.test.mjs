@@ -1,7 +1,7 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, test } from "node:test";
@@ -47,7 +47,7 @@ const permission = { hook_event_name: "PermissionRequest", tool_name: "Bash", to
 const prompt = { hook_event_name: "Notification", notification_type: "permission_prompt" };
 
 beforeEach(() => {
-  for (const file of ["turns.json", "pending.json", "config.json"]) rmSync(join(DATA, file), { force: true });
+  for (const file of ["turns.json", "pending", "config.json"]) rmSync(join(DATA, file), { recursive: true, force: true });
 });
 
 test("hook: background sessions are ignored", () => {
@@ -108,28 +108,48 @@ test("hook: Claude's registered permission hook stores words and Notification us
   const r = hook({ ...permission, args: ["--stash-permission"] });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, "");
-  const pending = read("pending.json", {});
-  assert.equal(pending["test-session"].tool_name, "Bash");
+  const pending = read("pending/test-session.json", {});
+  assert.equal(pending.tool, "Bash");
   assert.doesNotMatch(JSON.stringify(pending), /npm test/);
   assert.equal(historyLength(), before);
   hook(prompt);
   const a = await nextAlert(before);
   assert.equal(a.source, "hook:Notification");
   assert.equal(a.message, "I need your approval to run a command: Run the refund checks.");
-  assert.deepEqual(read("pending.json", null), {});
+  assert.deepEqual(readdirSync(join(DATA, "pending")), []);
 });
 
-test("hook: stale permission context falls back and other sessions keep their own context", async () => {
+test("hook: saved permission words are dropped when stale, about another tool, or after the turn", async () => {
   config();
-  const before = historyLength();
-  const pending = {
-    "test-session": { at: Date.now() - 600_001, tool_name: "Bash", need: "Expired." },
-    "other-session": { at: Date.now(), tool_name: "Edit", need: "Other session." },
+  const file = join(DATA, "pending", "test-session.json");
+  const other = join(DATA, "pending", "other-session.json");
+  const save = (path, tool, need) => {
+    mkdirSync(join(DATA, "pending"), { recursive: true });
+    writeFileSync(path, JSON.stringify({ tool, need }));
   };
-  writeFileSync(join(DATA, "pending.json"), JSON.stringify(pending));
+  save(other, "Edit", "Other session.");
+  save(file, "Bash", "Expired.");
+  const old = new Date(Date.now() - 61_000);
+  utimesSync(file, old, old);
+  let before = historyLength();
   hook(prompt);
   assert.equal((await nextAlert(before)).message, undefined);
-  assert.deepEqual(read("pending.json", null), { "other-session": pending["other-session"] });
+
+  save(file, "Edit", "Another tool.");
+  before = historyLength();
+  hook({ ...prompt, message: "Claude needs your permission to use Bash" });
+  assert.equal((await nextAlert(before)).message, undefined);
+
+  save(file, "Bash", "Answered.");
+  hook({ hook_event_name: "Stop" });
+  assert.deepEqual(readdirSync(join(DATA, "pending")), ["other-session.json"]);
+});
+
+test("hook: a session named like a built-in property has no recorded turn", () => {
+  const before = historyLength();
+  hook({ hook_event_name: "Stop", session_id: "toString" });
+  assert.match(readFileSync(join(DATA, "hook.log"), "utf8").trimEnd().split("\n").at(-1), /no turn start recorded/);
+  assert.equal(historyLength(), before);
 });
 
 test("hook: Codex permission and Stop pass live words only for an enabled local voice", async () => {

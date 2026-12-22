@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import { LOCAL_VOICES, fakeLocalTiming, localReady, speakLocal, speakLocalParts } from "./local.mjs";
+import { LOCAL_VOICES, localReady, speakLocal, speakLocalParts } from "./local.mjs";
 import { DATA, ROOT } from "./paths.mjs";
 import { extraPath, secretDelete, secretRead, secretSave, words } from "./platform/index.mjs";
 const STREAM_DIR = join(DATA, "cache", "stream"); // pieces of lines being streamed
@@ -316,16 +316,13 @@ export async function localParts(voiceId, texts, speed, onPart) {
   mkdirSync(STREAM_DIR, { recursive: true });
   const dir = mkdtempSync(join(STREAM_DIR, "fake-"));
   const files = [];
-  const timing = fakeLocalTiming();
-  let elapsed = timing.loadMs;
-  if (elapsed) await new Promise((r) => setTimeout(r, elapsed));
+  // HEADS_UP_FAKE_TTS_MS: milliseconds per character, to test a slow (busy) computer.
+  const slow = Number(process.env.HEADS_UP_FAKE_TTS_MS) || 0;
   for (const [i, t] of texts.entries()) {
-    const ms = timing.pieceMs(t, i, elapsed);
-    if (ms) await new Promise((r) => setTimeout(r, ms));
-    elapsed += ms;
+    if (slow) await new Promise((r) => setTimeout(r, slow * t.length));
     files.push(join(dir, `${i}.wav`));
-    writeFileSync(files[i], tone(timing.audioSeconds(t)));
-    onPart(files[i], i, ms / 1000);
+    writeFileSync(files[i], tone(0.2 + t.length / 40));
+    onPart(files[i], i, (slow * t.length) / 1000);
   }
   return { files, dir };
 }

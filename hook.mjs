@@ -9,7 +9,7 @@
 // detached child so the hook returns at once.
 
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -19,8 +19,7 @@ import { voiceInfo } from "./speech.mjs";
 
 const TURNS = join(DATA, "turns.json");
 const LOG = join(DATA, "hook.log");
-const PENDING = join(DATA, "pending.json");
-const PENDING_TTL = 10 * 60 * 1000;
+const PENDING_TTL = 60 * 1000;
 const DAY = 24 * 3600 * 1000;
 
 const entrypoint = process.env.CLAUDE_CODE_ENTRYPOINT ?? "unknown";
@@ -45,8 +44,8 @@ if (!input || typeof input !== "object") process.exit(0);
 
 // Detached child: read any saved permission, run the guardrails and play.
 if (process.argv[2] === "--play") {
-  const { id, options, pendingSession, cwd, sessionId } = input;
-  const saved = pendingSession && await pendingPermission(pendingSession);
+  const { id, options, pending, cwd, sessionId } = input;
+  const saved = pending && await unstash(sessionId, pending.message);
   const r = alert(id, {
     ...options,
     ...(saved && { need: saved.need, why: saved.why }),
@@ -88,46 +87,39 @@ function writeTurns(turns) {
   renameSync(tmp, TURNS);
 }
 
-// Serialize the read/modify/write so simultaneous sessions keep each other's
-// entries, and consume a session's entry at most once.
-async function pendingPermission(session, replacement) {
-  if (!session) return null;
-  const lock = `${PENDING}.lock`;
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try {
-      mkdirSync(lock);
-    } catch (e) {
-      if (e.code !== "EEXIST") return null;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > PENDING_TTL) rmdirSync(lock);
-      } catch {}
-      await delay(20);
-      continue;
-    }
-    try {
-      let saved;
-      try {
-        saved = JSON.parse(readFileSync(PENDING, "utf8"));
-      } catch {}
-      const now = Date.now();
-      const entries = new Map(Object.entries(saved ?? {}).filter(([, p]) => p?.at <= now && now - p.at < PENDING_TTL));
-      const previous = entries.get(session);
-      entries.delete(session);
-      if (replacement) entries.set(session, { ...replacement, at: now });
-      const tmp = `${PENDING}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries([...entries].slice(-50))) + "\n", { mode: 0o600 });
-      renameSync(tmp, PENDING);
-      return previous;
-    } catch {
-      return null;
-    } finally {
-      try { rmdirSync(lock); } catch {}
-    }
-  }
-  return null;
+// What a Claude Code permission prompt is about: PermissionRequest knows, Notification asks
+// for the alert. One small file per session, read once.
+function pendingFile(session) {
+  return join(DATA, "pending", `${session}.json`);
 }
 
-function play(id, parts, pendingSession) {
+function stash(session, words) {
+  if (!session) return;
+  if (!words) return rmSync(pendingFile(session), { force: true });
+  mkdirSync(join(DATA, "pending"), { recursive: true });
+  const tmp = `${pendingFile(session)}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(words), { mode: 0o600 });
+  renameSync(tmp, pendingFile(session));
+}
+
+// The prompt's words, if they're fresh and about the tool the notification names.
+async function unstash(session, message) {
+  const file = pendingFile(session);
+  for (let i = 0; i < 5 && !existsSync(file); i++) await delay(80); // both hooks start together
+  try {
+    const mine = `${file}.${process.pid}.taken`;
+    renameSync(file, mine); // only one reader gets it
+    const saved = JSON.parse(readFileSync(mine, "utf8"));
+    const fresh = Date.now() - statSync(mine).mtimeMs < PENDING_TTL;
+    rmSync(mine, { force: true });
+    const tool = String(message ?? "").match(/permission to use (\S+)/)?.[1];
+    return fresh && (!tool || tool === saved.tool) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function play(id, parts, pending) {
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--play"], {
     detached: true,
     stdio: ["pipe", "ignore", "ignore"],
@@ -138,7 +130,7 @@ function play(id, parts, pendingSession) {
   child.stdin.on("error", () => {});
   child.stdin.end(JSON.stringify({
     id,
-    pendingSession,
+    pending,
     sessionId,
     cwd: typeof input.cwd === "string" ? input.cwd : null,
     options: {
@@ -172,19 +164,20 @@ if (event === "UserPromptSubmit") {
 } else if (event === "Notification") {
   const id = notificationAlert(input);
   log(`${tag} -> ${id ?? "no alert"}`);
-  if (id) play(id, null, id === "approval" && liveLocal ? sessionId : null);
+  if (id) play(id, null, id !== "reminder" && liveLocal && sessionId ? { message: input.message } : null);
 } else if (event === "PermissionRequest") {
   const id = c.hooks.permission ? "approval" : null;
   const parts = id && liveLocal ? permissionWords(input.tool_name, input.tool_input) : null;
   if (process.argv[2] === "--stash-permission") {
-    if (id && liveLocal) await pendingPermission(sessionId, parts && { tool_name: input.tool_name, ...parts });
+    stash(sessionId, parts && { tool: input.tool_name, ...parts });
   } else {
     log(`${tag} -> ${id ?? "no alert"}`);
     if (id) play(id, parts);
   }
 } else if (event === "Stop") {
+  stash(sessionId, null); // answered or not, no prompt is open any more
   const turns = readTurns();
-  const start = turns[session];
+  const start = Object.hasOwn(turns, session) ? turns[session] : null;
   delete turns[session];
   writeTurns(turns);
   const secs = start ? Math.round((Date.now() - Date.parse(start)) / 1000) : null;
