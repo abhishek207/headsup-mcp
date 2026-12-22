@@ -267,7 +267,7 @@ test("settings page: new controls have radiogroup semantics, CSP compliance and 
   assert.match(html, /Hear earphones sound/);
   assert.match(html, /Hear speaker sound/);
   assert.match(html, /Speaker limit/);
-  assert.match(html, /Your own instructions win over the alert detail level\./);
+  assert.match(html, /How much alerts say sets how much of them is spoken./);
   const repoUrl = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).repository.url.replace(/^git\+|\.git$/g, "");
   assert.ok(html.includes(`<a href="${repoUrl}" target="_blank" rel="noopener">Star on GitHub</a>`), "quiet footer link to repo");
   assert.doesNotMatch(html, /api\.github\.com/, "no request to GitHub");

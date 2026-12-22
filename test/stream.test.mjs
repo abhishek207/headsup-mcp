@@ -73,3 +73,87 @@ test("the forced preview records the overridden level and actual line, and CLI s
     delete process.env.HEADS_UP_FAKE_TTS;
   }
 });
+
+const { composeStream, streamable, streamPlan, streamTiming } = await import("../speech.mjs");
+const voice = "local-am_michael";
+const lead = "Thread: Fix pricing page, in Kosh.";
+const body = "The pricing page is ready for review, but the mobile layout still needs your approval.";
+const options = { greet: "Hello from Kosh.", greetId: "start-test", msgId: "live", text: `${lead} ${body}` };
+
+test("a cached opening permits an earlier pace sample without a playback split", () => {
+  const cached = { greetHit: true, leadHit: true };
+  const [greetUnit, leadUnit, bodyUnit] = streamPlan(options, cached);
+  assert.equal(greetUnit.pause, 600);
+  assert.deepEqual(leadUnit.parts, [lead]);
+  assert.deepEqual(bodyUnit.parts, [
+    "The pricing page is ready for review,",
+    "but the mobile layout still needs your approval.",
+  ]);
+  assert.deepEqual(streamPlan(options)[2].parts, [body]);
+  const short = { ...options, text: `${lead} This clause is sufficiently long to qualify, but too short.` };
+  assert.equal(streamPlan(short, cached)[2].parts.length, 1);
+  const implicit = "This is the checkout refunds channel.";
+  assert.equal(streamPlan({ ...options, text: `${implicit} ${body}` })[1].text, implicit);
+});
+
+test("per-piece deadlines release a cold opening while the next sentence renders", () => {
+  const units = streamPlan(options);
+  const queued = [];
+  let now = 0;
+  let timer;
+  const timing = streamTiming(units, (value) => queued.push(value), {
+    now: () => now,
+    after: (seconds, fn) => {
+      timer = { at: now + seconds, fn };
+      return () => { timer = null; };
+    },
+  });
+  timing.generated(0, options.greet, options.greet.length * 0.023);
+  timing.ready("hello", 0.5);
+  now = 1;
+  timing.generated(1, lead, lead.length * 0.023);
+  timing.ready("place", 1.2);
+  assert.deepEqual(queued, []);
+  assert.ok(timer.at > now && timer.at < now + body.length * 0.023);
+  now = timer.at;
+  timer.fn();
+  assert.deepEqual(queued, ["hello", 600, "place"]);
+  timing.generated(2, body, body.length * 0.023);
+  timing.ready("body", 2);
+  timing.finish();
+  assert.deepEqual(queued, ["hello", 600, "place", "body"]);
+});
+
+test("different local alerts reuse the same lead and stream joined clauses as one WAV", { skip }, async (t) => {
+  const c = normalize({ ...optedIn, custom_voices: [{ provider: "local", provider_id: "am_michael" }] });
+  process.env.HEADS_UP_FAKE_TTS = "1";
+  process.env.HEADS_UP_FAKE_TTS_LOAD_MS = "40";
+  process.env.HEADS_UP_FAKE_TTS_JITTER = "0.1";
+  process.env.HEADS_UP_FAKE_TTS_MS = "2";
+  t.after(() => {
+    for (const name of ["FAKE_TTS", "FAKE_TTS_LOAD_MS", "FAKE_TTS_JITTER", "FAKE_TTS_MS"]) delete process.env[`HEADS_UP_${name}`];
+  });
+  const seconds = (f) => pcmSeconds(pcmOf(readFileSync(f)));
+  const dir = join(DATA, "segments", voice);
+  const cold = [];
+  assert.ok(streamable(voice, c, options));
+  await composeStream(voice, c, options, (value) => cold.push(value));
+  assert.equal(cold.length, 4);
+  const leadFile = readdirSync(dir).find((f) => f.startsWith("lead-"));
+  assert.ok(leadFile);
+  const cachedLead = readFileSync(join(dir, leadFile));
+
+  const warm = [];
+  const updated = { ...options, lead, text: options.text.replace("approval", "attention") };
+  await composeStream(voice, c, updated, (value) => warm.push(value));
+  assert.equal(warm.length, 4, "greeting, fixed pause, place and joined body");
+  assert.equal(seconds(warm[2]), seconds(cold[2]));
+  assert.ok(seconds(warm[3]) > seconds(cold[3]) + 0.1, "the warm body contains both fake clauses");
+  assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("lead-")), [leadFile]);
+  assert.deepEqual(readFileSync(join(dir, leadFile)), cachedLead);
+
+  const changedGreet = [];
+  await composeStream(voice, c, { ...updated, greet: "Hello.", greetId: "short-greeting" }, (value) => changedGreet.push(value));
+  assert.ok(seconds(changedGreet[0]) < seconds(changedGreet[2]), "a cached lead follows a newly made greeting");
+  assert.equal(changedGreet[1], 600);
+});
