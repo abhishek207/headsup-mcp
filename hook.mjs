@@ -163,7 +163,7 @@ if (event === "UserPromptSubmit") {
   log(`${tag} turn started`);
 } else if (event === "Notification") {
   const id = notificationAlert(input);
-  log(`${tag} -> ${id ?? "no alert"}`);
+  log(`${tag} type=${input.notification_type ?? "-"} -> ${id ?? "no alert"}`);
   if (id) play(id, null, id !== "reminder" && liveLocal && sessionId ? { message: input.message } : null);
 } else if (event === "PermissionRequest") {
   const id = c.hooks.permission ? "approval" : null;
@@ -171,7 +171,7 @@ if (event === "UserPromptSubmit") {
   if (process.argv[2] === "--stash-permission") {
     stash(sessionId, parts && { tool: input.tool_name, ...parts });
   } else {
-    log(`${tag} -> ${id ?? "no alert"}`);
+    log(`${tag} tool=${input.tool_name ?? "-"} -> ${id ?? "no alert"}`);
     if (id) play(id, parts);
   }
 } else if (event === "Stop") {
