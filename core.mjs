@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { DATA, ROOT, claudeAppData } from "./paths.mjs";
+import { DATA, ROOT, claudeAppData, writeJson } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
 import { MAC } from "./platform/common.mjs";
 import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo, withoutKeys } from "./speech.mjs";
@@ -223,12 +223,6 @@ function readJson(path, fallback) {
   } catch {
     return fallback;
   }
-}
-
-function writeJson(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-  renameSync(tmp, path);
 }
 
 export function loadConfig() {

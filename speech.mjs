@@ -8,7 +8,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { dirname, join } from "node:path";
-import { DATA } from "./paths.mjs";
+import { DATA, writeJson } from "./paths.mjs";
 import { PAUSE_MS, PROVIDERS, PROVIDER_NAMES, VOICES, cachedSegment, concatClips, extractGreeting, extractMessage, hasKey, joinClips, joinClipsAsync, levelClip, localParts, pcmOf, pcmSeconds, segKey, synth } from "./tts.mjs";
 
 const SEGMENTS = join(DATA, "segments");
@@ -87,9 +87,7 @@ export function spend(provider, chars, kind = "other") {
   d.by[kind] = (d.by[kind] ?? 0) + chars;
   const keep = Object.keys(u.days).sort().slice(-62);
   u.days = Object.fromEntries(keep.map((k) => [k, u.days[k]]));
-  const tmp = `${USAGE}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(u, null, 2) + "\n");
-  renameSync(tmp, USAGE);
+  writeJson(USAGE, u);
 }
 
 export const spentToday = (provider) => readUsage().days[day()]?.[provider] ?? 0;

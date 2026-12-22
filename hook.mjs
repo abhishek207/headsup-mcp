@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { DATA, alert, loadConfig, loadHistory, projectFor, sessionKey, sessionTitle } from "./core.mjs";
+import { writeJson } from "./paths.mjs";
 import { permissionWords, stopWords } from "./say.mjs";
 import { voiceInfo } from "./speech.mjs";
 
@@ -82,9 +83,7 @@ function readTurns() {
 function writeTurns(turns) {
   const now = Date.now();
   const fresh = Object.fromEntries(Object.entries(turns).filter(([, t]) => now - Date.parse(t) < DAY));
-  const tmp = `${TURNS}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(fresh, null, 2) + "\n");
-  renameSync(tmp, TURNS);
+  writeJson(TURNS, fresh);
 }
 
 // What a Claude Code permission prompt is about: PermissionRequest knows, Notification asks
@@ -97,9 +96,7 @@ function stash(session, words) {
   if (!session) return;
   if (!words) return rmSync(pendingFile(session), { force: true });
   mkdirSync(join(DATA, "pending"), { recursive: true });
-  const tmp = `${pendingFile(session)}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(words), { mode: 0o600 });
-  renameSync(tmp, pendingFile(session));
+  writeJson(pendingFile(session), words);
 }
 
 // The prompt's words, if they're fresh and about the tool the notification names.

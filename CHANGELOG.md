@@ -10,6 +10,7 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 - Softer sound in earphones: less bass and less sharpness, with four strengths (`sound.headphones`). The chime is softer there too.
 - The volume cap on speakers is now a firm limit. A louder setting is turned down while the alert plays, then put back.
 - Fixed: a finished turn stayed silent when another session had spoken since it started.
+- Fixed: on Windows an alert could be lost when another program was reading the alert log at that moment.
 - Fixed: a `wording` entry named like a built-in object property stopped the settings file from loading.
 - `headsup say` names the current thread and project.
 
