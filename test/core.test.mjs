@@ -152,6 +152,20 @@ test("project names", () => {
   assert.equal(isProjectName("brand-bakery-2026"), true);
 });
 
+test("project lookup reads repository and worktree metadata", () => {
+  const repo = join(DATA, "catalog");
+  const worktree = join(DATA, "worktree");
+  const gitdir = join(repo, ".git", "worktrees", "fix-refunds");
+  mkdirSync(gitdir, { recursive: true });
+  mkdirSync(join(repo, "nested"));
+  mkdirSync(join(worktree, "checkout"), { recursive: true });
+  writeFileSync(join(worktree, ".git"), `gitdir: ${gitdir}\n`);
+  writeFileSync(join(gitdir, "commondir"), "../..\n");
+  assert.equal(core.projectFor(join(repo, "nested")), "catalog");
+  assert.equal(core.projectFor(join(worktree, "checkout")), "catalog");
+  assert.equal(core.projectFor(join(DATA, "scratch")), null);
+});
+
 test("alert: unknown status is an error, a blocked one is recorded as skipped", () => {
   assert.equal(alert("nope").ok, false);
   process.env.HEADS_UP_DISABLED = "1";

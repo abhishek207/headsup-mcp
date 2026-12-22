@@ -2,10 +2,13 @@ import { cleanMessage } from "./speech.mjs";
 
 export const SAY_LEVELS = Object.freeze(["short", "brief", "detailed"]);
 const LIMITS = { short: 160, brief: 360, detailed: Infinity };
-const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+let segmenter;
 
 const spoken = (value) => typeof value === "string" ? cleanMessage(value, Infinity) : "";
-const sentences = (value) => Array.from(segmenter.segment(value), ({ segment }) => segment.trim()).filter(Boolean);
+function* sentences(value) {
+  segmenter ??= new Intl.Segmenter("en", { granularity: "sentence" });
+  for (const { segment } of segmenter.segment(value)) if (segment.trim()) yield segment.trim();
+}
 
 function fit(text, limit, required) {
   if (text.length <= limit) return text;
@@ -38,7 +41,7 @@ export function sayLine({ detail = "brief", limit = 360, place = true, title, wh
   const structured = spoken(need);
   const body = structured || spoken(message);
   if (!body) return "";
-  const first = sentences(body)[0];
+  const first = sentences(body).next().value;
   const room = Math.max(Math.floor(cap / 3), cap - first.length - 1);
   const labelFor = (text) => fit(placeLine(title, where, barePlace(project), text), room, true);
   let line = fit(body, cap, true);
@@ -82,7 +85,7 @@ function prose(value) {
 }
 
 export function stopWords(message) {
-  const parts = sentences(spoken(prose(message)));
+  const parts = [...sentences(spoken(prose(message)))];
   if (!parts.length) return null;
   const question = /\?$/.test(parts.at(-1));
   const asked = question ? parts.pop() : parts.shift();

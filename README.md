@@ -13,7 +13,7 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
 - **Local voice** (free, optional): a voice model that speaks on your computer with no key and no account, in two sizes you can hear before downloading. 12 voices (American, British and Indian English), no daily limit. See [Local voice](#local-voice).
 - **Project names** (local voice or your key): "Hello from Brand Bakery Hub." Each project's name is recorded once, then cached.
 - **Which chat needs you**: with several sessions open, the line opens with the chat's title as the Claude app shows it (or your `/rename` title in Claude Code): "Hello from Kosh. Thread: Fix Safari export button. I need your review." Always with the local voice; with a paid voice only on lines Claude writes itself.
-- **Claude's own words** (local voice or your key): when a fixed line doesn't say enough, Claude adds a short `message` ("The migration ran, but two tables need your review.") and it's spoken live. Lines are cleaned (no code or links), capped in length and cached. With a key they also count against a daily character budget. If it can't be recorded, the regular alert plays.
+- **Agent's own words** (local voice or your key): alerts can say where the work is, what the agent needs and why. Heads-up cleans and caps the words before recording them. Paid voices use a daily character budget. If recording fails, the regular alert plays.
 - **Any voice from your provider** (your key): add voices from your ElevenLabs account or any of Sarvam's 37 speakers on the settings page. Alerts in that voice are recorded the first time each plays, or all at once.
 - **Your own wording** (local voice or your key): change what any alert says on the settings page; only that line is recorded.
 - **Cost you can see**: characters used today and this month per provider, plus your ElevenLabs plan's credit counter.
@@ -80,7 +80,7 @@ From a checkout, `npm run setup` does the same with the local copy. It's safe to
 | Manifest | `.claude-plugin/plugin.json` (MCP server inline) | `.codex-plugin/plugin.json` |
 | MCP server `heads-up` | `server.mjs` | `server.mjs` via `.codex-plugin/mcp.json` |
 | Skill | `skills/heads-up/SKILL.md` | same |
-| Hooks | `hooks/hooks.json`: prompt, notification, stop | `hooks/codex.json`: prompt, permission request, stop |
+| Hooks | `hooks/hooks.json`: prompt, permission request, notification, stop | `hooks/codex.json`: prompt, permission request, stop |
 | Marketplace | `.claude-plugin/marketplace.json` | same file (Codex reads it) |
 
 Check the manifests with `npm run validate`.
@@ -108,6 +108,16 @@ headsup say "The build is green."   # hear a line of your own (local voice or yo
 headsup usage        # characters sent to your voice providers
 headsup local install   # download the free local voice (full, or: headsup local install small); headsup local remove
 ```
+
+### Spoken alert detail
+
+The `say.detail` setting controls how much live alerts say. Each level respects the voice's character limit. Set `say.place` to `false` to leave out the opening location.
+
+- **Short** allows up to 160 characters. “This is the checkout refunds thread. I need you to choose instant refunds or nightly batches.”
+- **Brief** is the default and allows up to 360 characters. “This is the checkout refunds thread. I need you to choose instant refunds or nightly batches. Checkout is waiting on this choice.”
+- **Detailed** uses the voice's configured limit. “This is the checkout refunds thread. I need you to choose instant refunds or nightly batches. Checkout is waiting on this choice. Both flows passed tests. I recommend batches because they cost less.”
+
+With live speech on and the free local voice selected, permission and long-turn hooks can also say what needs your attention.
 
 ### Instructions for agents
 

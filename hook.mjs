@@ -35,21 +35,30 @@ function log(msg) {
   }
 }
 
-// Detached child: run the guardrails, log, play, then exit.
+let input;
+try {
+  input = JSON.parse(readFileSync(0, "utf8"));
+} catch {
+  process.exit(0);
+}
+if (!input || typeof input !== "object") process.exit(0);
+
+// Detached child: read any saved permission, run the guardrails and play.
 if (process.argv[2] === "--play") {
-  const { id, options } = JSON.parse(readFileSync(0, "utf8"));
-  const r = alert(id, { ...options, meta: { entrypoint } });
+  const { id, options, pendingSession, cwd, sessionId } = input;
+  const saved = pendingSession && await pendingPermission(pendingSession);
+  const r = alert(id, {
+    ...options,
+    ...(saved && { need: saved.need, why: saved.why }),
+    project: projectFor(cwd),
+    title: sessionTitle(process.env, sessionId ?? process.env.CLAUDE_CODE_SESSION_ID),
+    meta: { entrypoint },
+  });
   if (r.done) await r.done;
   process.exit(0);
 }
 
-let input = {};
-try {
-  input = JSON.parse(readFileSync(0, "utf8") || "{}");
-} catch {
-  process.exit(0);
-}
-const event = input?.hook_event_name;
+const event = input.hook_event_name;
 if (!["UserPromptSubmit", "Notification", "PermissionRequest", "Stop"].includes(event)) process.exit(0);
 const sessionId = typeof input.session_id === "string" && /^[\w-]{1,128}$/.test(input.session_id) ? input.session_id : null;
 const session = sessionId ?? "unknown";
@@ -81,8 +90,8 @@ function writeTurns(turns) {
 
 // Serialize the read/modify/write so simultaneous sessions keep each other's
 // entries, and consume a session's entry at most once.
-async function pendingPermission(replacement) {
-  if (!sessionId) return null;
+async function pendingPermission(session, replacement) {
+  if (!session) return null;
   const lock = `${PENDING}.lock`;
   for (let attempt = 0; attempt < 20; attempt++) {
     try {
@@ -102,9 +111,9 @@ async function pendingPermission(replacement) {
       } catch {}
       const now = Date.now();
       const entries = new Map(Object.entries(saved ?? {}).filter(([, p]) => p?.at <= now && now - p.at < PENDING_TTL));
-      const previous = entries.get(sessionId);
-      entries.delete(sessionId);
-      if (replacement) entries.set(sessionId, { ...replacement, at: now });
+      const previous = entries.get(session);
+      entries.delete(session);
+      if (replacement) entries.set(session, { ...replacement, at: now });
       const tmp = `${PENDING}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify(Object.fromEntries([...entries].slice(-50))) + "\n", { mode: 0o600 });
       renameSync(tmp, PENDING);
@@ -118,7 +127,7 @@ async function pendingPermission(replacement) {
   return null;
 }
 
-function play(id, parts) {
+function play(id, parts, pendingSession) {
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--play"], {
     detached: true,
     stdio: ["pipe", "ignore", "ignore"],
@@ -129,13 +138,14 @@ function play(id, parts) {
   child.stdin.on("error", () => {});
   child.stdin.end(JSON.stringify({
     id,
+    pendingSession,
+    sessionId,
+    cwd: typeof input.cwd === "string" ? input.cwd : null,
     options: {
       need: parts?.need,
       why: parts?.why,
       more: parts?.more,
       source: `hook:${event}`,
-      project: projectFor(typeof input.cwd === "string" ? input.cwd : null),
-      title: sessionTitle(process.env, sessionId ?? process.env.CLAUDE_CODE_SESSION_ID),
     },
   }));
   child.unref();
@@ -158,12 +168,12 @@ if (event === "UserPromptSubmit") {
 } else if (event === "Notification") {
   const id = notificationAlert(input);
   log(`${tag} -> ${id ?? "no alert"}`);
-  if (id) play(id, id === "approval" && liveLocal ? await pendingPermission() : null);
+  if (id) play(id, null, id === "approval" && liveLocal ? sessionId : null);
 } else if (event === "PermissionRequest") {
   const id = c.hooks.permission ? "approval" : null;
   const parts = id && liveLocal ? permissionWords(input.tool_name, input.tool_input) : null;
   if (process.argv[2] === "--stash-permission") {
-    if (id && liveLocal) await pendingPermission(parts && { tool_name: input.tool_name, ...parts });
+    if (id && liveLocal) await pendingPermission(sessionId, parts && { tool_name: input.tool_name, ...parts });
   } else {
     log(`${tag} -> ${id ?? "no alert"}`);
     if (id) play(id, parts);

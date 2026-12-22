@@ -7,9 +7,9 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { DATA, ROOT, claudeAppData } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
 import { MAC } from "./platform/common.mjs";
@@ -651,14 +651,28 @@ export function projectFor(cwd) {
   if (!cwd || cwd === homedir()) return null;
   let name = basename(cwd);
   try {
-    const common = execFileSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (common.endsWith("/.git")) name = basename(dirname(common));
+    let dir = realpathSync(cwd);
+    for (;;) {
+      let git = join(dir, ".git");
+      const marker = statSync(git, { throwIfNoEntry: false });
+      if (marker) {
+        if (marker.isFile() && marker.size < 8192) {
+          const pointer = readFileSync(git, "utf8").match(/^gitdir: (.+)/)?.[1].trim();
+          if (!pointer) break;
+          git = resolve(dir, pointer);
+        } else if (!marker.isDirectory()) break;
+        const commonFile = join(git, "commondir");
+        const commonInfo = statSync(commonFile, { throwIfNoEntry: false });
+        const common = commonInfo?.isFile() && commonInfo.size < 8192 ? resolve(git, readFileSync(commonFile, "utf8").trim()) : git;
+        if (basename(common) === ".git") name = basename(dirname(common));
+        break;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
   } catch {
-    // not a git repo
+    // Missing or unreadable Git metadata: use the folder name.
   }
   return isProjectName(name) ? name : null;
 }
@@ -813,6 +827,7 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
     said = sayLine({ ...script, project: fallbackProject, message: textFor(status, c) });
   }
   const reason = force ? null : blockedReason(status, c);
+  // Record before synthesis so Stop can see that notify_user already alerted.
   const id = reason ? undefined : randomUUID();
   record({ status, source, ...(project && { project }), ...(thread && { thread: title.trim() }), ...meta, detail: level, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
   if (reason) return { ok: true, played: false, reason };
