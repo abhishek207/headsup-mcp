@@ -13,16 +13,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { DATA, alert, loadConfig, loadHistory, projectFor, sessionKey, sessionTitle } from "./core.mjs";
-import { permissionWords, stopWords } from "./say.mjs";
-import { voiceInfo } from "./speech.mjs";
-
-const TURNS = join(DATA, "turns.json");
-const LOG = join(DATA, "hook.log");
+let LOG;
 const PENDING_TTL = 60 * 1000;
 const DAY = 24 * 3600 * 1000;
 
 const entrypoint = process.env.CLAUDE_CODE_ENTRYPOINT ?? "unknown";
+const args = process.argv.slice(2);
+const app = entrypoint === "t3-code" ? "t3" : args.includes("claude-code") ? "claude-code" : args.includes("codex") ? "codex" : "other";
 
 // One line per hook decision, for troubleshooting. Trimmed when it passes ~200 KB.
 function log(msg) {
@@ -42,33 +39,65 @@ try {
 }
 if (!input || typeof input !== "object") process.exit(0);
 
-// Detached child: read any saved permission, run the guardrails and play.
-if (process.argv[2] === "--play") {
-  const { id, options, pending, cwd, sessionId } = input;
-  const saved = pending && await unstash(sessionId, pending.message);
-  const r = alert(id, {
-    ...options,
-    ...(saved && { need: saved.need, why: saved.why }),
-    project: projectFor(cwd),
-    title: sessionTitle(process.env, sessionId ?? process.env.CLAUDE_CODE_SESSION_ID),
-    meta: { entrypoint },
-  });
-  if (r.done) await r.done;
-  process.exit(0);
+function storageError(e) {
+  if (!["EACCES", "EDQUOT", "EIO", "ENOENT", "ENOSPC", "ENOTDIR", "EPERM", "EROFS"].includes(e.code)) throw e;
+  if (LOG) log(`storage unavailable (${e.code})`);
 }
 
 const event = input.hook_event_name;
-if (!["UserPromptSubmit", "Notification", "PermissionRequest", "Stop"].includes(event)) process.exit(0);
+const playing = args.includes("--play");
+if (!playing && !["UserPromptSubmit", "Notification", "PermissionRequest", "Stop", "SessionEnd"].includes(event)) process.exit(0);
+const requests = await import("./requests.mjs").catch(storageError);
+if (!requests) process.exit(0);
+const { closeRequest, openRequest } = requests;
+const { DATA } = await import("./paths.mjs");
+const TURNS = join(DATA, "turns.json");
+LOG = join(DATA, "hook.log");
 const sessionId = typeof input.session_id === "string" && /^[\w-]{1,128}$/.test(input.session_id) ? input.session_id : null;
 const session = sessionId ?? "unknown";
 const tag = `${event} session=${session.slice(0, 8)} entry=${entrypoint} attended=${process.env.CLAUDE_CODE_SESSION_ATTENDED ?? "-"}`;
-
 const headless = /^sdk/.test(entrypoint) || process.env.CLAUDE_CODE_SESSION_ATTENDED === "0";
 if (headless && process.env.HEADS_UP_ALLOW_HEADLESS !== "1") {
   log(`${tag} ignored: background session`);
   process.exit(0);
 }
-const c = loadConfig();
+if (event !== "Notification" && !playing) closeRequest(sessionId);
+if (event === "SessionEnd") process.exit(0);
+if (event === "UserPromptSubmit") {
+  writeTurns({ ...readTurns(), [session]: new Date().toISOString() });
+  log(`${tag} turn started`);
+  process.exit(0);
+}
+const { alert, loadConfig, loadHistory, projectFor, sessionKey, sessionTitle } = await import("./core.mjs");
+const { permissionWords, stopWords } = await import("./say.mjs");
+const { cleanMessage, voiceInfo } = await import("./speech.mjs");
+const cwd = typeof input.cwd === "string" ? input.cwd : null;
+function request(kind, tool, need) {
+  if (!sessionId) return;
+  const title = input.session_title ?? loadHistory().find((row) => row?.session === sessionId && row.thread)?.thread;
+  openRequest({ app, session: sessionId, project: projectFor(cwd),
+    title: typeof title === "string" ? cleanMessage(title, 81) || null : null,
+    kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path });
+}
+
+// Detached child: read any saved permission, run the guardrails and play.
+if (playing) {
+  const { id, options, pending, cwd, sessionId } = input;
+  const saved = pending && await unstash(sessionId, pending.message);
+  const r = alert(id, {
+    ...options,
+    app: input.app ?? "other",
+    ...(saved && { need: saved.need, why: saved.why }),
+    project: projectFor(cwd),
+    title: sessionTitle(process.env, sessionId ?? process.env.CLAUDE_CODE_SESSION_ID),
+    meta: { entrypoint, ...(sessionId && { session: sessionId }) },
+  });
+  if (r.done) await r.done;
+  process.exit(0);
+}
+
+let c;
+try { c = loadConfig(); } catch (e) { storageError(e); process.exit(0); }
 const liveLocal = c.live.enabled && voiceInfo(c.voice, c)?.provider === "local";
 
 function readTurns() {
@@ -83,8 +112,10 @@ function writeTurns(turns) {
   const now = Date.now();
   const fresh = Object.fromEntries(Object.entries(turns).filter(([, t]) => now - Date.parse(t) < DAY));
   const tmp = `${TURNS}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(fresh, null, 2) + "\n");
-  renameSync(tmp, TURNS);
+  try {
+    writeFileSync(tmp, JSON.stringify(fresh, null, 2) + "\n");
+    renameSync(tmp, TURNS);
+  } catch (e) { storageError(e); }
 }
 
 // What a Claude Code permission prompt is about: PermissionRequest knows, Notification asks
@@ -95,11 +126,13 @@ function pendingFile(session) {
 
 function stash(session, words) {
   if (!session) return;
-  if (!words) return rmSync(pendingFile(session), { force: true });
-  mkdirSync(join(DATA, "pending"), { recursive: true });
-  const tmp = `${pendingFile(session)}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(words), { mode: 0o600 });
-  renameSync(tmp, pendingFile(session));
+  try {
+    if (!words) return rmSync(pendingFile(session), { force: true });
+    mkdirSync(join(DATA, "pending"), { recursive: true });
+    const tmp = `${pendingFile(session)}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(words), { mode: 0o600 });
+    renameSync(tmp, pendingFile(session));
+  } catch (e) { storageError(e); }
 }
 
 // The prompt's words, if they're fresh and about the tool the notification names.
@@ -130,9 +163,10 @@ function play(id, parts, pending) {
   child.stdin.on("error", () => {});
   child.stdin.end(JSON.stringify({
     id,
+    app,
     pending,
     sessionId,
-    cwd: typeof input.cwd === "string" ? input.cwd : null,
+    cwd,
     options: {
       need: parts?.need,
       why: parts?.why,
@@ -145,7 +179,7 @@ function play(id, parts, pending) {
 
 // Whether a logged alert came from this session. Agents that don't say which session they are
 // (Codex) are matched by project.
-const sameSession = (h) => (h.session ? [sessionKey(), sessionId].includes(h.session) : (h.project ?? null) === projectFor(input.cwd));
+const sameSession = (h) => (h.session ? [sessionKey(), sessionId].includes(h.session) : (h.project ?? null) === projectFor(cwd));
 
 // Which alert a Notification maps to, or null. Falls back to the message text
 // for Claude Code versions that don't send notification_type.
@@ -158,23 +192,27 @@ function notificationAlert({ notification_type: type, message = "" }) {
   return null;
 }
 
-if (event === "UserPromptSubmit") {
-  writeTurns({ ...readTurns(), [session]: new Date().toISOString() });
-  log(`${tag} turn started`);
-} else if (event === "Notification") {
+if (event === "Notification") {
   const id = notificationAlert(input);
   log(`${tag} type=${input.notification_type ?? "-"} -> ${id ?? "no alert"}`);
   if (id) play(id, null, id !== "reminder" && liveLocal && sessionId ? { message: input.message } : null);
 } else if (event === "PermissionRequest") {
   const id = c.hooks.permission ? "approval" : null;
-  const parts = id && liveLocal ? permissionWords(input.tool_name, input.tool_input) : null;
-  if (process.argv[2] === "--stash-permission") {
+  const tool = typeof input.tool_name === "string" && /^[\w.-]{1,170}$/.test(input.tool_name) ? input.tool_name : null;
+  const words = permissionWords(tool, input.tool_input);
+  const kind = /^(AskUserQuestion|request_user_input)$/i.test(tool) ? "question" : /^ExitPlanMode$/i.test(tool) ? "plan" : "permission";
+  request(kind, tool, words?.need ?? "I need your approval.");
+  const parts = id && liveLocal ? words : null;
+  if (args.includes("--stash-permission")) {
     stash(sessionId, parts && { tool: input.tool_name, ...parts });
   } else {
     log(`${tag} tool=${input.tool_name ?? "-"} -> ${id ?? "no alert"}`);
     if (id) play(id, parts);
   }
 } else if (event === "Stop") {
+  const last = input.last_assistant_message;
+  const words = typeof last === "string" && last.includes("?") ? stopWords(last) : null;
+  if (words?.status === "input") request("text", null, words.need);
   stash(sessionId, null); // answered or not, no prompt is open any more
   const turns = readTurns();
   const start = Object.hasOwn(turns, session) ? turns[session] : null;
@@ -188,8 +226,8 @@ if (event === "UserPromptSubmit") {
     // Claude already called notify_user this turn and chose the alert; don't double up.
     log(`${tag} turn ${secs}s, Claude already alerted`);
   } else {
-    const parts = liveLocal ? stopWords(input.last_assistant_message) : null;
-    const isQuestion = typeof input.last_assistant_message === "string" && input.last_assistant_message.trim().endsWith("?");
+    const parts = liveLocal ? (words ?? stopWords(last)) : null;
+    const isQuestion = typeof last === "string" && last.trim().endsWith("?");
     const id = parts?.status ?? (isQuestion ? "input" : "completed");
     log(`${tag} turn ${secs}s -> ${id}`);
     play(id, parts);

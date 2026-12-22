@@ -44,6 +44,26 @@ test("MCP server: initialize, list, call", () => {
   assert.deepEqual(out[6].result, {});
 });
 
+test("MCP initialize identifies the client in detached alert history", () => {
+  for (const [name, entrypoint, app] of [
+    ["claude-code", "cli", "claude-code"], ["codex-mcp-client", "cli", "codex"],
+    ["Antigravity", "cli", "antigravity"], ["claude-code", "t3-code", "t3"],
+    ["a different client", "cli", "other"],
+  ]) {
+    const input = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name } } },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "notify_user", arguments: { status: "completed" } } },
+    ].map((row) => JSON.stringify(row)).join("\n");
+    const result = spawnSync(process.execPath, [SERVER], {
+      input, encoding: "utf8", env: { ...process.env, HEADS_UP_DISABLED: "1", CLAUDE_CODE_ENTRYPOINT: entrypoint },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const [row] = JSON.parse(readFileSync(join(DATA, "state.json"), "utf8")).history;
+    assert.equal(row.app, app);
+    assert.equal(row.voice, "american-male");
+  }
+});
+
 test("MCP server: structured and legacy requests both respect the configured level", () => {
   writeFileSync(join(DATA, "config.json"), JSON.stringify({ say: { detail: "short" } }));
   const call = (args) => {

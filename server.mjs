@@ -16,6 +16,16 @@ const config = loadConfig();
 const PREPARE_WAIT_MS = 15_000; // how long the tool waits for a live line to be recorded
 // The user's instructions for agents, from the settings page. Read once, when the session starts.
 const USER_NOTE = agentInstructions(config);
+let app = "other";
+
+function clientApp(name) {
+  const client = typeof name === "string" ? name.trim().toLowerCase().replace(/\s+/g, "-") : "";
+  if (process.env.CLAUDE_CODE_ENTRYPOINT === "t3-code") return "t3";
+  if (/^(claude-?(code|cli)|claude)$/.test(client)) return "claude-code";
+  if (/^codex(?:-|$)/.test(client)) return "codex";
+  if (/^(?:google-)?antigravity(?:-|$)/.test(client)) return "antigravity";
+  return "other";
+}
 
 const TOOL = {
   name: "notify_user",
@@ -146,7 +156,7 @@ async function callTool(args) {
   const { status, repeat, volume, folder, where, need, why, more, message } = args ?? {};
   const w = runAlert(status, {
     repeat: Number(repeat) || 1, volume, project: projectFor(workDir(folder)), title: sessionTitle(),
-    where, need, why, more, message, meta: sessionKey() ? { session: sessionKey() } : {},
+    app, where, need, why, more, message, meta: sessionKey() ? { session: sessionKey() } : {},
   });
   const r = (await w.first) ?? { ok: false, error: "the alert stopped before it started" };
   if (!r.ok) return { isError: true, content: [{ type: "text", text: r.error }] };
@@ -162,6 +172,7 @@ async function callTool(args) {
 async function handle(msg) {
   switch (msg.method) {
     case "initialize":
+      app = clientApp(msg.params?.clientInfo?.name);
       return {
         protocolVersion: msg.params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
