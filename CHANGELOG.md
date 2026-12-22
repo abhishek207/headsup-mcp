@@ -7,6 +7,7 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 - Use `headsup config` to inspect, edit and check settings. Broken files fall back to the last good settings. The settings page preserves changes made through the command and saves your theme.
 - Heads-up tracks sessions waiting for a permission decision or an answer until the session moves on.
 - Use Report a problem on the settings page to preview a diagnostic report before sharing it on GitHub.
+- On Windows, close local voice downloads before clearing their temporary files.
 
 - Alerts say where they come from (thread, channel, project or folder), what you need to do, and why. Pick Short, Brief or Detailed on the settings page (`say.detail`), and whether the place is spoken (`say.place`).
 - Permission prompts and long turns say what is being asked, in the free local voice with live lines on.
