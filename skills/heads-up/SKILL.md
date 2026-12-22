@@ -1,6 +1,6 @@
 ---
 name: heads-up
-description: Use notify_user to speak an alert when the user needs to act, a long task finishes or fails, or work starts that they can step away from.
+description: When and how to call the heads-up notify_user tool, which speaks a short alert on the user's computer so they come back to the computer. Use at the end of any turn where the user has to act (review, input, approval, an answer), when a long task finishes or fails, and when starting work they can walk away from. Also use when the user asks to see or change Heads-up settings.
 ---
 
 # Heads-up voice alerts
@@ -25,3 +25,8 @@ Short speaks the place and ask. Brief adds the reason. Detailed also includes us
 Keep code, paths, links, IDs, personal names and secrets out of the spoken fields. They may go to the user's voice provider. The separate `folder` field is only for project lookup when you worked elsewhere.
 
 If the tool says the alert was skipped or used its built-in line, carry on without retrying.
+
+## Settings
+
+Read [SETTINGS.md](SETTINGS.md) when the user asks about settings such as voice, volume, quiet hours or mute.
+Change settings only at the user's own request in this conversation.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // headsup: control heads-up from the terminal.
-//   headsup              open the settings page
+//   headsup              open settings if stdin or stdout is a terminal; otherwise run the MCP server
+//   headsup settings     open the settings page
 //   headsup on | off     master switch
 //   headsup mute [min]   mute for N minutes (default 60); unmute to undo
 //   headsup stop         stop the alert that's speaking (and any waiting behind it)
@@ -23,7 +24,7 @@ import { PROVIDERS, elevenUsage, keySource } from "./tts.mjs";
 
 const PORT = 4777;
 const URL = `http://127.0.0.1:${PORT}`;
-const [cmd = "settings", arg] = process.argv.slice(2);
+const [cmd = process.stdin.isTTY || process.stdout.isTTY ? "settings" : "serve", arg] = process.argv.slice(2);
 const c = loadConfig();
 
 async function up() {
@@ -182,6 +183,7 @@ switch (cmd) {
     break;
   }
   default:
-    console.log("Usage: headsup [settings | on | off | mute [minutes] | unmute | status | test [alert] | say <words> | usage | local [install [full | small] | remove] | install | uninstall | version]");
+    console.log("Usage: headsup [settings | on | off | mute [minutes] | unmute | status | test [alert] | say <words> | usage | local [install [full | small] | remove] | install | uninstall | version | serve]");
+    console.log("With no command, opens settings if stdin or stdout is a terminal; otherwise runs the MCP server on stdio.");
     console.log(`Alerts: ${Object.keys(STATUSES).join(", ")}`);
 }
