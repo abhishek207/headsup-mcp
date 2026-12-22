@@ -30,6 +30,8 @@ Restart the client and check that it lists the `notify_user` tool.
 
 If the `headsup` command is unavailable, use `npx headsup-mcp status` and, with approval, `npx headsup-mcp test completed`.
 
+To read or change settings at the user's request, follow the [settings guide](skills/heads-up/SETTINGS.md).
+
 ## Remove
 
 Run `headsup uninstall` (or `npx headsup-mcp uninstall`). The installer keeps settings and recordings. If you added a standalone MCP server entry, remove it from the client's config.

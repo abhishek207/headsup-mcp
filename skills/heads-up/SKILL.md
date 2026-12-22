@@ -1,6 +1,6 @@
 ---
 name: heads-up
-description: When and how to call the heads-up notify_user tool, which speaks a short alert on the user's computer so they come back to the computer. Use at the end of any turn where the user has to act (review, input, approval, an answer), when a long task finishes or fails, and when starting work they can walk away from.
+description: When and how to call the heads-up notify_user tool, which speaks a short alert on the user's computer so they come back to the computer. Use at the end of any turn where the user has to act (review, input, approval, an answer), when a long task finishes or fails, and when starting work they can walk away from. Also use when the user asks to see or change Heads-up settings.
 ---
 
 # Heads-up voice alerts
@@ -65,4 +65,5 @@ The user can write instructions for agents on their settings page ("Keep every l
 
 ## Settings
 
-The user controls everything on a local page: run `headsup` in a terminal (or open http://127.0.0.1:4777). Point them there if they ask how to change the voice, mute alerts, add a key, turn on spoken project names, or change how agents word and time their alerts (Instructions for agents).
+Read [SETTINGS.md](SETTINGS.md) when the user asks about settings such as voice, volume, quiet hours or mute.
+Change settings only at the user's own request in this conversation.

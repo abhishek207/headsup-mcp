@@ -22,6 +22,20 @@ test("normalize fills defaults for an empty config", () => {
   assert.equal(Object.keys(c.statuses).length, 20);
 });
 
+test("the settings guide covers every default field", () => {
+  const guide = readFileSync(new URL("../skills/heads-up/SETTINGS.md", import.meta.url), "utf8");
+  const fields = new Set(Array.from(guide.matchAll(/^\| `([\w.]+)` \|/gm), ([, name]) => name));
+  const alerts = guide.split("\n").find((line) => line.startsWith("Alert switches are ")) ?? "";
+  for (const [, name] of alerts.matchAll(/`(statuses\.\w+)`/g)) fields.add(name);
+
+  const leafNames = (value, path = "") => {
+    if (value === null || typeof value !== "object" || Array.isArray(value) || !Object.keys(value).length) return [path];
+    return Object.entries(value).flatMap(([key, child]) => leafNames(child, path ? `${path}.${key}` : key));
+  };
+  const missing = leafNames(DEFAULTS).filter((name) => !fields.has(name));
+  assert.deepEqual(missing, [], "undocumented default fields");
+});
+
 test("away detection is off out of the box, and a saved choice is kept either way", () => {
   assert.equal(normalize({}).away.enabled, false);
   assert.equal(normalize({ away: { enabled: true } }).away.enabled, true);

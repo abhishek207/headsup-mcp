@@ -1,6 +1,6 @@
 # Heads-up: spoken notifications for Claude Code and Codex
 
-Heads-up turns Claude Code notifications into spoken messages and does the same for Codex. Your computer tells you when your agent finishes, gets stuck or needs your approval, so you can step away and come back at the right moment. It's free and open source, works on Mac, Linux and Windows, and needs no account or API key.
+Heads-up turns Claude Code notifications into spoken messages and does the same for Codex. Your computer tells you when your agent finishes, gets stuck or needs your approval, so you can step away and come back at the right moment. It's free and open source and needs no account or API key. It works on Mac and Linux, and Windows is early.
 
 <!-- Demo video goes here. -->
 
@@ -125,7 +125,7 @@ The Claude Code and Codex plugins include a local MCP server, a skill that tells
 
 ## Requirements
 
-- Node.js 20+ and Claude Code (or Codex), on macOS, Linux or Windows 10/11
+- Node.js 20+ and Claude Code (or Codex), on macOS, Linux or Windows 10/11 (early)
 - `ffmpeg` for anything recorded, with the local voice or your key (`brew install ffmpeg`, `sudo apt install ffmpeg`, `winget install Gyan.FFmpeg`)
 - Optional: the local voice (about 420 MB of disk, or 210 MB for the smaller model), or an ElevenLabs and/or Sarvam API key, only for recording new lines
 
@@ -142,7 +142,7 @@ The Claude Code and Codex plugins include a local MCP server, a skill that tells
 
 `headsup install` checks all of this and says what's missing. On Linux it prints the install line for your distribution (apt, dnf, pacman, zypper); no helper needs building. On Windows it builds the small helper with the C# compiler that ships with Windows (.NET Framework 4), so nothing extra is downloaded. Anything Heads-up can't see is reported on the settings page and by `headsup status`, never treated as "not on a call".
 
-Linux and Windows support is new in 1.7.0. Linux has been tested on PipeWire with GNOME's Do Not Disturb; other desktops are best effort. Windows is early: it hasn't run on a real PC yet, so if something doesn't work there, please open an issue. Over SSH, in a container or on a machine with no sound server, alerts are skipped with a reason instead of playing into nothing.
+Linux and early Windows builds were introduced in 1.7.0. Linux has been tested on PipeWire with GNOME's Do Not Disturb; other desktops are best effort. Heads-up has yet to run on a real Windows PC, so if something doesn't work there, please open an issue. Over SSH, in a container or on a machine with no sound server, alerts are skipped with a reason instead of playing into nothing.
 
 ## Use
 
@@ -162,9 +162,13 @@ headsup local install   # download the free local voice (full, or: headsup local
 
 The settings page has a box where you tell agents when to alert you and what to say, for example "Start with what you need from me, then name the task" or "Don't alert me for tasks that took under 5 minutes". Heads-up keeps the text in its own config and hands it to every agent when a session starts, in the MCP server's instructions and the `notify_user` tool description. Nothing is written into your CLAUDE.md or skill files, so plugin updates never wipe it. Sessions already open pick up a change after a restart. Your switches, quiet times and volume caps still decide what plays.
 
+## Let your agent change the settings
+
+With the plugin installed, ask your agent "Keep Heads-up quiet from 11 at night to 7" or "Use the British woman's voice." It can read your settings and change them at your request. [Settings guide](skills/heads-up/SETTINGS.md)
+
 ## Local voice
 
-A free voice that runs on your computer, for people who want project names and Claude's own words without paying for a key. It's off until you download it. On the settings page, under Local voice, play the sample of each model and of each of the 12 voices, download the one you like, then pick one of its 12 voices under Voice, "On this Mac" ("On this computer" on Linux, "On this PC" on Windows). It runs on macOS (Apple silicon and Intel), Linux (x64 and arm64) and Windows (x64; not yet tried on a real PC). From a terminal: `headsup local install` (full quality) or `headsup local install small`.
+A free voice that runs on your computer, for people who want project names and Claude's own words without paying for a key. It's off until you download it. On the settings page, under Local voice, play the sample of each model and of each of the 12 voices, download the one you like, then pick one of its 12 voices under Voice, "On this Mac" ("On this computer" on Linux, "On this PC" on Windows). It runs on macOS (Apple silicon and Intel) and Linux (x64 and arm64). Windows x64 is early and has yet to run on a real PC. From a terminal: `headsup local install` (full quality) or `headsup local install small`.
 
 | Model | Sound | Download | On disk | Each new line (M4 MacBook Air) |
 |---|---|---|---|---|
@@ -207,7 +211,7 @@ Install the Heads-up plugin and restart Claude Code. The plugin gives Claude the
 
 ### How do I get notified when Claude Code needs permission or input?
 
-Install the plugin and leave permission alerts on in Heads-up settings. In an interactive Claude Code session, the notification hook can speak when Claude asks for approval or needs input. Claude can also use the `notify_user` tool when it needs an answer. Alerts still respect quiet hours and your other settings.
+By default, the hook in interactive Claude Code sessions speaks for `permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog` and `agent_needs_input`, subject to your quiet hours and other settings. It can match permission messages without a type on older clients. The `idle_prompt` reminder is off by default. Claude can also use `notify_user` when it needs an answer.
 
 ### Does it work as Codex notifications too?
 
@@ -219,7 +223,7 @@ No. The Heads-up plugin ships three Claude Code hooks. `UserPromptSubmit` marks 
 
 ### Does it work on Windows and Linux?
 
-Yes. Linux has been tested with PipeWire and GNOME's Do Not Disturb. Support for other Linux desktops depends on which sound and detection tools are available. The Windows helper builds with the C# compiler included with Windows 10 and 11. Heads-up has yet to be tested on a real Windows PC.
+On Linux, Heads-up has been tested with PipeWire and GNOME's Do Not Disturb. Other Linux desktops depend on which sound and detection tools are available. Windows is early and Heads-up has yet to run on a real Windows PC. The Windows helper builds with the C# compiler included with Windows 10 and 11.
 
 ### Will it talk over my calls?
 
