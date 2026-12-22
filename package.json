@@ -67,6 +67,7 @@
     "paths.mjs",
     "server.mjs",
     "settings.mjs",
+    "sound.mjs",
     "speech.mjs",
     "tts.mjs",
     "tools/headsup-win.cs",

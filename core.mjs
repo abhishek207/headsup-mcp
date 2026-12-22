@@ -14,9 +14,10 @@ import * as platform from "./platform/index.mjs";
 import { MAC } from "./platform/common.mjs";
 import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo, withoutKeys } from "./speech.mjs";
 import { LOCAL_VOICES } from "./local.mjs";
+import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
 import { VOICE_PROVIDERS, cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
 
-export { DATA, ROOT };
+export { DATA, ROOT, HEADPHONE_TUNINGS };
 export const { words: PLATFORM_WORDS, getVolume, outputDevice, currentNetworks, idleSeconds, mediaInUse, focusReadable, activeFocus } = platform;
 const CONFIG = join(DATA, "config.json");
 const STATE = join(DATA, "state.json");
@@ -57,6 +58,8 @@ export const DEFAULTS = {
     speakers: { floor: 50, target: 65, cap: 80 },
     headphones: { floor: 15, target: 25, cap: 35 },
   },
+  // Playback-time tone softening for earphones/headphones ("off" | "light" | "soft" | "softest").
+  sound: { headphones: "soft" },
   // The user's own wording for an alert ({ review: "Your review is needed." }), recorded with their key.
   wording: {},
   // Voices added from the user's ElevenLabs account, Sarvam's speakers or the local voice (see normalize for the shape).
@@ -161,6 +164,9 @@ export function normalize(c = {}) {
       auto: c.volume?.auto !== false,
       speakers: cleanLimits(c.volume?.speakers, d.volume.speakers, HARD_CAP.speakers),
       headphones: cleanLimits(c.volume?.headphones, d.volume.headphones, HARD_CAP.headphones),
+    },
+    sound: {
+      headphones: HEADPHONE_TUNINGS.includes(c.sound?.headphones) ? c.sound.headphones : d.sound.headphones,
     },
     wording: Object.fromEntries(
       Object.entries(c.wording ?? {})
@@ -321,7 +327,7 @@ const setVolume = (vol, muted) => platform.setVolume(clamp(vol, 0, 100, 0), mute
 export function alertVolume({ vol, muted }, limits, headphones, requested) {
   if (requested !== undefined) return Math.min(requested, limits.cap);
   if (muted || vol < limits.floor) return limits.target;
-  if (headphones && vol > limits.cap) return limits.cap;
+  if (vol > limits.cap) return limits.cap;
   return null;
 }
 
@@ -439,9 +445,11 @@ function watchCalls(c, stop) {
   return () => clearInterval(timer);
 }
 
-// items: clip paths and pauses (ms), played in order; an async iterable when a long
-// line is still being made. Resolves to null, or to why it was stopped.
-const play = (items, c, requested, { since = Date.now(), force = false } = {}) =>
+// items: clip paths (or { file, chime }) and pauses (ms), played in order; an async iterable
+// when a long line is still being made. Resolves to null, or to why it was stopped.
+// tune ("headphones" | "speakers"): test-only tone override (only with force); volume caps
+// always follow the real output device.
+const play = (items, c, requested, { since = Date.now(), force = false, tune = null } = {}) =>
   withPlayLock(async (remember) => {
     if (stoppedSince(since)) return "you pressed Stop";
     let before = null;
@@ -463,18 +471,34 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
     // Stop pressed in another process: SIGUSR2 is instant; this catches it on Windows, too.
     const stopPoll = setInterval(() => stoppedSince(since) && stop("you pressed Stop"), 300);
     try {
-      // No volume control on this system (Linux without pactl or wpctl, Windows without its
-      // helper): play at the volume the user already has, the way any system sound would.
-      const current = c.volume.auto || requested !== undefined ? await getVolume().catch(() => null) : null;
+      // Detect the output device once per alert (needed for headphone tuning even when
+      // volume.auto is off). Volume caps always follow the real device, never the override.
+      const needVol = c.volume.auto || requested !== undefined;
+      const override = force && (tune === "headphones" || tune === "speakers") ? tune : null;
+      const needDevice = needVol || (c.sound.headphones !== "off" && !override);
+      const [current, device] = await Promise.all([
+        needVol ? getVolume().catch(() => null) : null,
+        needDevice ? outputDevice().catch(() => ({ name: "unknown", headphones: true })) : null,
+      ]);
+      const realHeadphones = device ? device.headphones : true;
       if (current) {
-        const { headphones } = await outputDevice();
-        const vol = alertVolume(current, headphones ? c.volume.headphones : c.volume.speakers, headphones, requested);
+        const vol = alertVolume(current, realHeadphones ? c.volume.headphones : c.volume.speakers, realHeadphones, requested);
         if (vol !== null) {
           before = current;
           remember(before);
           await setVolume(vol, false);
         }
       }
+      const tuning = (override ? override === "headphones" : realHeadphones) ? c.sound.headphones : "off";
+      const playClip = async (file, opts = {}) => {
+        child = new AbortController();
+        try {
+          const target = tuning !== "off" ? await tunedFile(file, tuning, { ...opts, signal: child.signal }) : file;
+          if (!why && target) await platform.play(target, child.signal).catch(() => {}); // a clip that won't play doesn't stop the rest
+        } finally {
+          child = null;
+        }
+      };
       // Stop must not wait for the next sentence of a long line to be made.
       const it = items[Symbol.asyncIterator]();
       const halted = new Promise((ok) => (wake = ok));
@@ -484,7 +508,7 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
       const playPieces = async (pieces) => {
         const pi = pieces[Symbol.asyncIterator]();
         child = new AbortController();
-        const out = platform.playStream(child.signal);
+        const out = platform.playStream(child.signal, headphoneFilter(tuning));
         let written = 0; // seconds handed to the player
         let began = 0;
         // If the next sentence is late, keep the player fed with silence: a player left
@@ -508,9 +532,16 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
             if (pcm.every(Boolean)) {
               const f = join(DATA, "cache", "stream", `batch-${process.pid}-${Date.now()}.wav`);
               writeFileSync(f, wavOf(Buffer.concat(pcm)));
-              await platform.play(f, child.signal).catch(() => {});
+              const target = tuning !== "off" ? await tunedFile(f, tuning, { signal: child.signal }) : f;
+              if (!why && target) await platform.play(target, child.signal).catch(() => {});
               rmSync(f, { force: true });
-            } else for (const x of batch) await (typeof x === "number" ? Promise.race([sleep(x), halted]) : platform.play(x, child.signal).catch(() => {}));
+            } else for (const x of batch) {
+              if (typeof x === "number") await Promise.race([sleep(x), halted]);
+              else {
+                const target = tuning !== "off" ? await tunedFile(x, tuning, { signal: child.signal }) : x;
+                if (!why && target) await platform.play(target, child.signal).catch(() => {});
+              }
+            }
           }
           if (out && !why) await Promise.race([out.end(), halted]);
         } finally {
@@ -526,11 +557,8 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
         const item = next.value;
         if (typeof item === "number") await Promise.race([sleep(item), halted]);
         else if (item?.pieces) await playPieces(item.pieces);
-        else {
-          child = new AbortController();
-          await platform.play(item, child.signal).catch(() => {}); // a clip that won't play doesn't stop the rest
-          child = null;
-        }
+        else if (item?.file) await playClip(item.file, { chime: Boolean(item.chime) });
+        else await playClip(item);
       }
       if (why) it.return?.().catch(() => {});
       return why;
@@ -544,8 +572,8 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
 
 // What one alert plays: the chime, then the clip (or a long line's pieces as they're
 // made), repeated with 300 ms between.
-async function* sequence(p, times, chime) {
-  if (chime) yield* [chime, 300];
+async function* sequence(p, times, bell) {
+  if (bell) yield* [{ file: bell, chime: true }, 300];
   let file = p.file;
   if (p.stream) {
     yield { pieces: p.stream };
@@ -785,7 +813,7 @@ let queue = Promise.resolve();
 // The longest line Claude may say in a voice: the local voice's own limit, else the paid one.
 export const maxChars = (voice, c) => (voiceInfo(voice, c)?.provider === "local" ? c.local.max_chars : c.live.max_chars);
 
-export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, message = null, meta = {} } = {}) {
+export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, message = null, tune = null, meta = {} } = {}) {
   if (!(status in STATUSES)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
   const c = loadConfig();
   const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
@@ -814,7 +842,7 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
     .then(async () => {
       const p = await prepared;
       const bell = c.chime ? chime() : null;
-      const stopped = await play(sequence(p, times, bell), c, vol, { since, force });
+      const stopped = await play(sequence(p, times, bell), c, vol, { since, force, tune });
       if (stopped) record({ status, source, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`));
