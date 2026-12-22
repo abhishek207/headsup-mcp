@@ -1,0 +1,333 @@
+# Runs the tests, and a real install the way a user does it, on Windows, macOS and Linux.
+# GitHub's machines have no speakers, so nothing here proves that an alert can be heard.
+name: Test
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  suite:
+    name: Tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: [20, 26] # the oldest version package.json allows, and the current LTS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      # bash expands test/*.test.mjs on every system; Windows' cmd and Node 20 don't.
+      - name: Run the tests
+        shell: bash
+        run: node --test test/*.test.mjs
+
+  install:
+    name: Real install (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: [20, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install, use and uninstall Heads-up
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/smoke.mjs" <<'SMOKE'
+          import assert from "node:assert/strict";
+          import { spawn, spawnSync } from "node:child_process";
+          import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+          import { delimiter, join } from "node:path";
+          import { createInterface } from "node:readline";
+
+          const WIN = process.platform === "win32";
+          const REPO = process.cwd();
+          const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+          // A clean user folder with a space in its name, as "C:\Users\Jo Smith" has.
+          const top = mkdtempSync(join(process.env.RUNNER_TEMP, "heads-up-"));
+          const home = join(top, "Jo Smith");
+          const stubs = join(top, "stub commands");
+          const prefix = join(top, "npm prefix");
+          const work = join(top, "my project");
+          for (const d of [home, stubs, prefix, work, join(home, ".claude")]) mkdirSync(d, { recursive: true });
+          const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), APPDATA: join(home, "AppData", "Roaming"), npm_config_prefix: prefix, npm_config_cache: join(top, "npm cache") };
+          env.HEADS_UP_ASSUME_AUDIO = "1"; // a machine without sound would stop every alert before the other settings are looked at
+          for (const k of ["HEADS_UP_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"]) delete env[k];
+          // Windows keeps one PATH under any spelling; set the one that's there.
+          const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
+          env[pathKey] = stubs + delimiter + env[pathKey];
+          const data = WIN ? join(env.LOCALAPPDATA, "heads-up") : process.platform === "darwin" ? join(home, "Library", "Application Support", "heads-up") : join(home, ".local", "share", "heads-up");
+
+          // Stand-in for the claude command (a .cmd on Windows, as npm installs it): notes what it was asked.
+          const asked = join(top, "claude-asked.txt");
+          if (WIN) writeFileSync(join(stubs, "claude.cmd"), `@echo off\r\necho %*>>"${asked}"\r\nexit /b 0\r\n`);
+          else {
+            writeFileSync(join(stubs, "claude"), `#!/bin/sh\necho "$@" >>"${asked}"\n`);
+            chmodSync(join(stubs, "claude"), 0o755);
+          }
+
+          const results = [];
+          const measured = [];
+          let failed = 0;
+          async function check(name, fn) {
+            console.log(`::group::${name}`);
+            const t = performance.now();
+            let note = "";
+            let ok = true;
+            try {
+              note = (await fn()) ?? "";
+            } catch (e) {
+              ok = false;
+              failed++;
+              note = e.message;
+              console.log(e.stack);
+            }
+            console.log("::endgroup::");
+            console.log(`${ok ? "PASS" : "FAIL"} ${name} (${Math.round(performance.now() - t)} ms) ${note}`);
+            if (!ok) console.log(`::error title=${name}::${note.split("\n")[0]}`);
+            results.push([ok ? "pass" : "FAIL", name, note]);
+          }
+          const measure = (what, value) => (measured.push([what, value]), console.log(`MEASURED ${what}: ${value}`));
+          const q = (a) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : `"${a}"`);
+          // Runs a command through the system's shell, as someone typing it would.
+          function sh(cmd, args = [], opts = {}) {
+            const line = [cmd, ...args].map(q).join(" ");
+            console.log(`> ${line}`);
+            const t = performance.now();
+            const r = spawnSync(line, { shell: true, encoding: "utf8", env, cwd: work, timeout: 180_000, ...opts });
+            const ms = Math.round(performance.now() - t);
+            console.log(`${r.stdout ?? ""}${r.stderr ? `[stderr] ${r.stderr}` : ""}[exit ${r.status}, ${ms} ms]`);
+            return { ...r, ms, all: `${r.stdout}${r.stderr}` };
+          }
+          const ok = (r) => (assert.equal(r.status, 0, `exit ${r.status}: ${r.all.trim().split("\n").at(-1)}`), r);
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const size = (p) => (statSync(p).isDirectory() ? readdirSync(p).reduce((n, f) => n + size(join(p, f)), 0) : statSync(p).size);
+          const mb = (n) => `${(n / 1e6).toFixed(1)} MB`;
+          function memory(pid) {
+            const r = WIN
+              ? spawnSync("powershell.exe", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).WorkingSet64`], { encoding: "utf8" })
+              : spawnSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" });
+            return Number(r.stdout.trim()) * (WIN ? 1 : 1024);
+          }
+
+          // An MCP client on stdio.
+          function client(command, args, opts = {}) {
+            const p = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env, cwd: work, ...opts });
+            const waiting = new Map();
+            let id = 0;
+            createInterface({ input: p.stdout }).on("line", (line) => {
+              const m = JSON.parse(line); // anything but JSON-RPC on stdout breaks MCP clients
+              waiting.get(m.id)?.(m);
+            });
+            p.stderr.on("data", (d) => console.log(`[server stderr] ${d}`));
+            const closed = new Promise((r) => p.on("close", (code) => r(code)));
+            const call = (method, params) =>
+              new Promise((yes, no) => {
+                const n = ++id;
+                const timer = setTimeout(() => no(new Error(`no reply to ${method} in 30 s`)), 30_000);
+                waiting.set(n, (m) => (clearTimeout(timer), m.error ? no(new Error(`${method}: ${m.error.message}`)) : yes(m.result)));
+                p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }) + "\n");
+              });
+            const hello = () => call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ci", version: "1" } });
+            const end = async () => {
+              p.stdin.end();
+              const code = await Promise.race([closed, sleep(10_000).then(() => "still running 10 s after stdin closed")]);
+              if (typeof code === "string") p.kill();
+              assert.equal(code, 0, `server exit: ${code}`);
+            };
+            return { p, call, hello, end };
+          }
+
+          let app, shim, helper;
+          const settingsFile = join(home, ".claude", "settings.json");
+          const theirs = { model: "opus", permissions: { allow: ["Bash(ls:*)"] }, hooks: { Stop: [{ hooks: [{ type: "command", command: "other.sh" }] }] } };
+          writeFileSync(settingsFile, JSON.stringify(theirs, null, 2));
+
+          await check("npm pack and npm install -g", () => {
+            ok(sh("npm", ["pack", "--pack-destination", top], { cwd: REPO }));
+            const tgz = readdirSync(top).find((f) => f.endsWith(".tgz"));
+            measure("Package download", mb(statSync(join(top, tgz)).size));
+            const r = ok(sh("npm", ["install", "-g", "--no-audit", "--no-fund", join(top, tgz)]));
+            measure("npm install", `${(r.ms / 1000).toFixed(1)} s`);
+            app = join(prefix, WIN ? "" : "lib", "node_modules", "headsup-mcp");
+            measure("Installed size", mb(size(app)));
+          });
+          const cli = join(prefix, WIN ? "headsup.cmd" : "bin/headsup");
+          await check("headsup version", () => assert.match(ok(sh(cli, ["version"])).stdout, new RegExp(`^Heads-up ${version.replace(/\./g, "\\.")}\\.`)));
+
+          await check("headsup install", () => {
+            const r = ok(sh(cli, ["install", "--source", REPO]));
+            measure("headsup install", `${(r.ms / 1000).toFixed(1)} s`);
+            // The installer reports a failed step with ✗ and still exits 0. No sound player is expected on Linux here.
+            const bad = r.stdout.split("\n").filter((l) => l.startsWith("✗") && !/No audio player found/.test(l));
+            assert.deepEqual(bad, []);
+            shim = join(home, ".local", "bin", WIN ? "headsup.cmd" : "headsup");
+            assert.ok(existsSync(shim), "the headsup command wasn't written");
+            assert.equal(readFileSync(join(data, "root"), "utf8"), app);
+            const s = JSON.parse(readFileSync(settingsFile, "utf8"));
+            assert.ok(s.permissions.allow.includes("mcp__plugin_heads-up_heads-up__notify_user"), "the tool isn't allowed in settings.json");
+            assert.deepEqual(s.hooks, theirs.hooks);
+            const said = readFileSync(asked, "utf8");
+            console.log(said);
+            assert.match(said, /plugin"? "?marketplace"? "?add/);
+            assert.match(said, /plugin"? "?install"? "?heads-up@heads-up/);
+          });
+
+          if (process.platform !== "linux")
+            await check("the native helper was built and runs", () => {
+              helper = join(data, "bin", WIN ? "headsup-win.exe" : "media-in-use");
+              assert.ok(existsSync(helper), `${helper} is missing`);
+              if (!WIN) return ok(sh(helper)).stdout.trim();
+            });
+          if (WIN) {
+            const run = (args, input) => spawnSync(helper, args, { encoding: "utf8", input, timeout: 30_000 });
+            await check("Windows helper: idle time", () => {
+              const r = run(["idle"]);
+              assert.equal(r.status, 0, r.stderr);
+              assert.ok(r.stdout.trim() && Number.isFinite(Number(r.stdout)), r.stdout);
+              return `${r.stdout.trim()} s`;
+            });
+            await check("Windows helper: Credential Manager write, read, delete", () => {
+              const target = "heads-up-ci";
+              assert.equal(run(["cred-write", target, "Heads-up CI"], "not-a-real-key-123").status, 0, "write");
+              assert.equal(run(["cred-read", target]).stdout, "not-a-real-key-123", "read");
+              assert.equal(run(["cred-delete", target]).status, 0, "delete");
+              assert.equal(run(["cred-read", target]).status, 1, "still there after delete");
+            });
+            // These depend on the machine (a server has no sound card, camera or Do not disturb):
+            // either a JSON answer or a clean error, never a crash.
+            for (const what of ["audio", "media", "dnd"])
+              await check(`Windows helper: ${what}`, () => {
+                const r = run([what]);
+                if (r.status === 0) return JSON.stringify(JSON.parse(r.stdout));
+                assert.equal(r.status, 1, `exit ${r.status}: ${r.stderr}`);
+                assert.ok(r.stderr.trim(), "failed without saying why");
+                return `not available here: ${r.stderr.trim()}`;
+              });
+            await check("Windows helper: play (no speakers here, so it may only fail cleanly)", () => {
+              const voice = join(app, "voices", "american-male");
+              const r = run(["play", join(voice, readdirSync(voice).find((f) => f.endsWith(".mp3")))]);
+              assert.ok(r.status === 0 || (r.status === 1 && r.stderr.trim()), `exit ${r.status}, signal ${r.signal}: ${r.stderr}`);
+              return r.status === 0 ? "played" : `not possible here: ${r.stderr.trim()}`;
+            });
+          }
+
+          await check("headsup status, through the installed command", () => {
+            const r = ok(sh(shim, ["status"]));
+            assert.match(r.stdout, /^Alerts: /m);
+            assert.match(r.stdout, /^Calls: /m);
+            measure("headsup status", `${(r.ms / 1000).toFixed(2)} s`);
+          });
+          await check("headsup mute, unmute, off and on", () => {
+            assert.match(ok(sh(shim, ["mute", "5"])).stdout, /Muted until/);
+            assert.match(ok(sh(shim, ["status"])).stdout, /blocked \(muted/);
+            ok(sh(shim, ["unmute"]));
+            ok(sh(shim, ["off"]));
+            assert.match(ok(sh(shim, ["status"])).stdout, /^Alerts: +blocked/m);
+            ok(sh(shim, ["on"]));
+          });
+
+          await check("MCP server, as Claude Code starts it", async () => {
+            const starts = [];
+            for (let i = 0; i < 5; i++) {
+              const t = performance.now();
+              const c = client(process.execPath, [join(app, "server.mjs")]);
+              await c.hello();
+              starts.push(performance.now() - t);
+              if (i === 4) {
+                await sleep(3000);
+                measure("MCP server memory when idle", mb(memory(c.p.pid)));
+              }
+              await c.end();
+            }
+            measure("MCP server start (middle of 5)", `${(starts.sort((a, b) => a - b)[2] / 1000).toFixed(2)} s`);
+          });
+          await check("MCP server, as npx and other clients start it", async () => {
+            const c = WIN ? client(`"${cli}" serve`, [], { shell: true }) : client(cli, ["serve"]);
+            const hi = await c.hello();
+            assert.equal(hi.serverInfo.version, version);
+            const { tools } = await c.call("tools/list", {});
+            assert.deepEqual(tools.map((t) => t.name), ["notify_user"]);
+            const r = await c.call("tools/call", { name: "notify_user", arguments: { status: "completed", folder: work } });
+            await c.end();
+            assert.ok(r.content[0].text);
+            return r.content[0].text;
+          });
+
+          await check("hooks: a prompt starts a turn, a permission request asks for an alert", async () => {
+            const hook = (o) => {
+              const r = spawnSync(process.execPath, [join(app, "hook.mjs")], { encoding: "utf8", input: JSON.stringify({ session_id: "ci-session", cwd: work, ...o }), env: { ...env, CLAUDE_CODE_ENTRYPOINT: "cli" }, cwd: work, timeout: 15_000 });
+              assert.equal(r.status, 0, r.stderr);
+              assert.equal(r.stderr, "");
+            };
+            hook({ hook_event_name: "UserPromptSubmit" });
+            hook({ hook_event_name: "Notification", notification_type: "permission_prompt" });
+            const log = readFileSync(join(data, "hook.log"), "utf8");
+            console.log(log);
+            assert.match(log, /turn started/);
+            assert.match(log, /permission_prompt -> approval/);
+            // The alert itself runs in its own process: it must get as far as the alert log.
+            const logged = () => JSON.parse(readFileSync(join(data, "state.json"), "utf8")).history.find((h) => h.source === "hook:Notification");
+            for (let i = 0; i < 40 && !(existsSync(join(data, "state.json")) && logged()); i++) await sleep(250);
+            assert.ok(logged(), "the alert started by the hook never reached the alert log");
+            return `alert ${logged().result}${logged().reason ? `: ${logged().reason}` : ""}`;
+          });
+
+          await check("settings page", async () => {
+            const p = spawn(process.execPath, [join(app, "settings.mjs")], { stdio: "inherit", env, cwd: work });
+            const at = "http://127.0.0.1:4777";
+            try {
+              let up = false;
+              const t = performance.now();
+              while (!up && performance.now() - t < 20_000) {
+                up = await fetch(`${at}/api/ping`).then((r) => r.json()).then((j) => j.app === "heads-up", () => false);
+                if (!up) await sleep(100);
+              }
+              assert.ok(up, "the page didn't start in 20 s");
+              measure("Settings page start", `${((performance.now() - t) / 1000).toFixed(1)} s`);
+              assert.match(await (await fetch(at)).text(), /<html/i);
+              const state = await (await fetch(`${at}/api/state`)).json();
+              assert.ok(state.config && state.templates?.length, JSON.stringify(state).slice(0, 300));
+            } finally {
+              p.kill();
+            }
+          });
+
+          await check("headsup uninstall puts everything back", () => {
+            const r = ok(sh(cli, ["uninstall"]));
+            assert.deepEqual(r.stdout.split("\n").filter((l) => l.startsWith("✗")), []);
+            assert.equal(existsSync(shim), false, "the headsup command is still there");
+            assert.equal(existsSync(join(data, "root")), false, "DATA/root is still there");
+            assert.deepEqual(JSON.parse(readFileSync(settingsFile, "utf8")), theirs);
+            ok(sh("npm", ["uninstall", "-g", "headsup-mcp"]));
+            assert.equal(existsSync(cli), false, "npm's headsup command is still there");
+          });
+
+          const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ").slice(0, 300);
+          const summary = [`### ${process.env.RUNNER_OS}, Node ${process.version}`, "", "| Measured | |", "|---|---|", ...measured.map(([a, b]) => `| ${a} | ${b} |`), "", "| Check | Result | Note |", "|---|---|---|", ...results.map(([r, n, note]) => `| ${n} | ${r} | ${cell(note)} |`), ""].join("\n");
+          if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          console.log(summary);
+          console.log(failed ? `${failed} of ${results.length} checks failed.` : `All ${results.length} checks passed.`);
+          process.exit(failed ? 1 : 0);
+          SMOKE
+          node "$RUNNER_TEMP/smoke.mjs"
