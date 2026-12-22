@@ -71,12 +71,22 @@ test("Release: one version everywhere, and the registry entry matches the npm pa
   const pkg = json("package.json");
   const reg = json("server.json");
   const init = rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })[1].result;
-  const versions = [json(".claude-plugin/plugin.json").version, json(".codex-plugin/plugin.json").version, init.serverInfo.version, reg.version, reg.packages[0].version];
+  const versions = [json(".claude-plugin/plugin.json").version, json(".codex-plugin/plugin.json").version, json("plugin.json").version, init.serverInfo.version, reg.version, reg.packages[0].version];
   assert.deepEqual(versions, versions.map(() => pkg.version));
   assert.equal(reg.name, pkg.mcpName); // the registry checks this field in the published package
   assert.equal(reg.packages[0].identifier, pkg.name);
   assert.deepEqual(reg.packages[0].packageArguments, [{ type: "positional", value: "serve" }]);
   assert.ok(reg.description.length <= 100);
+});
+
+test("Plugin manifests: portable installs keep the Codex hooks and the same Antigravity server", () => {
+  const codex = json(".codex-plugin/plugin.json");
+  const openai = json("plugin.json").extensions["com.openai"];
+  assert.equal(openai.hooks, codex.hooks);
+  assert.deepEqual(openai.interface, codex.interface);
+  const { type, ...server } = json("mcp.json").mcpServers["heads-up"];
+  assert.equal(type, "stdio");
+  assert.deepEqual(server, json("mcp_config.json").mcpServers["heads-up"]);
 });
 
 test("MCP server: bad JSON gets a parse error, not a crash", () => {

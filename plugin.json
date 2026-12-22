@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "heads-up",
+  "version": "1.7.1",
+  "description": "Spoken notifications when your coding agent finishes a task or needs you.",
+  "author": { "name": "Brand Bakery", "url": "https://brandbakery.tech" },
+  "repository": "https://github.com/abhishek207/headsup-mcp",
+  "license": "GPL-3.0-only",
+  "keywords": ["claude-code-notifications", "codex-notifications", "mcp-server", "text-to-speech"],
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/codex.json",
+      "interface": {
+        "displayName": "Heads-up",
+        "shortDescription": "Hear when your agent needs you",
+        "longDescription": "Plays a short spoken line on your Mac, Linux or Windows PC (\"Hello. I need your review.\") when a task finishes or the agent needs an approval, input or a review. Stays quiet on calls, in Focus or Do Not Disturb, when you're away or outside your quiet hours.",
+        "developerName": "Brand Bakery",
+        "websiteURL": "https://brandbakery.tech",
+        "category": "Productivity",
+        "capabilities": ["Interactive"],
+        "defaultPrompt": "Tell me out loud when you're done.",
+        "logo": "./assets/logo.svg"
+      }
+    }
+  }
+}
