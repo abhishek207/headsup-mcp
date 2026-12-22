@@ -16,9 +16,9 @@ const read = (f, fallback) => {
   }
 };
 
-function hook(event, env = {}) {
+function hook(event, env = {}, nodeArgs = []) {
   const { args, input } = event;
-  return spawnSync(process.execPath, [HOOK, ...(args ?? [])], {
+  return spawnSync(process.execPath, [...nodeArgs, HOOK, ...(args ?? [])], {
     input: input ?? JSON.stringify({ session_id: "test-session", cwd: join(DATA, "scratch"), ...event }),
     encoding: "utf8",
     env: { ...process.env, HEADS_UP_HOME: DATA, HEADS_UP_DISABLED: "1", CLAUDE_CONFIG_DIR: DATA, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1", ...env },
@@ -186,11 +186,10 @@ test("unwritable storage leaves hooks quiet and successful", async () => {
     require("node:module").syncBuiltinESMExports();
   `);
   config();
-  for (const env of [{ HEADS_UP_HOME: join(blocked, "missing") }, ...["ENOSPC", "EROFS"].map((code) => ({
-    NODE_OPTIONS: `--require "${preload}"`, TEST_FS_ERROR: code,
-  }))]) {
+  for (const env of [{ HEADS_UP_HOME: join(blocked, "missing") }, ...["ENOSPC", "EROFS"].map((code) => ({ TEST_FS_ERROR: code }))]) {
+    const nodeArgs = env.TEST_FS_ERROR ? ["--require", preload] : [];
     for (const event of [permission, { hook_event_name: "Stop" }, { hook_event_name: "UserPromptSubmit" }]) {
-      const r = hook({ ...event, args: ["claude-code", "--stash-permission"] }, env);
+      const r = hook({ ...event, args: ["claude-code", "--stash-permission"] }, env, nodeArgs);
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout + r.stderr, "");
     }

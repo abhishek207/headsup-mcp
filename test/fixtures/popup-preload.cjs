@@ -14,7 +14,11 @@ if (!fs.existsSync(bin)) {
   fs.chmodSync(bin, 0o700);
 }
 Object.defineProperty(process, "platform", { value: "darwin" });
+process.getuid ??= () => 501;
 os.homedir = () => data;
+const spawn = cp.spawn;
+cp.spawn = (command, args, options) => command === bin
+  ? spawn(process.execPath, [bin, ...args], options) : spawn(command, args, options);
 const spawnSync = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
   const key = path.join(data, "mock-keychain");

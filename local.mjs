@@ -171,10 +171,12 @@ export function verify(file, sri) {
   const [algo, want] = [sri.slice(0, sri.indexOf("-")), sri.slice(sri.indexOf("-") + 1)];
   return new Promise((resolve, reject) => {
     const h = createHash(algo);
+    let error;
     createReadStream(file)
       .on("data", (d) => h.update(d))
-      .on("error", reject)
-      .on("end", () => resolve(h.digest("base64") === want));
+      .on("error", (e) => { error = e; })
+      // Windows can only remove the staged download after its read handle closes.
+      .on("close", () => error ? reject(error) : resolve(h.digest("base64") === want));
   });
 }
 
@@ -278,8 +280,8 @@ export async function installLocal({ model = DEFAULT_MODEL, sources, onProgress 
     throw e;
   } finally {
     progress = null;
-    rmSync(staging, { recursive: true, force: true });
-    rmSync(INSTALL_LOCK, { force: true });
+    try { rmSync(staging, { recursive: true, force: true }); }
+    finally { rmSync(INSTALL_LOCK, { force: true }); }
   }
   return localStatus();
 }

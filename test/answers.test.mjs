@@ -18,6 +18,7 @@ const keyFile = join(DATA, "mock-keychain");
 writeFileSync(join(DATA, "popup-test"), "");
 const env = (reply = {}) => ({
   ...process.env, HEADS_UP_DISABLED: "1", HEADS_UP_NO_KEYCHAIN: "0", CLAUDE_CONFIG_DIR: DATA,
+  USER: "popup-test-user",
   CLAUDE_CODE_HOST_SESSION_ID: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_CODE_ENTRYPOINT: reply.t3 ? "t3-code" : "cli", CLAUDE_CODE_SESSION_ATTENDED: "1",
   HEADS_UP_TEST_TRAY: fixture("popup-fake.cjs"), HEADS_UP_TEST_REPLY: JSON.stringify(reply),
 });
