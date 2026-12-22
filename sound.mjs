@@ -18,7 +18,7 @@ export const HEADPHONE_TUNINGS = ["off", "light", "soft", "softest"];
 
 // Linear EQ + fixed gain + safety ceiling + soft start: avoids boomy low end and harsh
 // upper mids in sealed earphones, and causes zero level pumping across streamed sentences.
-export const HEADPHONE_PRESETS = {
+const HEADPHONE_PRESETS = {
   light:   { hp: 85,  lsF: 200, lsG: -2.5, dipF: 3200, dipG: -1.5, hsF: 6000, hsG: -2,   vol: -1.5, fade: 0.012, chimeVol: -5, chimeFade: 0.025 },
   soft:    { hp: 95,  lsF: 220, lsG: -4.5, dipF: 3200, dipG: -2.5, hsF: 5500, hsG: -3.5, vol: -3,   fade: 0.018, chimeVol: -6, chimeFade: 0.035 },
   softest: { hp: 110, lsF: 240, lsG: -6.5, dipF: 3200, dipG: -3.5, hsF: 5000, hsG: -5,   vol: -5,   fade: 0.025, chimeVol: -8, chimeFade: 0.045 },

@@ -15,11 +15,12 @@ const volLog = join(DATA, "vol.log");
 const devCount = join(DATA, "dev-count.log");
 const devModeFile = join(DATA, "dev-mode.txt");
 const devVolFile = join(DATA, "dev-vol.txt");
+const userVol = join(DATA, "user-vol.txt"); // the volume a user picks while a clip plays
 mkdirSync(bin, { recursive: true });
 
 // Stand-in players log the exact file path they were asked to play.
 for (const player of ["afplay", "pw-play"]) {
-  writeFileSync(join(bin, player), `#!/bin/sh\necho "$1" >> "${playedLog}"\n`);
+  writeFileSync(join(bin, player), `#!/bin/sh\necho "$1" >> "${playedLog}"\n[ -f "${userVol}" ] && cat "${userVol}" > "${devVolFile}"\ntrue\n`);
   chmodSync(join(bin, player), 0o755);
 }
 
@@ -41,6 +42,7 @@ if echo "$2" | grep -q "get volume settings"; then
 else
   echo "$2" | tr '\\n' ';' >> "${volLog}"
   echo "" >> "${volLog}"
+  echo "$2" | sed -n 's/^set volume output volume \\([0-9]*\\).*/\\1/p' > "${devVolFile}"
 fi
 `);
   chmodSync(join(bin, "system_profiler"), 0o755);
@@ -80,6 +82,8 @@ Sink #2
 EOF
 else
   echo "$*" >> "${volLog}"
+  [ "$1" = "set-sink-volume" ] && echo "\${3%\%}" > "${devVolFile}"
+  true
 fi
 `);
   chmodSync(join(bin, "pactl"), 0o755);
@@ -242,6 +246,14 @@ test("playback: tunes only on headphones, works with volume.auto off, and detect
   assert.match(volCalls, /\b95\b/, "speakers restored to 95 after alert");
   // On Linux, getVolume() + outputDevice() each call pactl info; on macOS, system_profiler runs once.
   if (process.platform === "darwin") assert.equal(readLines(devCount).length, 1, "single system_profiler call");
+
+  // 4. The user turns the volume down while it plays: their choice stays.
+  resetLogs("speakers", 95);
+  writeFileSync(userVol, "40");
+  r = alert("review", { force: true, source: "test" });
+  await r.done;
+  rmSync(userVol);
+  assert.equal(readFileSync(devVolFile, "utf8").trim(), "40", "a volume changed mid-alert isn't overwritten");
 });
 
 test("tune override: previews either sound only with force, while volume caps follow real device", { skip: skipBoth }, async () => {

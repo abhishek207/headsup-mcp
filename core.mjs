@@ -332,7 +332,7 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
 const setVolume = (vol, muted) => platform.setVolume(clamp(vol, 0, 100, 0), muted === undefined ? undefined : muted === true);
 
 // Returns the volume to use during the alert, or null to leave it alone.
-export function alertVolume({ vol, muted }, limits, headphones, requested) {
+export function alertVolume({ vol, muted }, limits, requested) {
   if (requested !== undefined) return Math.min(requested, limits.cap);
   if (muted || vol < limits.floor) return limits.target;
   if (vol > limits.cap) return limits.cap;
@@ -490,21 +490,21 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       ]);
       const realHeadphones = device ? device.headphones : true;
       if (current) {
-        const vol = alertVolume(current, realHeadphones ? c.volume.headphones : c.volume.speakers, realHeadphones, requested);
+        const vol = alertVolume(current, realHeadphones ? c.volume.headphones : c.volume.speakers, requested);
         if (vol !== null) {
-          before = current;
+          before = { ...current, set: vol };
           remember(before);
           await setVolume(vol, false);
         }
       }
       const tuning = (override ? override === "headphones" : realHeadphones) ? c.sound.headphones : "off";
-      const playClip = async (file, opts = {}) => {
-        child = new AbortController();
-        try {
-          const target = tuning !== "off" ? await tunedFile(file, tuning, { ...opts, signal: child.signal }) : file;
-          if (!why && target) await platform.play(target, child.signal).catch(() => {}); // a clip that won't play doesn't stop the rest
-        } finally {
-          child = null;
+      // One file, softened for earphones. A clip that won't play doesn't stop the rest; a softened
+      // copy that won't play (a player that can't read WAV) is played as it was.
+      const playFile = async (file, opts) => {
+        const target = tuning === "off" ? file : await tunedFile(file, tuning, { ...opts, signal: child.signal });
+        for (const f of new Set([target, file])) {
+          if (why || !f) return;
+          if (await platform.play(f, child.signal).then(() => true, () => false)) return;
         }
       };
       // Stop must not wait for the next sentence of a long line to be made.
@@ -540,16 +540,9 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
             if (pcm.every(Boolean)) {
               const f = join(DATA, "cache", "stream", `batch-${process.pid}-${Date.now()}.wav`);
               writeFileSync(f, wavOf(Buffer.concat(pcm)));
-              const target = tuning !== "off" ? await tunedFile(f, tuning, { signal: child.signal }) : f;
-              if (!why && target) await platform.play(target, child.signal).catch(() => {});
+              await playFile(f);
               rmSync(f, { force: true });
-            } else for (const x of batch) {
-              if (typeof x === "number") await Promise.race([sleep(x), halted]);
-              else {
-                const target = tuning !== "off" ? await tunedFile(x, tuning, { signal: child.signal }) : x;
-                if (!why && target) await platform.play(target, child.signal).catch(() => {});
-              }
-            }
+            } else for (const x of batch) await (typeof x === "number" ? Promise.race([sleep(x), halted]) : playFile(x));
           }
           if (out && !why) await Promise.race([out.end(), halted]);
         } finally {
@@ -565,8 +558,11 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
         const item = next.value;
         if (typeof item === "number") await Promise.race([sleep(item), halted]);
         else if (item?.pieces) await playPieces(item.pieces);
-        else if (item?.file) await playClip(item.file, { chime: Boolean(item.chime) });
-        else await playClip(item);
+        else {
+          child = new AbortController();
+          await playFile(item.file ?? item, { chime: item.chime });
+          child = null;
+        }
       }
       if (why) it.return?.().catch(() => {});
       return why;
@@ -574,7 +570,11 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       unwatch();
       clearInterval(stopPoll);
       stopCurrent = null;
-      if (before) await setVolume(before.vol, before.muted).catch(() => {});
+      if (before) {
+        // Put the volume back, unless the user changed it while the alert played.
+        const now = await getVolume().catch(() => null);
+        if (!now || (!now.muted && Math.abs(now.vol - before.set) <= 3)) await setVolume(before.vol, before.muted).catch(() => {});
+      }
     }
   });
 

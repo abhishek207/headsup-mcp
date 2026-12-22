@@ -111,14 +111,14 @@ test("guardrails: cooldown and hourly limit", () => {
 test("alert volume: raise when quiet, cap speakers and headphones above max, cap requests", () => {
   const sp = DEFAULTS.volume.speakers;
   const hp = DEFAULTS.volume.headphones;
-  assert.equal(alertVolume({ vol: 30, muted: false }, sp, false), sp.target);
-  assert.equal(alertVolume({ vol: 10, muted: true }, sp, false), sp.target);
-  assert.equal(alertVolume({ vol: 70, muted: false }, sp, false), null);
-  assert.equal(alertVolume({ vol: 95, muted: false }, sp, false), sp.cap, "speakers above cap are turned down for the alert");
-  assert.equal(alertVolume({ vol: 90, muted: false }, hp, true), hp.cap);
-  assert.equal(alertVolume({ vol: 20, muted: false }, hp, true), null);
-  assert.equal(alertVolume({ vol: 20, muted: false }, hp, true, 100), hp.cap);
-  assert.equal(alertVolume({ vol: 60, muted: false }, sp, false, 100), sp.cap);
+  assert.equal(alertVolume({ vol: 30, muted: false }, sp), sp.target);
+  assert.equal(alertVolume({ vol: 10, muted: true }, sp), sp.target);
+  assert.equal(alertVolume({ vol: 70, muted: false }, sp), null);
+  assert.equal(alertVolume({ vol: 95, muted: false }, sp), sp.cap, "speakers above cap are turned down for the alert");
+  assert.equal(alertVolume({ vol: 90, muted: false }, hp), hp.cap);
+  assert.equal(alertVolume({ vol: 20, muted: false }, hp), null);
+  assert.equal(alertVolume({ vol: 20, muted: false }, hp, 100), hp.cap);
+  assert.equal(alertVolume({ vol: 60, muted: false }, sp, 100), sp.cap);
 });
 
 function focusDb({ manual, schedule }) {

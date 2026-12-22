@@ -837,10 +837,12 @@ async function api(path, body) {
   return j;
 }
 
+let saveSeq = 0;
 function save(now) {
   clearTimeout(saveTimer);
   const go = async () => {
-    try { S = await api("/api/config", S.config); render(); toast("Saved"); }
+    const mine = ++saveSeq; // a slow answer to an earlier save must not undo a newer choice
+    try { const next = await api("/api/config", S.config); if (mine === saveSeq) { S = next; render(); toast("Saved"); } }
     catch (e) { toast("Couldn't save: " + e.message); }
   };
   if (now) savePromise = go();
@@ -1039,9 +1041,7 @@ function render() {
     <h3>${name}</h3>
     <div class="group">${[
       ["target", "Alert volume", "Used when your " + S.words.machine + " is muted or below " + c.volume[dev].floor + "%.", name + " Alert volume"],
-      ["cap", dev === "speakers" ? "Speaker limit" : "Max", (dev === "speakers"
-        ? "Never louder than this on speakers. A louder setting is turned down while the alert plays, then put back."
-        : "Never louder than this. A louder setting is turned down while the alert plays, then put back.") + " Hard limit " + S.hardCap[dev] + "%.", dev === "speakers" ? "Speaker limit" : name + " Max"],
+      ["cap", dev === "speakers" ? "Speaker limit" : "Max", "Never louder than this" + (c.volume.auto ? ". A louder setting is turned down while the alert plays, then put back." : " when “Adjust volume for alerts” is on.") + " Hard limit " + S.hardCap[dev] + "%.", dev === "speakers" ? "Speaker limit" : name + " Max"],
     ].map(([f, t, d, aria]) => `
       <div class="row">
         <div class="text"><div class="title">${t}</div><div class="desc">${d}</div></div>
