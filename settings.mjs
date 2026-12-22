@@ -7,8 +7,10 @@ import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync 
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as core from "./core.mjs";
 import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, saveConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
+import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
 import { composed, usageSummary, voiceInfo } from "./speech.mjs";
 import { PROVIDERS, cachedSegment, checkKey, deleteKey, elevenUsage, keySource, providerVoices, saveKey, segKey, synth } from "./tts.mjs";
 
@@ -75,6 +77,7 @@ async function state() {
     recordCost: Object.fromEntries(listVoices(config).map((v) => [v, recordingCost(v, config)])),
     // The user's instructions for agents, exactly as agents will read them.
     agents: { max: AGENT_INSTRUCTIONS_MAX, preview: agentInstructions(config) },
+    config_problem: typeof core.configProblem === "function" ? core.configProblem() : null,
   };
 }
 
@@ -357,6 +360,15 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(200, { "content-type": "audio/wav", "cache-control": "no-store" });
       return createReadStream(file).pipe(res);
+    }
+    if (req.method === "POST" && url.pathname === "/api/report/preview") {
+      const b = await readBody(req);
+      for (const k of ["title", "summary", "details"]) if (b[k] !== undefined && typeof b[k] !== "string") throw httpError(400, "invalid report field");
+      const details = b.details !== undefined ? b.details : buildReport({ config: loadConfig(), history: loadHistory(), device: await outputDevice() });
+      const body = formatIssueBody({ summary: b.summary ?? "", details });
+      const { url: issue, truncated } = issueUrl({ title: b.title ?? "", body });
+      if (!isIssueUrl(issue)) throw httpError(400, "invalid report address");
+      return json(200, { details, body, url: issue, truncated });
     }
     if (req.method === "POST" && url.pathname === "/api/key/delete") {
       deleteKey((await readBody(req)).provider);
