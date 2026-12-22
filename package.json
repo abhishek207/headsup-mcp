@@ -75,6 +75,7 @@
     "tools/media-in-use.swift",
     "cli.mjs",
     "core.mjs",
+    "config.mjs",
     "hook.mjs",
     "local.mjs",
     "paths.mjs",

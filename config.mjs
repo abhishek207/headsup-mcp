@@ -1,0 +1,593 @@
+// Settings schema, compatibility with older sessions and atomic file updates.
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import { join } from "node:path";
+import { DATA, ROOT } from "./paths.mjs";
+import { installedModel, LOCAL_VOICES } from "./local.mjs";
+import { MAC } from "./platform/common.mjs";
+import { SAY_LEVELS } from "./say.mjs";
+import { HEADPHONE_TUNINGS } from "./sound.mjs";
+import { cleanMessage, withoutKeys } from "./speech.mjs";
+import { VOICE_PROVIDERS } from "./tts.mjs";
+
+const { readFileSync, readdirSync, renameSync, writeFileSync } = fs;
+const VOICES = join(ROOT, "voices");
+export const FALLBACK_VOICE = "american-male";
+
+const { greeting, templates } = JSON.parse(readFileSync(join(ROOT, "templates.json"), "utf8"));
+export const TEMPLATES = templates;
+export const GREETING = greeting;
+export const STATUSES = Object.fromEntries(templates.map((t) => [t.id, `${greeting} ${t.text}`]));
+
+const label = (s, n) => str(s).replace(/[^\p{L}\p{M}\p{N} .,'&()-]/gu, "").trim().slice(0, n);
+
+// The id a library voice gets in config and in DATA folders: "el-<voice id>", "sarvam-<speaker>",
+// "local-<Kokoro voice>".
+export const libraryVoiceId = (v) => `${v.provider === "sarvam" || v.provider === "local" ? v.provider : "el"}-${str(v.provider_id)}`;
+
+// Library voices: { id, provider, provider_id, name, accent, gender, fallback }. id is derived,
+// fallback is the built-in voice to use when this one can't be recorded (no key, budget).
+function cleanCustomVoices(list, builtin = builtinVoices()) {
+  return (Array.isArray(list) ? list : [])
+    .filter((v) => VOICE_PROVIDERS.includes(v?.provider) && /^[A-Za-z0-9_-]{1,64}$/.test(str(v.provider_id)))
+    .filter((v) => v.provider !== "local" || LOCAL_VOICES.some((l) => l.id === v.provider_id))
+    .map((v) => ({
+      id: libraryVoiceId(v),
+      provider: v.provider,
+      provider_id: v.provider_id,
+      name: label(v.name, 40) || v.provider_id,
+      accent: label(v.accent, 30),
+      gender: label(v.gender, 20),
+      fallback: builtin.includes(v.fallback) ? v.fallback : FALLBACK_VOICE,
+    }))
+    .filter((v, i, all) => all.findIndex((x) => x.id === v.id) === i)
+    .slice(0, 30);
+}
+
+// Plain text, at most a few short paragraphs, with control characters and anything key-like taken out.
+function cleanInstructions(s) {
+  if (typeof s !== "string") return DEFAULTS.agent_instructions;
+  return withoutKeys(s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ""))
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, AGENT_INSTRUCTIONS_MAX)
+    .trim();
+}
+
+export function builtinVoices() {
+  try {
+    return readdirSync(VOICES, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const own = (o, k) => o != null && Object.hasOwn(o, k) ? o[k] : undefined;
+const get = (o, path) => path.reduce(own, o);
+function assign(o, key, value) {
+  if (value === undefined) delete o[key];
+  else if (key === "__proto__") Object.defineProperty(o, key, { value, enumerable: true, writable: true, configurable: true });
+  else o[key] = value;
+}
+function put(o, path, value) {
+  for (let i = 0; i < path.length - 1; i++) {
+    const key = path[i];
+    if (!isObject(own(o, key))) {
+      if (value === undefined) return;
+      assign(o, key, {});
+    }
+    o = o[key];
+  }
+  assign(o, path.at(-1), value);
+}
+const entries = (o) => isObject(o) ? Object.entries(o) : [];
+const array = (v) => Array.isArray(v) ? v : [];
+function str(v) {
+  try { return String(v ?? ""); } catch { return ""; }
+}
+const time = (v) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const date = (v) => v !== null && Number.isFinite(Date.parse(str(v)));
+const projectName = (v) => typeof v === "string" && v.length <= 80;
+const alias = (v) => str(v).replace(/[^\p{L}\p{M}\p{N} .'&-]/gu, "").trim().slice(0, 40);
+const unique = (list, key) => list.filter((v, i) => list.findIndex((x) => x[key] === v[key]) === i);
+const cleanLocations = (list) => unique(array(list)
+  .filter((l) => typeof l?.mac === "string" && MAC.test(l.mac))
+  .map((l) => ({ name: str(l.name || "Unnamed").slice(0, 40), mac: l.mac.toLowerCase() })), "mac");
+
+export const HARD_CAP = { speakers: 90, headphones: 50 };
+export const AGENT_INSTRUCTIONS_MAX = 1500;
+const LOCAL_MODEL_HELP = "Use headsup local install small|full or headsup local remove.";
+const ANSWER_HELP = "Only the user can change this, on the settings page";
+const reserved = (name) => name === "answer" || name.startsWith("answer.");
+function voiceIds(c) {
+  const builtIn = builtinVoices();
+  return [...builtIn, ...cleanCustomVoices(c.custom_voices, builtIn).map((v) => v.id)];
+}
+const descriptions = {
+  bool: "true or false",
+  time: "Time in HH:MM (24 hour)",
+  date: "Date and time or null",
+  voice: "Built-in or saved voice ID",
+  locations: "JSON list of locations with name and mac",
+  voices: "JSON list of up to 30 voices with provider and provider_id",
+  aliases: "JSON object of project names and spoken names (up to 40 characters)",
+  muted: "JSON list of project names (up to 80 characters each)",
+};
+const alertRows = TEMPLATES.flatMap(({ id, text }) => [
+  [`alerts.${id}.enabled`, true, "bool", "Allow this alert.", `statuses.${id}`],
+  [`alerts.${id}.words`, text, 120, "Words to speak for this alert.", `wording.${id}`],
+]);
+const volumeRows = Object.entries({ speakers: [50, 65, 80], headphones: [15, 25, 35] }).flatMap(([device, values]) =>
+  ["floor", "target", "cap"].map((key, i) =>
+    [`volume.${device}.${key}`, values[i], [0, HARD_CAP[device]], `Alert volume ${key} for ${device}, in percent.`]));
+const rows = [
+  ["enabled", true, "bool", "Play voice alerts."],
+  ["theme", "auto", ["auto", "light", "dark"], "Settings page appearance."],
+  ["voice", FALLBACK_VOICE, "voice", "Voice for alerts."],
+  ["muted_until", null, "date", "Pause alerts until this time."],
+  ["location_lock", false, "bool", "Speak only on saved networks."],
+  ["locations", [], "locations", "Networks where alerts may play."],
+  ...alertRows,
+  ["quiet_hours.enabled", false, "bool", "Pause alerts during quiet hours."],
+  ["quiet_hours.start", "23:00", "time", "When quiet hours begin."],
+  ["quiet_hours.end", "08:00", "time", "When quiet hours end."],
+  ["cooldown_seconds", 20, [0, 3600], "Minimum seconds between alerts."],
+  ["max_per_hour", 20, [1, 120], "Maximum alerts per hour."],
+  ["chime", true, "bool", "Play a chime before speaking."],
+  ["away.enabled", false, "bool", "Wait until the computer is idle."],
+  ["away.idle_seconds", 60, [10, 3600], "Seconds of inactivity before speaking."],
+  ["calls.mic", true, "bool", "Pause when the microphone is in use."],
+  ["calls.camera", true, "bool", "Pause when the camera is in use."],
+  ["calls.focus", true, "bool", "Pause during Focus or Do Not Disturb."],
+  ["say_project_names", false, "bool", "Include project names in greetings.", "project_names.enabled"],
+  ["hooks.permission", true, "bool", "Speak when an agent requests permission."],
+  ["hooks.long_turn", true, "bool", "Speak when a long turn ends."],
+  ["hooks.long_turn_seconds", 120, [30, 7200], "Seconds before a turn counts as long."],
+  ["hooks.idle_reminder", false, "bool", "Speak when an agent is waiting."],
+  ["volume.auto", true, "bool", "Adjust volume while an alert plays."],
+  ...volumeRows,
+  ["sound.headphones", "soft", HEADPHONE_TUNINGS, "Soften the sound in headphones."],
+  ["custom_voices", [], "voices", "Voices added to the library."],
+  ["live.enabled", false, "bool", "Allow alerts with the agent's own words."],
+  ["live.max_chars", 160, [40, 400], "Maximum characters in a paid voice line."],
+  ["live.daily_chars", 1000, [0, 20000], "Daily characters recorded per paid provider."],
+  ["live.fast", false, "bool", "Use the faster ElevenLabs voice model."],
+  ["say.detail", "brief", SAY_LEVELS, "How much detail an alert includes."],
+  ["say.place", true, "bool", "Name the work in the alert."],
+  ["local.speed", 1, [0.7, 1.5, 0.05], "Local voice speed (1 is normal)."],
+  ["local.max_chars", 1000, [40, 2000], "Maximum characters in a local voice line."],
+  ["local.model", "none", ["none", "small", "full"], "Installed local voice model (read-only)."],
+  ["agent_instructions", "", AGENT_INSTRUCTIONS_MAX, "Instructions agents get when they start."],
+];
+const modelName = "local.model";
+const configHelp = "Use headsup config [list | get <name> | set <name> <value> | reset <name> | check].";
+const projectRows = (name) => [
+  [`projects.${name}.say_name`, true, "bool", "Allow this project name to be spoken.", null, ["projects", name, "say_name"]],
+  [`projects.${name}.spoken_name`, "", 40, "Words to use for this project name.", null, ["projects", name, "spoken_name"]],
+];
+const legacyProjects = [
+  ["project_names.aliases", {}, "aliases", "Spoken names by project."],
+  ["project_names.muted", [], "muted", "Projects whose names stay silent."],
+];
+for (const row of [...rows, ...legacyProjects]) {
+  row[6] = row[0].split(".");
+  row[7] = row[4]?.split(".") ?? row[6];
+}
+const pathOf = (row) => row[5] ?? row[6];
+const memoryPath = (row) => row[7] ?? pathOf(row);
+const memoryRows = rows.filter(([name]) => name !== modelName).concat(legacyProjects);
+const setting = new Map([...rows, ...legacyProjects].flatMap((row) => [[row[0], row], ...(row[4] ? [[row[4], row]] : [])]));
+const numeric = (allowed) => Array.isArray(allowed) && typeof allowed[0] === "number";
+const limits = ([lo, hi, step = 1]) => `Number from ${lo} to ${hi} (${step === 1 ? "whole numbers" : `steps of ${step}`})`;
+const allowedText = (a) => numeric(a) ? limits(a) : Array.isArray(a) ? a.join(", ")
+  : typeof a === "number" ? `Text up to ${a} characters` : descriptions[a];
+
+export const DEFAULTS = {};
+for (const row of memoryRows) put(DEFAULTS, memoryPath(row), row[4]?.startsWith("wording.") ? undefined : row[1]);
+DEFAULTS.wording ??= {};
+
+function adjust(row, value, voices) {
+  const [name, fallback, allowed] = row;
+  if (allowed === "bool") return fallback ? value !== false : value === true;
+  if (allowed === "time") return time(value) ? value : fallback;
+  if (allowed === "date") return value && date(value) ? new Date(Date.parse(str(value))).toISOString() : null;
+  if (allowed === "voice") return voices.includes(value) ? value : voices.includes(fallback) ? fallback : voices[0];
+  if (allowed === "locations") return cleanLocations(value);
+  if (allowed === "voices") return cleanCustomVoices(value);
+  if (allowed === "aliases") return Object.fromEntries(entries(value).map(([k, v]) => [k.slice(0, 80), alias(v)]).filter(([, v]) => v));
+  if (allowed === "muted") return [...new Set(array(value).map((v) => str(v).slice(0, 80)))];
+  if (name === "agent_instructions") return cleanInstructions(value);
+  if (typeof allowed === "number") {
+    const words = value == null ? "" : cleanMessage(str(value), allowed);
+    return words && words !== fallback ? words : undefined;
+  }
+  if (!numeric(allowed)) return allowed.includes(value) ? value : fallback;
+  const [lo, hi, step] = allowed;
+  let n;
+  try { n = step ? value : Number(value); } catch { return fallback; }
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(hi, Math.max(lo, step ? Math.round(n * 20) / 20 : Math.round(n)));
+}
+
+// Keep the runtime shape and the tolerant 1.8 defaults for installed callers.
+export function normalize(c = {}) {
+  const clean = {};
+  const builtIn = builtinVoices();
+  const library = cleanCustomVoices(own(c, "custom_voices"), builtIn);
+  const voices = [...builtIn, ...library.map((v) => v.id)];
+  for (const row of memoryRows) {
+    const path = memoryPath(row);
+    put(clean, path, row[0] === "custom_voices" ? library : adjust(row, get(c, path), voices));
+  }
+  clean.wording ??= {};
+  for (const v of Object.values(clean.volume).filter(isObject)) {
+    v.target = Math.min(v.target, v.cap);
+    v.floor = Math.min(v.floor, v.target);
+  }
+  return clean;
+}
+
+function fromFile(raw) {
+  if (!raw.alerts && !raw.projects && !Object.hasOwn(raw, "say_project_names")) return raw;
+  const c = { ...raw, statuses: { ...raw.statuses }, wording: { ...raw.wording }, project_names: { ...raw.project_names } };
+  for (const [id, alert] of entries(raw.alerts)) {
+    if (!Object.hasOwn(STATUSES, id)) continue;
+    if (own(alert, "enabled") !== undefined) c.statuses[id] = alert.enabled;
+    if (own(alert, "words") !== undefined) c.wording[id] = alert.words;
+  }
+  if (Object.hasOwn(raw, "say_project_names")) c.project_names.enabled = raw.say_project_names;
+  const muted = new Set(array(get(raw, ["project_names", "muted"])).map(str));
+  const aliases = { ...own(own(raw, "project_names"), "aliases") };
+  for (const [name, project] of entries(raw.projects)) {
+    const say = own(project, "say_name");
+    if (say !== undefined) say === false ? muted.add(name) : muted.delete(name);
+    if (own(project, "spoken_name") !== undefined) put(aliases, [name], project.spoken_name);
+  }
+  c.project_names = { ...c.project_names, aliases, muted: [...muted] };
+  return c;
+}
+
+const projectKeys = (c) => new Set([...Object.keys(c.project_names.aliases), ...c.project_names.muted]);
+function toFile(raw, c) {
+  const file = raw;
+  for (const row of memoryRows) {
+    const path = memoryPath(row);
+    let value = get(c, path);
+    if (row[0] === "locations" || row[0] === "custom_voices") {
+      // Keep extra fields attached to the same location or voice, even after reordering.
+      const id = row[0] === "locations" ? (v) => str(v?.mac).toLowerCase() : (v) => v && libraryVoiceId(v);
+      value = value.map((v) => ({ ...array(own(file, row[0])).find((old) => id(old) === id(v)), ...v }));
+    }
+    const wire = pathOf(row);
+    if (row[4]) put(file, wire, wire[0] === "alerts" && value === row[1] ? undefined : value);
+    put(file, path, value);
+  }
+  for (const [id, alert] of entries(file.alerts)) {
+    if (Object.hasOwn(STATUSES, id) && isObject(alert) && !Object.keys(alert).length) delete file.alerts[id];
+  }
+  const known = projectKeys(c);
+  const projects = new Set([...Object.keys(file.projects ?? {}), ...known]);
+  for (const name of projects) {
+    const path = ["projects", name];
+    if (!isObject(get(file, path)) && !known.has(name)) continue;
+    put(file, [...path, "say_name"], c.project_names.muted.includes(name) ? false : undefined);
+    put(file, [...path, "spoken_name"], own(c.project_names.aliases, name));
+    if (!Object.keys(get(file, path)).length) put(file, path, undefined);
+  }
+  if (isObject(file.local)) delete file.local.model;
+  return file;
+}
+
+export const CONFIG_PATH = join(DATA, "config.json");
+const GOOD = join(DATA, "config.last-good.json");
+const LOCK = join(DATA, "config.lock");
+const STALE_MS = 5000;
+const waitCell = new Int32Array(new SharedArrayBuffer(4));
+let problem = null;
+export const configProblem = () => problem;
+
+function lock(fn) {
+  const until = Date.now() + 1500;
+  const owner = join(LOCK, `${process.pid}-${randomUUID()}`);
+  for (;;) {
+    try {
+      fs.mkdirSync(LOCK);
+      try { writeFileSync(owner, ""); }
+      catch (e) { fs.rmdirSync(LOCK); throw e; }
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      try {
+        if (Date.now() - fs.statSync(LOCK).mtimeMs > STALE_MS) {
+          const [held] = readdirSync(LOCK);
+          let alive = false;
+          if (/^\d+-/.test(held ?? "")) {
+            try { process.kill(Number(held.split("-")[0]), 0); alive = true; }
+            catch (err) { alive = err.code !== "ESRCH"; }
+          }
+          if (!alive) {
+            if (held) fs.unlinkSync(join(LOCK, held));
+            fs.rmdirSync(LOCK);
+            continue;
+          }
+        }
+      } catch (err) {
+        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(err.code)) throw err;
+      }
+      if (Date.now() >= until) throw new Error("Settings are busy. Try again.");
+      Atomics.wait(waitCell, 0, 0, 15);
+    }
+  }
+  try { return fn(); }
+  finally {
+    fs.unlinkSync(owner);
+    fs.rmdirSync(LOCK);
+  }
+}
+
+function atomic(path, text) {
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+    renameSync(tmp, path);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+function read(path) {
+  try {
+    const text = readFileSync(path, "utf8");
+    const raw = JSON.parse(text);
+    if (!isObject(raw)) return { error: "Config must contain a JSON object." };
+    return { text, raw };
+  } catch (e) {
+    if (e.code === "ENOENT") return {};
+    return { error: e instanceof SyntaxError ? "Config contains invalid JSON." : `Config could not be read (${e.code}).`, unreadable: !(e instanceof SyntaxError) };
+  }
+}
+const archives = () => readdirSync(DATA).filter((name) => /^config\.broken-\d{13}-[\w-]+\.json$/.test(name)).sort().reverse();
+function current() {
+  const file = read(CONFIG_PATH);
+  if (file.raw) {
+    problem = null;
+    return file;
+  }
+  const good = read(GOOD);
+  if (!file.error && !good.raw) {
+    problem = null;
+    return { raw: {}, missing: true };
+  }
+  const kept = archives();
+  const using = good.raw ? "config.last-good.json" : "defaults with alerts off";
+  problem = { message: `${file.error ?? "Config is missing."} Using ${using}.`, using, kept };
+  return { ...file, raw: good.raw ?? { enabled: false } };
+}
+const serialize = (file) => JSON.stringify(file, null, 2) + "\n";
+function backupText() {
+  try { return readFileSync(GOOD, "utf8"); } catch { return undefined; }
+}
+function remember(text) {
+  try { atomic(GOOD, text); } catch { /* settings can still be read from a read-only folder */ }
+}
+
+export function loadConfig() {
+  let file = current();
+  if (file.missing || (file.text !== undefined && file.text !== backupText())) {
+    try {
+      lock(() => {
+        file = current();
+        if (file.missing) {
+          file.text = serialize(toFile({}, normalize()));
+          atomic(CONFIG_PATH, file.text);
+        }
+        if (file.text !== undefined && file.text !== backupText()) remember(file.text);
+      });
+    } catch { /* a read-only folder or a writer holding the lock must not stop alerts */ }
+  }
+  return normalize(fromFile(file.raw));
+}
+
+// The callback runs synchronously under the lock. It may edit or replace the config.
+export function updateConfig(fn) {
+  return lock(() => {
+    const file = current();
+    if (file.unreadable) throw new Error(file.error);
+    const before = normalize(fromFile(file.raw));
+    const edited = fn(before) ?? before;
+    if (!isObject(edited) || typeof edited.then === "function") throw new Error("Settings changes must return an object or edit the existing settings synchronously.");
+    const after = normalize(edited);
+    const text = serialize(toFile(file.raw, after));
+    let broken;
+    if (file.error) {
+      broken = join(DATA, `config.broken-${Date.now()}-${randomUUID()}.json`);
+      renameSync(CONFIG_PATH, broken);
+    }
+    try { atomic(CONFIG_PATH, text); }
+    catch (e) {
+      if (broken) renameSync(broken, CONFIG_PATH);
+      throw e;
+    }
+    remember(text);
+    if (broken) for (const name of archives().slice(3)) fs.rmSync(join(DATA, name), { force: true });
+    problem = null;
+    return after;
+  });
+}
+
+// Keep the full-form save API. Use updateConfig for changes to specific fields.
+export function saveConfig(c) {
+  return updateConfig((before) => {
+    if (!problem) return { ...c, theme: c.theme ?? before.theme };
+    for (const row of memoryRows) {
+      const path = memoryPath(row);
+      const value = get(c, path);
+      if (value !== undefined) put(before, path, value);
+    }
+    if (isObject(c.wording)) before.wording = c.wording;
+    return before;
+  });
+}
+
+const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function valid(row, value, voices) {
+  const [, , allowed] = row;
+  if (allowed === "bool") return typeof value === "boolean";
+  if (allowed === "time") return time(value);
+  if (allowed === "date") return value === null || (typeof value === "string" && date(value));
+  if (allowed === "voice") return voices.includes(value);
+  if (allowed === "aliases") return isObject(value) && entries(value).every(([k, v]) => projectName(k) && typeof v === "string" && v.length <= 40);
+  if (allowed === "muted") return Array.isArray(value) && value.every(projectName);
+  if (allowed === "locations") return Array.isArray(value) && value.every((v) =>
+    typeof v?.mac === "string" && MAC.test(v.mac) && (v.name === undefined || (typeof v.name === "string" && v.name.length <= 40)))
+    && cleanLocations(value).length === value.length;
+  if (allowed === "voices") return Array.isArray(value) && value.every((v) =>
+    (v?.name === undefined || typeof v.name === "string") && (v?.accent === undefined || typeof v.accent === "string")
+    && (v?.gender === undefined || typeof v.gender === "string")) && cleanCustomVoices(value).length === value.length;
+  if (typeof allowed === "number") return typeof value === "string" && value.length <= allowed;
+  if (!numeric(allowed)) return allowed.includes(value);
+  const [lo, hi, step] = allowed;
+  return Number.isFinite(value) && value >= lo && value <= hi &&
+    (step ? Math.abs(value * 20 - Math.round(value * 20)) < 1e-8 : Number.isInteger(value));
+}
+
+const volumeOrder = (v) => v.floor <= v.target && v.target <= v.cap;
+const volumeHelp = "Volume needs floor ≤ target ≤ cap. Change the other limits first.";
+function checkFile(file) {
+  const issues = [];
+  const voices = voiceIds(file);
+  const paths = new Map();
+  const parents = new Set(['["projects"]']);
+  const add = (path, row) => {
+    paths.set(JSON.stringify(path), row);
+    for (let i = 1; i < path.length; i++) parents.add(JSON.stringify(path.slice(0, i)));
+  };
+  for (const row of [...rows, ...legacyProjects, ...Object.keys(file.projects ?? {}).flatMap(projectRows)]) {
+    add(pathOf(row), row);
+    if (row[4]) add(memoryPath(row), row);
+  }
+  function visit(o, prefix) {
+    for (const [k, v] of entries(o)) {
+      const path = [...prefix, k];
+      const name = path.join(".");
+      const key = JSON.stringify(path);
+      const row = paths.get(key);
+      const error = reserved(name) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
+        : row ? (!valid(row, v, voices) && `Use ${allowedText(row[2])}.`)
+        : parents.has(key) ? (!isObject(v) && "Use a JSON object.") : "Unknown setting.";
+      if (error) issues.push({ name, message: error });
+      if (!error && !row) visit(v, path);
+    }
+  }
+  visit(file, []);
+  for (const device of Object.keys(HARD_CAP)) {
+    const path = ["volume", device];
+    const v = { ...DEFAULTS.volume[device], ...get(file, path) };
+    if ([v.floor, v.target, v.cap].every(Number.isFinite) && !volumeOrder(v))
+      issues.push({ name: path.join("."), message: volumeHelp });
+  }
+  return issues;
+}
+
+function readValue(c, row) {
+  const [name, fallback, , , , path] = row;
+  if (name === modelName) return installedModel() ?? fallback;
+  if (path) return path[2] === "say_name" ? !c.project_names.muted.includes(path[1])
+    : own(c.project_names.aliases, path[1]) ?? fallback;
+  return get(c, memoryPath(row)) ?? fallback;
+}
+function change(c, row, value) {
+  const path = row[5];
+  if (!path) put(c, memoryPath(row), value);
+  else if (path[2] === "say_name") {
+    const muted = c.project_names.muted.filter((k) => k !== path[1]);
+    c.project_names.muted = value ? muted : [...muted, path[1]];
+  } else put(c.project_names.aliases, [path[1]], value || undefined);
+}
+
+function closest(name) {
+  const distance = (word) => {
+    let line = Array.from({ length: word.length + 1 }, (_, i) => i);
+    for (const [i, ch] of [...name].entries()) {
+      const previous = line;
+      line = [i + 1];
+      for (let j = 0; j < word.length; j++)
+        line.push(Math.min(line[j] + 1, previous[j + 1] + 1, previous[j] + (ch !== word[j])));
+    }
+    return line.at(-1);
+  };
+  return rows.map(([key]) => [key, distance(key)]).reduce((a, b) => a[1] <= b[1] ? a : b)[0];
+}
+function parseValue(text, allowed) {
+  if (text === undefined) return undefined;
+  if (["bool", "aliases", "muted", "locations", "voices"].includes(allowed) || numeric(allowed) || (allowed === "date" && text === "null")) {
+    try { return JSON.parse(text); } catch { return undefined; }
+  }
+  return text;
+}
+
+export function configCommand(args) {
+  const json = args.includes("--json");
+  const [cmd, name, ...parts] = args.filter((arg) => arg !== "--json");
+  const print = (value, lines, error = false) => {
+    if (json) console.log(JSON.stringify(value, null, 2));
+    else (error ? console.error : console.log)(lines.join("\n"));
+    return error ? 1 : 0;
+  };
+  try {
+    if (cmd === "check") {
+      loadConfig();
+      const file = current();
+      const problems = problem ? [{ name: "config.json", message: problem.message }] : checkFile(file.raw);
+      return print({ path: CONFIG_PATH, problems }, problems.length ? problems.map((p) => `${p.name}: ${p.message}`) : ["Config is valid."], problems.length > 0);
+    }
+    const match = name?.match(/^projects\.(.+)\.(say_name|spoken_name)$/);
+    const row = setting.get(name) ?? (match && projectName(match[1]) ? projectRows(match[1]).find((r) => r[0] === name) : null);
+    if (["get", "set", "reset"].includes(cmd)) {
+      if (reserved(name ?? "")) throw new Error(ANSWER_HELP);
+      if (!row) {
+        const suggestion = closest(name ?? "");
+        throw new Error(`Unknown setting "${name ?? ""}". Did you mean ${suggestion}? Allowed: ${allowedText(setting.get(suggestion)[2])}.`);
+      }
+    }
+    if (cmd === "set" || cmd === "reset") {
+      if (row[0] === modelName) throw new Error(LOCAL_MODEL_HELP);
+      const value = cmd === "reset" ? row[1] : parseValue(parts.length ? parts.join(" ") : undefined, row[2]);
+      let old, warning;
+      const after = updateConfig((c) => {
+        warning = configProblem()?.message;
+        if (!valid(row, value, row[2] === "voice" ? voiceIds(c) : []))
+          throw new Error(`${row[0]}: Use ${allowedText(row[2])}.`);
+        old = readValue(c, row);
+        change(c, row, value);
+        if (row[0].startsWith("volume.") && Object.values(c.volume).filter(isObject).some((v) => !volumeOrder(v)))
+          throw new Error(volumeHelp);
+        return c;
+      });
+      const next = readValue(after, row);
+      const note = row[0] === "say.detail" || row[0] === "agent_instructions" || /^alerts\..+\.words$/.test(row[0])
+        ? "Agents see this change in their next session." : null;
+      return print({ name: row[0], old, value: next, ...(note && { note }), ...(warning && { warning }) },
+        [warning, `${row[0]}: ${JSON.stringify(old)} → ${JSON.stringify(next)}`, note].filter(Boolean));
+    }
+    if (cmd && cmd !== "get" && cmd !== "list") throw new Error(configHelp);
+    const c = loadConfig();
+    if (problem) throw new Error(problem.message);
+    if (cmd === "get") {
+      const value = readValue(c, row);
+      return print({ name: row[0], value }, [JSON.stringify(value)]);
+    }
+    const projects = [...projectKeys(c)];
+    const all = [...rows, ...(projects.length ? projects : ["<name>"]).flatMap(projectRows)].map((r) => ({
+      name: r[0], value: readValue(c, r), default: r[1], allowed: allowedText(r[2]), description: r[3],
+    }));
+    const settings = cmd === "list" ? all : all.filter((r) => !equal(r.value, r.default));
+    return print({ path: CONFIG_PATH, settings }, [CONFIG_PATH, ...settings.map((r) => cmd === "list"
+      ? `${r.name}: ${JSON.stringify(r.value)} (default ${JSON.stringify(r.default)}). ${r.allowed}. ${r.description}`
+      : `${r.name}: ${JSON.stringify(r.value)}`)]);
+  } catch (e) {
+    return print({ error: e.message }, [e.message], true);
+  }
+}

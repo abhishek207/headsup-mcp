@@ -73,6 +73,7 @@ Use JSON booleans and numbers. On load, out-of-range numbers are clamped, intege
 | `live.max_chars` | Integer, 40 to 400 | `160` | Text length for agent messages in paid-provider voices. “Keep custom messages under 100 characters.” |
 | `live.daily_chars` | Integer, 0 to 20,000 characters per paid provider per local day | `1000` | Budget for automatic recording, including names and custom voices. Zero prevents new automatic paid recordings. “Limit automatic recording to 300 characters a day.” |
 | `live.fast` | Boolean | `false` | Use ElevenLabs Flash for live messages. “Use the faster ElevenLabs model for live messages.” |
+| `theme` | Appearance | `auto` | Settings page appearance. |
 | `sound.headphones` | Tone strength | `soft` | Soften headphone alerts. |
 | `say.detail` | Alert detail | `brief` | Choose how much an alert says. |
 | `say.place` | Boolean | `true` | Name the work in the alert. |

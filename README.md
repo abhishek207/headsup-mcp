@@ -204,6 +204,14 @@ headsup usage        # characters sent to your voice providers
 headsup local install   # download the free local voice (full, or: headsup local install small); headsup local remove
 ```
 
+### Settings
+
+Run `headsup` to open the settings page, or `headsup config` to find `config.json` and see what's changed from the defaults. Use `headsup config list` for current values and allowed values, `headsup config get theme` to read one, `headsup config set theme dark` to change it, and `headsup config reset theme` to restore the default. Add `--json` to any config command for structured output. If `headsup` is missing from PATH, run `node cli.mjs config` from the plugin folder.
+
+Use the command for edits when possible. For a hand edit, run `headsup config check` afterward. Alert settings live under `alerts.<alert>.enabled` and `alerts.<alert>.words`. Use `say_project_names` for project greetings and `projects.<name>.say_name` or `projects.<name>.spoken_name` for a single project. Older names still work. The config command and settings page keep both sets of names in sync for open 1.8 sessions. Use the command while those sessions are running.
+
+If the JSON is broken, Heads-up uses `config.last-good.json` or keeps alerts off if it has no backup. The next successful save keeps a copy of the broken file. `headsup status` tells you what it's using.
+
 ### Spoken alert detail
 
 The `say.detail` setting controls how much live alerts say. Each level respects the voice's character limit. Set `say.place` to `false` to leave out the opening location.
