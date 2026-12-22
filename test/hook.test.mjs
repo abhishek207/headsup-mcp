@@ -16,8 +16,9 @@ const read = (f, fallback) => {
 };
 
 function hook(event, env = {}) {
-  return spawnSync(process.execPath, [HOOK], {
-    input: JSON.stringify({ session_id: "test-session", cwd: DATA, ...event }),
+  const { args, input } = event;
+  return spawnSync(process.execPath, [HOOK, ...(args ?? [])], {
+    input: input ?? JSON.stringify({ session_id: "test-session", cwd: join(DATA, "scratch"), ...event }),
     encoding: "utf8",
     env: { ...process.env, HEADS_UP_HOME: DATA, HEADS_UP_DISABLED: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1", ...env },
   });
@@ -36,7 +37,18 @@ async function nextAlert(before) {
 const historyLength = () => read("state.json", { history: [] }).history.length;
 const startTurn = (secsAgo) => writeFileSync(join(DATA, "turns.json"), JSON.stringify({ "test-session": new Date(Date.now() - secsAgo * 1000).toISOString() }));
 
-beforeEach(() => rmSync(join(DATA, "turns.json"), { force: true }));
+const config = (detail = "brief", enabled = true, voice = "local-am_michael") => writeFileSync(join(DATA, "config.json"), JSON.stringify({
+  live: { enabled },
+  voice,
+  custom_voices: [{ provider: "local", provider_id: "am_michael" }],
+  say: { detail },
+}));
+const permission = { hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "npm test", description: "Run the refund checks" } };
+const prompt = { hook_event_name: "Notification", notification_type: "permission_prompt" };
+
+beforeEach(() => {
+  for (const file of ["turns.json", "pending.json", "config.json"]) rmSync(join(DATA, file), { force: true });
+});
 
 test("hook: background sessions are ignored", () => {
   hook({ hook_event_name: "UserPromptSubmit" }, { CLAUDE_CODE_SESSION_ATTENDED: "0" });
@@ -85,4 +97,85 @@ test("hook: Codex's approval request alerts approval and leaves the decision to 
   const a = await nextAlert(before);
   assert.equal(a.status, "approval");
   assert.equal(a.source, "hook:PermissionRequest");
+});
+
+test("hook: Claude's registered permission hook stores words and Notification uses them once", async () => {
+  const registration = JSON.parse(readFileSync(new URL("../hooks/hooks.json", import.meta.url))).hooks.PermissionRequest[0].hooks[0];
+  assert.equal(registration.async, true);
+  assert.equal(registration.command, 'node "${CLAUDE_PLUGIN_ROOT}/hook.mjs" --stash-permission');
+  config();
+  const before = historyLength();
+  const r = hook({ ...permission, args: ["--stash-permission"] });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, "");
+  const pending = read("pending.json", {});
+  assert.equal(pending["test-session"].tool_name, "Bash");
+  assert.doesNotMatch(JSON.stringify(pending), /npm test/);
+  assert.equal(historyLength(), before);
+  hook(prompt);
+  const a = await nextAlert(before);
+  assert.equal(a.source, "hook:Notification");
+  assert.equal(a.message, "I need your approval to run a command: Run the refund checks.");
+  assert.deepEqual(read("pending.json", null), {});
+});
+
+test("hook: stale permission context falls back and other sessions keep their own context", async () => {
+  config();
+  const before = historyLength();
+  const pending = {
+    "test-session": { at: Date.now() - 600_001, tool_name: "Bash", need: "Expired." },
+    "other-session": { at: Date.now(), tool_name: "Edit", need: "Other session." },
+  };
+  writeFileSync(join(DATA, "pending.json"), JSON.stringify(pending));
+  hook(prompt);
+  assert.equal((await nextAlert(before)).message, undefined);
+  assert.deepEqual(read("pending.json", null), { "other-session": pending["other-session"] });
+});
+
+test("hook: Codex permission and Stop pass live words only for an enabled local voice", async () => {
+  config("short");
+  let before = historyLength();
+  hook(permission);
+  assert.equal((await nextAlert(before)).message, "I need your approval to run a command: Run the refund checks.");
+  const turn = { hook_event_name: "Stop", last_assistant_message: "I tested both flows. Checkout is waiting on this choice. Should I stage it today?\n\n| Result |\n| --- |" };
+  for (const [detail, message] of [
+    ["short", "Should I stage it today?"],
+    ["brief", "Should I stage it today? Checkout is waiting on this choice."],
+    ["detailed", "Should I stage it today? Checkout is waiting on this choice. I tested both flows."],
+  ]) {
+    config(detail);
+    startTurn(600);
+    before = historyLength();
+    hook(turn);
+    const a = await nextAlert(before);
+    assert.equal(a.status, "input");
+    assert.equal(a.message, message);
+    assert.equal(a.detail, detail);
+  }
+  for (const [enabled, voice] of [[false, "local-am_michael"], [true, "american-male"]]) {
+    config("detailed", enabled, voice);
+    before = historyLength();
+    hook(permission);
+    assert.equal((await nextAlert(before)).message, undefined);
+    startTurn(600);
+    before = historyLength();
+    hook(turn);
+    const a = await nextAlert(before);
+    assert.equal(a.status, "completed");
+    assert.equal(a.message, undefined);
+  }
+});
+
+test("hook: malformed payloads stay quiet or use the stock line", async () => {
+  config();
+  const before = historyLength();
+  for (const input of ["null", "{broken", "42", "[]", '{"hook_event_name":{}}']) {
+    const r = hook({ input });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout + r.stderr, "");
+  }
+  assert.equal(historyLength(), before);
+  const r = hook({ hook_event_name: "PermissionRequest", session_id: {}, cwd: [], tool_name: [], tool_input: null });
+  assert.equal(r.status, 0);
+  assert.equal((await nextAlert(before)).message, undefined);
 });

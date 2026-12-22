@@ -16,7 +16,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PLATFORM_WORDS, ROOT, STATUSES, activeFocus, alert, blockedReason, currentLocation, detectorProblems, loadConfig, probeDetectors, saveConfig, stopPlaying } from "./core.mjs";
+import { PLATFORM_WORDS, ROOT, STATUSES, activeFocus, alert, blockedReason, currentLocation, detectorProblems, loadConfig, probeDetectors, projectFor, saveConfig, sessionTitle, stopPlaying } from "./core.mjs";
 import { openUrl } from "./platform/index.mjs";
 import { usageSummary } from "./speech.mjs";
 import { PROVIDERS, elevenUsage, keySource } from "./tts.mjs";
@@ -109,7 +109,7 @@ switch (cmd) {
       console.error('Usage: headsup say "The build is green."');
       process.exit(1);
     }
-    const r = alert("completed", { force: true, source: "cli test", message: words });
+    const r = alert("completed", { force: true, source: "cli test", message: words, project: projectFor(process.cwd()), title: sessionTitle() });
     const p = await r.prepared;
     console.log(p.live ? `Playing "${p.line}"` : `Playing "${p.line}" (yours wasn't spoken: ${p.note})`);
     await r.done;

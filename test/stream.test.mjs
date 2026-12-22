@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const bin = join(DATA, "fake-bin");
@@ -20,7 +21,7 @@ for (const player of ["afplay", "pw-play"]) {
 process.env.PATH = `${bin}:${process.env.PATH}`;
 const skip = (process.platform === "win32" && "needs /bin/sh stand-ins") || (spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg not installed");
 
-const { alert, normalize, saveConfig } = await import("../core.mjs");
+const { alert, loadHistory, normalize, saveConfig } = await import("../core.mjs");
 const { pcmOf, pcmSeconds } = await import("../tts.mjs");
 
 test("a streamed line plays the pieces that are ready as one file", { skip }, async () => {
@@ -40,5 +41,35 @@ test("a streamed line plays the pieces that are ready as one file", { skip }, as
   } finally {
     delete process.env.HEADS_UP_FAKE_TTS;
     delete process.env.HEADS_UP_FAKE_TTS_MS;
+  }
+});
+
+test("the forced preview records the overridden level and actual line, and CLI say names the place", { skip }, async () => {
+  saveConfig({
+    ...optedIn, project_names: { enabled: false }, chime: false, volume: { auto: false },
+    custom_voices: [{ provider: "local", provider_id: "am_michael" }], voice: "local-am_michael", say: { detail: "short" },
+  });
+  process.env.HEADS_UP_FAKE_TTS = "1";
+  try {
+    const r = alert("review", { force: true, detail: "detailed", need: "I need your review.", why: "Checkout is waiting.", more: "Both flows passed." });
+    const p = await r.prepared;
+    await r.done;
+    assert.equal(p.live, true);
+    assert.equal(p.line, "Hello. I need your review. Checkout is waiting. Both flows passed.");
+    assert.equal(loadHistory()[0].message, p.line);
+    assert.equal(loadHistory()[0].detail, "detailed");
+
+    const cwd = join(DATA, "kosh");
+    const dir = join(DATA, "fake-claude", "projects", "fixture");
+    mkdirSync(cwd);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "test-session.jsonl"), '{"type":"custom-title","customTitle":"Fix pricing page"}\n');
+    const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../cli.mjs", import.meta.url)), "say", "The build is green."], {
+      cwd, encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: join(DATA, "fake-claude"), CLAUDE_CODE_HOST_SESSION_ID: "", CLAUDE_CODE_SESSION_ID: "test-session" },
+    });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.equal(cli.stdout.trim(), 'Playing "Hello. Thread: Fix pricing page, in Kosh. The build is green."');
+  } finally {
+    delete process.env.HEADS_UP_FAKE_TTS;
   }
 });

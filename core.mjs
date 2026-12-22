@@ -6,18 +6,20 @@
 // macOS, Linux and Windows.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { DATA, ROOT, claudeAppData } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
 import { MAC } from "./platform/common.mjs";
 import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo, withoutKeys } from "./speech.mjs";
 import { LOCAL_VOICES } from "./local.mjs";
 import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
+import { SAY_LEVELS, sayLine } from "./say.mjs";
 import { VOICE_PROVIDERS, cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
 
-export { DATA, ROOT, HEADPHONE_TUNINGS };
+export { DATA, ROOT, HEADPHONE_TUNINGS, SAY_LEVELS };
 export const { words: PLATFORM_WORDS, getVolume, outputDevice, currentNetworks, idleSeconds, mediaInUse, focusReadable, activeFocus } = platform;
 const CONFIG = join(DATA, "config.json");
 const STATE = join(DATA, "state.json");
@@ -67,6 +69,7 @@ export const DEFAULTS = {
   // Claude's own lines (notify_user's message), spoken with the user's key or the local voice. Opt-in, like project names.
   // daily_chars caps everything recorded automatically per paid provider per day (0 = nothing new).
   live: { enabled: false, max_chars: 160, daily_chars: 1000, fast: false },
+  say: { detail: "brief", place: true },
   // The local voice: speaking speed (1 = normal), and the longest line Claude may say with it.
   // It's free, so the limit is only a guard against runaway text; live.max_chars is for paid voices.
   local: { speed: 1, max_chars: 1000 },
@@ -180,6 +183,10 @@ export function normalize(c = {}) {
       max_chars: clamp(c.live?.max_chars, 40, 400, d.live.max_chars),
       daily_chars: clamp(c.live?.daily_chars, 0, 20000, d.live.daily_chars),
       fast: c.live?.fast === true,
+    },
+    say: {
+      detail: SAY_LEVELS.includes(c.say?.detail) ? c.say.detail : d.say.detail,
+      place: typeof c.say?.place === "boolean" ? c.say.place : d.say.place,
     },
     local: {
       // 0.7 to 1.5 in steps of 0.05
@@ -672,14 +679,28 @@ export function projectFor(cwd) {
   if (!cwd || cwd === homedir()) return null;
   let name = basename(cwd);
   try {
-    const common = execFileSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (common.endsWith("/.git")) name = basename(dirname(common));
+    let dir = realpathSync(cwd);
+    for (;;) {
+      let git = join(dir, ".git");
+      const marker = statSync(git, { throwIfNoEntry: false });
+      if (marker) {
+        if (marker.isFile() && marker.size < 8192) {
+          const pointer = readFileSync(git, "utf8").match(/^gitdir: (.+)/)?.[1].trim();
+          if (!pointer) break;
+          git = resolve(dir, pointer);
+        } else if (!marker.isDirectory()) break;
+        const commonFile = join(git, "commondir");
+        const commonInfo = statSync(commonFile, { throwIfNoEntry: false });
+        const common = commonInfo?.isFile() && commonInfo.size < 8192 ? resolve(git, readFileSync(commonFile, "utf8").trim()) : git;
+        if (basename(common) === ".git") name = basename(dirname(common));
+        break;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
   } catch {
-    // not a git repo
+    // Missing or unreadable Git metadata: use the folder name.
   }
   return isProjectName(name) ? name : null;
 }
@@ -699,7 +720,7 @@ export function spokenName(project, c = loadConfig()) {
 }
 
 const namesProject = (project, c) => Boolean(project && c.project_names.enabled && !c.project_names.muted.includes(project));
-const projectGreeting = (project, c) => `Hello from ${spokenName(project, c)}.`;
+const projectGreeting = (project, c) => cleanMessage(`Hello from ${spokenName(project, c)}.`, Infinity);
 const nameId = (project) => `hello-from-${slug(project)}`;
 
 // Whether "Hello from <project>." is already recorded in this voice (no credits needed).
@@ -813,19 +834,30 @@ let queue = Promise.resolve();
 // The longest line Claude may say in a voice: the local voice's own limit, else the paid one.
 export const maxChars = (voice, c) => (voiceInfo(voice, c)?.provider === "local" ? c.local.max_chars : c.live.max_chars);
 
-export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, message = null, tune = null, meta = {} } = {}) {
-  if (!(status in STATUSES)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
+export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
+  if (!Object.hasOwn(STATUSES, status)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
   const c = loadConfig();
   const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
   if (!clipFor(voiceInfo(useVoice, c)?.fallback ?? useVoice, status)) return { ok: false, error: `Voice "${useVoice}" has no clip for "${status}".` };
-  // The chat's title goes first, so the user knows which one needs them: always with the
-  // free local voice, and with a paid one only when a line is being recorded anyway.
-  const thread = typeof title === "string" ? title.trim() : "";
-  const titled = thread && !(message ?? "").toLowerCase().includes(thread.toLowerCase()) && (message || voiceInfo(useVoice, c)?.provider === "local");
-  const text = titled ? `Thread: ${thread}. ${message ?? textFor(status, c)}` : message;
-  const said = text ? cleanMessage(text, maxChars(useVoice, c)) || null : null;
+  const thread = typeof title === "string" ? cleanMessage(title, 81) : "";
+  const free = voiceInfo(useVoice, c)?.provider === "local";
+  const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
+  const namedGreeting = namesProject(project, c);
+  const knownProject = free && project && !namedGreeting && !c.project_names.muted.includes(project) ? spokenName(project, c) : "";
+  const script = { detail: level, limit: maxChars(useVoice, c), place: c.say.place, title: thread };
+  const hook = source.startsWith("hook:");
+  // The voice or live switch may have changed since the hook queued this alert.
+  let said = !hook || (free && c.live.enabled) ? sayLine({ ...script, where, project: knownProject, need, why, more, message }) : "";
+  // Keep the existing local title for stock hook alerts. A missing hook payload
+  // falls back to the same status wording, even if a project is known.
+  const fallbackProject = hook ? "" : knownProject;
+  if (!said && c.say.place && free && (thread || fallbackProject)) {
+    said = sayLine({ ...script, project: fallbackProject, message: textFor(status, c) });
+  }
   const reason = force ? null : blockedReason(status, c);
-  record({ status, source, ...(project && { project }), ...(thread && { thread }), ...(said && { message: said }), ...meta, result: reason ? "skipped" : "played", ...(reason && { reason }) });
+  // Record before synthesis so Stop can see that notify_user already alerted.
+  const id = reason ? undefined : randomUUID();
+  record({ status, source, ...(project && { project }), ...(thread && { thread: title.trim() }), ...meta, detail: level, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
   if (reason) return { ok: true, played: false, reason };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
   const times = clamp(repeat, 1, 3, 1);
@@ -836,7 +868,16 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
     line: STATUSES[status],
     live: false,
     note: e.message,
-  }));
+  })).then((p) => {
+    const history = loadHistory();
+    const entry = history.find((h) => h.id === id);
+    if (entry) {
+      entry.message = p.line;
+      delete entry.id;
+      writeJson(STATE, { history });
+    }
+    return p;
+  });
   const since = Date.now();
   queue = queue
     .then(async () => {
@@ -846,7 +887,7 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
       if (stopped) record({ status, source, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`));
-  const greet = namesProject(project, c) ? projectGreeting(project, c) : greeting;
+  const greet = namedGreeting ? projectGreeting(project, c) : greeting;
   const line = `${greet} ${said && (c.live.enabled || force) ? said : textFor(status, c)}`;
   return { ok: true, played: true, line, prepared, done: queue };
 }
