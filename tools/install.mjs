@@ -32,6 +32,15 @@ import { secretDeleteHint, secretRead, words } from "../platform/index.mjs";
 export const MARKETPLACE = "heads-up";
 export const PLUGIN = `heads-up@${MARKETPLACE}`;
 export const GITHUB = "abhishek207/headsup-mcp";
+export const REPO_URL = (() => {
+  try {
+    const u = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).repository?.url;
+    if (typeof u === "string") return u.replace(/^git\+/, "").replace(/\.git$/, "");
+  } catch {}
+  return `https://github.com/${GITHUB}`;
+})();
+export const starLine = ({ dry = false, uninstall = false, failed = false, changed = false, isTTY = Boolean(process.stdout.isTTY) } = {}) =>
+  !dry && !uninstall && !failed && changed && isTTY ? `Like it? Star it on GitHub: ${REPO_URL}` : null;
 // Plugin MCP tools are named mcp__plugin_<plugin>_<server>__<tool>.
 export const TOOL_RULE = "mcp__plugin_heads-up_heads-up__notify_user";
 // The rule from the pre-plugin setup, removed on install.
@@ -155,23 +164,27 @@ async function main() {
   const link = join(binDir, process.platform === "win32" ? "headsup.cmd" : "headsup");
   const linkShown = process.platform === "win32" ? "%USERPROFILE%\\.local\\bin\\headsup.cmd" : "~/.local/bin/headsup";
   const todo = [];
+  let changed = false;
+  let failed = false;
   const say = (mark, msg) => console.log(`${mark} ${msg}`);
-  const act = (msg, fn) => {
+  const act = (msg, fn, { track = true } = {}) => {
     if (dry) return say("•", `would ${msg}`);
     try {
-      fn();
+      if (fn() !== false && track) changed = true;
       say("✓", msg[0].toUpperCase() + msg.slice(1));
     } catch (e) {
+      failed = true;
       say("✗", `Couldn't ${msg}: ${e.message}`);
     }
   };
   // Runs a CLI step; a failure is reported with the command to run by hand.
-  const step = (msg, cmd, cmdArgs, ok = () => false) =>
+  const step = (msg, cmd, cmdArgs, ok = () => false, opts) =>
     act(msg, () => {
       const r = run(cmd, cmdArgs);
       if (r.status !== 0 && !ok(r)) throw new Error(`${why(r)}\n  Run it yourself: ${shown(cmd, cmdArgs)}`);
-    });
-  const already = (r) => /already/i.test(`${r.stdout}${r.stderr}`);
+      return !(already(r) || (opts?.unchanged?.(r) ?? false));
+    }, opts);
+  const already = (r) => /already|up to date/i.test(`${r.stdout}${r.stderr}`);
 
   if (!["darwin", "linux", "win32"].includes(process.platform)) say("!", "Heads-up plays audio on macOS, Linux and Windows; on this system only the setup is done.");
   if (Number(process.versions.node.split(".")[0]) < 20) {
@@ -185,6 +198,7 @@ async function main() {
       try {
         current = JSON.parse(readFileSync(settingsFile, "utf8"));
       } catch {
+        failed = true;
         return say("✗", `${settingsFile} isn't valid JSON; fix it, then run this again.`);
       }
     }
@@ -236,9 +250,11 @@ async function main() {
   // 2. Helper
   if (process.platform === "darwin") {
     if (has("swiftc")) {
+      const hadHelper = existsSync(HELPER);
       act("build the call detector", () => {
         mkdirSync(join(DATA, "bin"), { recursive: true });
         execFileSync("swiftc", ["-O", join(ROOT, "tools", "media-in-use.swift"), "-o", HELPER], { stdio: "pipe" });
+        return !hadHelper;
       });
     } else {
       say("!", existsSync(HELPER) ? "swiftc not found; keeping the call detector that's already built" : "swiftc not found, so call detection stays off. Install Xcode's command line tools (xcode-select --install), then run this again.");
@@ -247,9 +263,11 @@ async function main() {
   if (process.platform === "win32") {
     const csc = cscPath();
     if (csc) {
+      const hadHelper = existsSync(HELPER);
       act("build the Windows helper (volume, calls, Do not disturb, Credential Manager)", () => {
         mkdirSync(join(DATA, "bin"), { recursive: true });
         execFileSync(csc, ["/nologo", "/optimize+", "/target:exe", `/out:${HELPER}`, join(ROOT, "tools", "headsup-win.cs")], { stdio: "pipe", windowsHide: true });
+        return !hadHelper;
       });
     } else {
       say("!", existsSync(HELPER) ? "The C# compiler wasn't found; keeping the Windows helper that's already built" : "The C# compiler that comes with Windows (.NET Framework 4) wasn't found, so volume control, call detection and saved keys stay off. Alerts still play.");
@@ -261,7 +279,7 @@ async function main() {
   if (claude) {
     if (run("claude", ["mcp", "get", "heads-up"]).status === 0) step("remove the pre-plugin heads-up MCP server from Claude Code", "claude", ["mcp", "remove", "heads-up", "-s", "user"]);
     step("add the heads-up marketplace to Claude Code", "claude", ["plugin", "marketplace", "add", source], already);
-    step("refresh the heads-up marketplace", "claude", ["plugin", "marketplace", "update", MARKETPLACE]);
+    step("refresh the heads-up marketplace", "claude", ["plugin", "marketplace", "update", MARKETPLACE], () => false, { track: false });
     step("install the heads-up plugin in Claude Code", "claude", ["plugin", "install", PLUGIN], already);
     step("update the heads-up plugin to the latest version", "claude", ["plugin", "update", PLUGIN], already);
     editSettings(withHeadsUp, `allow heads-up's notify_user tool in ${settingsShown} (and drop pre-plugin hooks)`);
@@ -279,14 +297,21 @@ async function main() {
 
   // 5. Command
   const installed = claude ? pluginPath(claudeDir) : null;
-  if (!dry) rememberRoot(installed ?? ROOT);
+  const targetRoot = installed ?? ROOT;
+  const prevRoot = existsSync(join(DATA, "root")) ? readFileSync(join(DATA, "root"), "utf8") : null;
+  if (!dry && prevRoot !== targetRoot) {
+    rememberRoot(targetRoot);
+    changed = true;
+  }
+  const nextShim = shim(process.execPath, targetRoot);
   const l = lstatSync(link, { throwIfNoEntry: false });
   if (l && !ourShim()) say("!", `${link} exists and isn't heads-up's; left alone.`);
+  else if (l && !l.isSymbolicLink() && readFileSync(link, "utf8") === nextShim) say("✓", `Write the headsup command to ${linkShown}: already done`);
   else
     act(`write the headsup command to ${linkShown}`, () => {
       mkdirSync(binDir, { recursive: true });
       if (l) rmSync(link);
-      writeFileSync(link, shim(process.execPath, installed ?? ROOT));
+      writeFileSync(link, nextShim);
       if (process.platform !== "win32") chmodSync(link, 0o755);
     });
   if (!onPath(binDir)) say("!", pathHint());
@@ -297,6 +322,8 @@ async function main() {
     console.log("Out of the box, heads-up plays its built-in lines. To hear project names or the agent's own words, turn on the free local voice (headsup local install, or on that page) or add your ElevenLabs or Sarvam key there.");
   }
   if (todo.length) console.log(`\nClaude Code's command wasn't found. Run these yourself:\n  ${todo.join("\n  ")}`);
+  const star = starLine({ dry, uninstall, failed, changed });
+  if (star) console.log(`\n${star}`);
 }
 
 // Whether a folder is on PATH (case-insensitive on Windows, trailing slashes ignored).

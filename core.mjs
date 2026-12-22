@@ -69,6 +69,7 @@ export const DEFAULTS = {
   // Claude's own lines (notify_user's message), spoken with the user's key or the local voice. Opt-in, like project names.
   // daily_chars caps everything recorded automatically per paid provider per day (0 = nothing new).
   live: { enabled: false, max_chars: 160, daily_chars: 1000, fast: false },
+  // How much a spoken line says (say.mjs), and whether it opens with the thread, channel, project or folder.
   say: { detail: "brief", place: true },
   // The local voice: speaking speed (1 = normal), and the longest line Claude may say with it.
   // It's free, so the limit is only a guard against runaway text; live.max_chars is for paid voices.
