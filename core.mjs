@@ -14,7 +14,7 @@ import * as platform from "./platform/index.mjs";
 import { MAC } from "./platform/common.mjs";
 import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo, withoutKeys } from "./speech.mjs";
 import { LOCAL_VOICES } from "./local.mjs";
-import { VOICE_PROVIDERS, cachedSegment, segKey } from "./tts.mjs";
+import { VOICE_PROVIDERS, cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
 
 export { DATA, ROOT };
 export const { words: PLATFORM_WORDS, getVolume, outputDevice, currentNetworks, idleSeconds, mediaInUse, focusReadable, activeFocus } = platform;
@@ -478,11 +478,54 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
       // Stop must not wait for the next sentence of a long line to be made.
       const it = items[Symbol.asyncIterator]();
       const halted = new Promise((ok) => (wake = ok));
+      // A long line's pieces (WAVs and pauses) as they're made: through one player where
+      // the platform has one, so there's no gap between sentences; else what's ready is
+      // joined into one file, so a slow computer pays a player's start-up as rarely as it can.
+      const playPieces = async (pieces) => {
+        const pi = pieces[Symbol.asyncIterator]();
+        child = new AbortController();
+        const out = platform.playStream(child.signal);
+        let written = 0; // seconds handed to the player
+        let began = 0;
+        // If the next sentence is late, keep the player fed with silence: a player left
+        // with nothing to play can drop what comes after.
+        const keep = out && setInterval(() => {
+          if (began && written - (Date.now() - began) / 1000 < 0.35) (out.write(silence(200)), (written += 0.2));
+        }, 100);
+        try {
+          while (!why) {
+            const next = await Promise.race([pi.next(), halted]);
+            if (why || !next || next.done) break;
+            const batch = [next.value, ...pieces.drain()];
+            const pcm = batch.map((x) => (typeof x === "number" ? silence(x) : pcmOf(readFileSync(x))));
+            if (out && !out.failed && pcm.every(Boolean)) {
+              const all = Buffer.concat(pcm);
+              out.write(all);
+              began ||= Date.now();
+              written += pcmSeconds(all);
+              continue;
+            }
+            if (pcm.every(Boolean)) {
+              const f = join(DATA, "cache", "stream", `batch-${process.pid}-${Date.now()}.wav`);
+              writeFileSync(f, wavOf(Buffer.concat(pcm)));
+              await platform.play(f, child.signal).catch(() => {});
+              rmSync(f, { force: true });
+            } else for (const x of batch) await (typeof x === "number" ? Promise.race([sleep(x), halted]) : platform.play(x, child.signal).catch(() => {}));
+          }
+          if (out && !why) await Promise.race([out.end(), halted]);
+        } finally {
+          clearInterval(keep);
+          if (why) pi.return?.().catch(() => {});
+          child?.abort();
+          child = null;
+        }
+      };
       while (!why) {
         const next = await Promise.race([it.next(), halted]);
         if (why || !next || next.done) break;
         const item = next.value;
         if (typeof item === "number") await Promise.race([sleep(item), halted]);
+        else if (item?.pieces) await playPieces(item.pieces);
         else {
           child = new AbortController();
           await platform.play(item, child.signal).catch(() => {}); // a clip that won't play doesn't stop the rest
@@ -505,7 +548,7 @@ async function* sequence(p, times, chime) {
   if (chime) yield* [chime, 300];
   let file = p.file;
   if (p.stream) {
-    yield* p.stream;
+    yield { pieces: p.stream };
     file = await p.done.catch(() => null); // the whole line, for repeats
   } else yield file;
   for (; file && times > 1; times--) yield* [300, file];
@@ -527,6 +570,8 @@ function feed() {
       ended = true;
       wake?.();
     },
+    // Everything already made, without waiting.
+    drain: () => items.splice(0),
     async *[Symbol.asyncIterator]() {
       for (;;) {
         if (items.length) yield items.shift();
