@@ -15,6 +15,22 @@ function remove(file) {
   try { rmSync(file, { force: true }); } catch {}
 }
 
+function retire(file) {
+  remove(file);
+  remove(`${file}.reminded`);
+}
+
+export function claimReminder(id) {
+  if (!/^[\w-]{1,128}\.[0-9a-f-]{36}$/.test(id)) return false;
+  const file = join(DIR, `${id}.json`);
+  try {
+    writeFileSync(`${file}.reminded`, "", { flag: "wx", mode: 0o600 });
+    if (statSync(file, { throwIfNoEntry: false })) return true;
+    remove(`${file}.reminded`);
+  } catch {}
+  return false;
+}
+
 // need is already sanitized by say.mjs. Never pass tool_input here.
 export function openRequest({ app, session, project = null, title = null, kind, tool = null, need, transcript = null }) {
   if (typeof session !== "string" || !SESSION.test(session)) return null;
@@ -35,9 +51,9 @@ export function openRequest({ app, session, project = null, title = null, kind, 
 
 export function closeRequest(idOrSession) {
   if (typeof idOrSession !== "string") return;
-  if (/^[\w-]{1,128}\.[0-9a-f-]{36}$/.test(idOrSession)) remove(join(DIR, `${idOrSession}.json`));
+  if (/^[\w-]{1,128}\.[0-9a-f-]{36}$/.test(idOrSession)) retire(join(DIR, `${idOrSession}.json`));
   else if (SESSION.test(idOrSession)) {
-    for (const file of files()) if (file.startsWith(`${idOrSession}.`)) remove(join(DIR, file));
+    for (const file of files()) if (file.startsWith(`${idOrSession}.`)) retire(join(DIR, file));
   }
 }
 
@@ -88,15 +104,15 @@ function advanced(row, since) {
   return false;
 }
 
-export function listWaiting() {
+export function listWaiting({ reminders = false } = {}) {
   const waiting = [];
   for (const file of files()) {
     try {
       const row = JSON.parse(readFileSync(join(DIR, file), "utf8"));
       const t = Date.parse(row?.t);
       if (row?.v !== 1 || row.status !== "waiting" || !Number.isFinite(t)) continue;
-      if (Date.now() - t >= TTL || advanced(row, t)) remove(join(DIR, file));
-      else waiting.push(row);
+      if (Date.now() - t >= TTL || advanced(row, t)) retire(join(DIR, file));
+      else if (!reminders || !statSync(join(DIR, `${file}.reminded`), { throwIfNoEntry: false })) waiting.push(row);
     } catch {}
   }
   return waiting.sort((a, b) => b.t.localeCompare(a.t));

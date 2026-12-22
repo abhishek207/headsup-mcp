@@ -102,7 +102,8 @@ test("hook: Codex's approval request alerts approval and leaves the decision to 
 
 test("hook: Claude's registered permission hook stores words and Notification uses them once", async () => {
   const registration = JSON.parse(readFileSync(new URL("../hooks/hooks.json", import.meta.url))).hooks.PermissionRequest[0].hooks[0];
-  assert.equal(registration.async, true);
+  assert.notEqual(registration.async, true);
+  assert.ok(registration.timeout > 120);
   assert.equal(registration.command, 'node "${CLAUDE_PLUGIN_ROOT}/hook.mjs" claude-code --stash-permission');
   config();
   const before = historyLength();

@@ -145,7 +145,14 @@ const rows = [
   ["hooks.permission", true, "bool", "Speak when an agent requests permission."],
   ["hooks.long_turn", true, "bool", "Speak when a long turn ends."],
   ["hooks.long_turn_seconds", 120, [30, 7200], "Seconds before a turn counts as long."],
-  ["hooks.idle_reminder", false, "bool", "Speak when an agent is waiting."],
+  ["remind.enabled", true, "bool", "Repeat an unanswered alert once.", "hooks.idle_reminder"],
+  ["remind.after_minutes", 5, [1, 60], "Minutes before the repeat."],
+  ["popup.enabled", false, "bool", "Show a Mac card when an agent needs an answer."],
+  ["popup.seconds", 20, [5, 120], "Seconds to wait for a popup answer."],
+  ["tray.enabled", false, "bool", "Show the Heads-up menu bar icon."],
+  ["tray.start_at_login", false, "bool", "Start the menu bar icon at login."],
+  ["tray.count", 10, [1, 50], "Number of recent alerts in the menu bar."],
+  ["answer.popup", false, "bool", "Offer approval buttons after confirmation on the settings page."],
   ["volume.auto", true, "bool", "Adjust volume while an alert plays."],
   ...volumeRows,
   ["sound.headphones", "soft", HEADPHONE_TUNINGS, "Soften the sound in headphones."],
@@ -187,6 +194,7 @@ const allowedText = (a) => numeric(a) ? limits(a) : Array.isArray(a) ? a.join(",
 export const DEFAULTS = {};
 for (const row of memoryRows) put(DEFAULTS, memoryPath(row), row[4]?.startsWith("wording.") ? undefined : row[1]);
 DEFAULTS.wording ??= {};
+DEFAULTS.remind.enabled = DEFAULTS.hooks.idle_reminder;
 
 function adjust(row, value, voices) {
   const [name, fallback, allowed] = row;
@@ -219,8 +227,10 @@ export function normalize(c = {}) {
   const voices = [...builtIn, ...library.map((v) => v.id)];
   for (const row of memoryRows) {
     const path = memoryPath(row);
-    put(clean, path, row[0] === "custom_voices" ? library : adjust(row, get(c, path), voices));
+    const value = row[0] === "remind.enabled" ? get(c, pathOf(row)) ?? get(c, path) : get(c, path);
+    put(clean, path, row[0] === "custom_voices" ? library : adjust(row, value, voices));
   }
+  clean.remind.enabled = clean.hooks.idle_reminder;
   clean.wording ??= {};
   for (const v of Object.values(clean.volume).filter(isObject)) {
     v.target = Math.min(v.target, v.cap);
@@ -420,6 +430,7 @@ export function updateConfig(fn) {
 // Keep the full-form save API. Use updateConfig for changes to specific fields.
 export function saveConfig(c) {
   return updateConfig((before) => {
+    c = { ...c, answer: before.answer };
     if (!problem) return { ...c, theme: c.theme ?? before.theme };
     for (const row of memoryRows) {
       const path = memoryPath(row);
@@ -474,7 +485,8 @@ function checkFile(file) {
       const name = path.join(".");
       const key = JSON.stringify(path);
       const row = paths.get(key);
-      const error = reserved(name) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
+      const approval = name === "answer.popup" || (name === "answer" && own(v, "popup") !== undefined);
+      const error = reserved(name) && !approval ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
         : row ? (!valid(row, v, voices) && `Use ${allowedText(row[2])}.`)
         : parents.has(key) ? (!isObject(v) && "Use a JSON object.") : "Unknown setting.";
       if (error) issues.push({ name, message: error });
@@ -500,6 +512,7 @@ function readValue(c, row) {
 }
 function change(c, row, value) {
   const path = row[5];
+  if (row[0] === "remind.enabled") c.remind.enabled = value;
   if (!path) put(c, memoryPath(row), value);
   else if (path[2] === "say_name") {
     const muted = c.project_names.muted.filter((k) => k !== path[1]);

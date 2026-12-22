@@ -21,7 +21,7 @@
 // Where the plugin comes from: --source <path|owner/repo>, else this checkout, else GitHub.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -211,6 +211,14 @@ async function main() {
   const codex = has("codex");
 
   if (uninstall) {
+    if (process.platform === "darwin") {
+      const { setTray } = await import("../tray.mjs");
+      const { updateConfig } = await import("../config.mjs");
+      act("stop the menu bar and remove its login item", () => {
+        setTray(false);
+        updateConfig((c) => { c.tray.enabled = false; c.tray.start_at_login = false; });
+      });
+    }
     if (claude) {
       step("uninstall the heads-up plugin from Claude Code", "claude", ["plugin", "uninstall", PLUGIN], (r) => /not installed|not found/i.test(why(r)));
       step("remove the heads-up marketplace from Claude Code", "claude", ["plugin", "marketplace", "remove", MARKETPLACE], (r) => /not found/i.test(why(r)));
@@ -240,6 +248,14 @@ async function main() {
       act("build the call detector", () => {
         mkdirSync(join(DATA, "bin"), { recursive: true });
         execFileSync("swiftc", ["-O", join(ROOT, "tools", "media-in-use.swift"), "-o", HELPER], { stdio: "pipe" });
+      });
+      if (existsSync(join(ROOT, "tools", "headsup-tray.swift"))) act("build the Mac popup and menu bar", () => {
+        const output = join(DATA, "bin", "headsup-tray");
+        const temp = `${output}.${process.pid}.tmp`;
+        try {
+          execFileSync("swiftc", ["-O", join(ROOT, "tools", "headsup-tray.swift"), "-o", temp], { stdio: "pipe" });
+          renameSync(temp, output);
+        } finally { rmSync(temp, { force: true }); }
       });
     } else {
       say("!", existsSync(HELPER) ? "swiftc not found; keeping the call detector that's already built" : "swiftc not found, so call detection stays off. Install Xcode's command line tools (xcode-select --install), then run this again.");

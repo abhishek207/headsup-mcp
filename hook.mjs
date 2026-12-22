@@ -46,7 +46,7 @@ function storageError(e) {
 
 const event = input.hook_event_name;
 const playing = args.includes("--play");
-if (!playing && !["UserPromptSubmit", "Notification", "PermissionRequest", "Stop", "SessionEnd"].includes(event)) process.exit(0);
+if (!playing && !["UserPromptSubmit", "Notification", "PermissionRequest", "PreToolUse", "Stop", "SessionEnd"].includes(event)) process.exit(0);
 const requests = await import("./requests.mjs").catch(storageError);
 if (!requests) process.exit(0);
 const { closeRequest, openRequest } = requests;
@@ -61,7 +61,7 @@ if (headless && process.env.HEADS_UP_ALLOW_HEADLESS !== "1") {
   log(`${tag} ignored: background session`);
   process.exit(0);
 }
-if (event !== "Notification" && !playing) closeRequest(sessionId);
+if (!playing && ["UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"].includes(event)) closeRequest(sessionId);
 if (event === "SessionEnd") process.exit(0);
 if (event === "UserPromptSubmit") {
   writeTurns({ ...readTurns(), [session]: new Date().toISOString() });
@@ -75,7 +75,7 @@ const cwd = typeof input.cwd === "string" ? input.cwd : null;
 function request(kind, tool, need) {
   if (!sessionId) return;
   const title = input.session_title ?? loadHistory().find((row) => row?.session === sessionId && row.thread)?.thread;
-  openRequest({ app, session: sessionId, project: projectFor(cwd),
+  return openRequest({ app, session: sessionId, project: projectFor(cwd),
     title: typeof title === "string" ? cleanMessage(title, 81) || null : null,
     kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path });
 }
@@ -99,6 +99,11 @@ if (playing) {
 let c;
 try { c = loadConfig(); } catch (e) { storageError(e); process.exit(0); }
 const liveLocal = c.live.enabled && voiceInfo(c.voice, c)?.provider === "local";
+let waiting;
+const popup = c.popup.enabled && process.platform === "darwin" && existsSync(join(DATA, "bin", "headsup-tray"));
+const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
+const question = /^AskUserQuestion$|(?:^|[._])request_user_input(?:[._].*)?$/i.test(toolName);
+const plan = /^ExitPlanMode$|(?:^|[._])request_plan_approval(?:[._].*)?$/i.test(toolName);
 
 function readTurns() {
   try {
@@ -188,20 +193,30 @@ function notificationAlert({ notification_type: type, message = "" }) {
   const kind = typeof type === "string" ? type : /permission/i.test(text) ? "permission_prompt" : /waiting for your input/i.test(text) ? "idle_prompt" : "";
   if (kind === "permission_prompt") return c.hooks.permission ? "approval" : null;
   if (/^elicitation_(url_)?dialog$|^agent_needs_input$/.test(kind)) return c.hooks.permission ? "input" : null;
-  if (kind === "idle_prompt") return c.hooks.idle_reminder ? "reminder" : null;
   return null;
 }
 
-if (event === "Notification") {
+if (event === "PreToolUse") {
+  if (!popup || (!question && !plan)) process.exit(0);
+  const tool = toolName;
+  const kind = plan ? "plan" : "question";
+  const words = permissionWords(tool, input.tool_input);
+  if (kind === "plan" && app === "codex") process.exit(0);
+  const { trayReady } = await import("./popup.mjs");
+  if (!trayReady()) process.exit(0);
+  closeRequest(sessionId);
+  waiting = request(kind, tool, words?.need ?? "The agent needs your input.");
+  if (waiting && c.hooks.permission) play(kind === "plan" ? "approval" : "input", liveLocal ? words : null);
+} else if (event === "Notification") {
   const id = notificationAlert(input);
   log(`${tag} type=${input.notification_type ?? "-"} -> ${id ?? "no alert"}`);
   if (id) play(id, null, id !== "reminder" && liveLocal && sessionId ? { message: input.message } : null);
 } else if (event === "PermissionRequest") {
   const id = c.hooks.permission ? "approval" : null;
-  const tool = typeof input.tool_name === "string" && /^[\w.-]{1,170}$/.test(input.tool_name) ? input.tool_name : null;
+  const tool = /^[\w.-]{1,170}$/.test(toolName) ? toolName : null;
   const words = permissionWords(tool, input.tool_input);
-  const kind = /^(AskUserQuestion|request_user_input)$/i.test(tool) ? "question" : /^ExitPlanMode$/i.test(tool) ? "plan" : "permission";
-  request(kind, tool, words?.need ?? "I need your approval.");
+  const kind = plan ? "plan" : question ? "question" : "permission";
+  waiting = request(kind, tool, words?.need ?? "I need your approval.");
   const parts = id && liveLocal ? words : null;
   if (args.includes("--stash-permission")) {
     stash(sessionId, parts && { tool: input.tool_name, ...parts });
@@ -212,7 +227,7 @@ if (event === "Notification") {
 } else if (event === "Stop") {
   const last = input.last_assistant_message;
   const words = typeof last === "string" && last.includes("?") ? stopWords(last) : null;
-  if (words?.status === "input") request("text", null, words.need);
+  if (words?.status === "input" && input.stop_hook_active !== true) waiting = request("text", null, words.need);
   stash(sessionId, null); // answered or not, no prompt is open any more
   const turns = readTurns();
   const start = Object.hasOwn(turns, session) ? turns[session] : null;
@@ -231,5 +246,17 @@ if (event === "Notification") {
     const id = parts?.status ?? (isQuestion ? "input" : "completed");
     log(`${tag} turn ${secs}s -> ${id}`);
     play(id, parts);
+  }
+}
+if (waiting && c.remind.enabled && process.env.HEADS_UP_DISABLED !== "1") {
+  const { startReminder } = await import("./remind.mjs");
+  startReminder();
+}
+if (waiting && popup && (event !== "PermissionRequest" || waiting.kind === "permission")) {
+  const { answerRequest } = await import("./answers.mjs");
+  const answer = await answerRequest(waiting, input, c);
+  if (answer) {
+    closeRequest(waiting.id);
+    console.log(JSON.stringify(answer));
   }
 }

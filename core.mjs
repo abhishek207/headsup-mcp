@@ -138,6 +138,13 @@ export function detectorProblems(c = loadConfig(), probe = probeDetectors()) {
 // The reason an alert is skipped while Focus (macOS) or Do Not Disturb (Linux, Windows) is on.
 export const focusReason = (name) => (name === platform.words.focus ? `${name} is on` : `${platform.words.focus} is on (${name})`);
 
+export function popupBlocked(c, now = new Date()) {
+  return (c.muted_until && Date.parse(c.muted_until) > now.getTime())
+    || (c.quiet_hours.enabled && inQuietHours(c.quiet_hours, now))
+    || (c.location_lock && !currentLocation(c).location)
+    || (c.calls.focus && Boolean(activeFocus(now)));
+}
+
 // Returns null if the alert may play, otherwise the reason it is blocked.
 export function blockedReason(status, c = loadConfig(), now = Date.now()) {
   if (process.env.HEADS_UP_DISABLED === "1") return "disabled by HEADS_UP_DISABLED=1";

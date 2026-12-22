@@ -11,6 +11,11 @@ import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_L
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
 import { composed, usageSummary, voiceInfo } from "./speech.mjs";
 import { PROVIDERS, cachedSegment, checkKey, deleteKey, elevenUsage, keySource, providerVoices, saveKey, segKey, synth } from "./tts.mjs";
+import { updateConfig } from "./config.mjs";
+import { confirmPopup, mac, popupApproved, revokePopup, trayReady } from "./popup.mjs";
+import { setTray, trayRunning } from "./tray.mjs";
+
+let approvalPrompt;
 
 export const PORT = Number(process.env.HEADS_UP_PORT) || 4777; // HEADS_UP_PORT: tests only
 const IDLE_MS = 30 * 60 * 1000;
@@ -33,6 +38,7 @@ async function elevenAccount(fresh = false) {
 
 async function state() {
   const config = loadConfig();
+  const approval = popupApproved(config);
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, keySource(p)]));
   const [volume, device] = await Promise.all([getVolume().catch(() => null), outputDevice()]);
   const probe = probeDetectors();
@@ -42,6 +48,8 @@ async function state() {
   const reason = blockedReason("completed", { ...config, statuses: allOn, away: { ...config.away, enabled: false } });
   return {
     config,
+    popup: { mac: mac(), ready: trayReady(), approval, running: config.tray.enabled && trayRunning(),
+      warning: config.answer.popup && !approval ? "Something changed your approval settings" : null },
     // What this OS calls things: "Mac" or "computer", "Focus" or "Do Not Disturb", "Keychain" or "keyring".
     words: PLATFORM_WORDS,
     voices: listVoices(),
@@ -230,7 +238,35 @@ const server = createServer(async (req, res) => {
       return createReadStream(file).pipe(res);
     }
     if (req.method === "POST" && url.pathname === "/api/config") {
-      saveConfig(withKeyGate(await readBody(req)));
+      const form = await readBody(req);
+      const { enabled, start_at_login } = loadConfig().tray;
+      saveConfig(withKeyGate({ ...form, tray: { ...form.tray, enabled, start_at_login } }));
+      return json(200, await state());
+    }
+    if (req.method === "POST" && url.pathname === "/api/tray") {
+      const body = await readBody(req);
+      if (!mac() || typeof body.enabled !== "boolean" || typeof body.start_at_login !== "boolean")
+        return json(400, { error: "Menu bar controls are available on Mac only." });
+      setTray(body.enabled, body.start_at_login);
+      updateConfig((c) => { Object.assign(c.tray, {
+        enabled: body.enabled, start_at_login: body.enabled && body.start_at_login,
+      }); });
+      return json(200, await state());
+    }
+    if (req.method === "POST" && url.pathname === "/api/popup-approval") {
+      const { enabled } = await readBody(req);
+      if (typeof enabled !== "boolean") return json(400, { error: "Choose whether to allow popup approval." });
+      approvalPrompt?.abort();
+      const ctrl = new AbortController();
+      approvalPrompt = ctrl;
+      res.once("close", () => ctrl.abort());
+      try {
+        if (enabled && !await confirmPopup(loadConfig().theme, ctrl.signal))
+          return json(409, { error: "Popup approval was not confirmed." });
+        if (!enabled) revokePopup();
+        try { updateConfig((c) => { c.answer.popup = enabled; }); }
+        catch (e) { if (enabled) revokePopup(); throw e; }
+      } finally { if (approvalPrompt === ctrl) approvalPrompt = null; }
       return json(200, await state());
     }
     if (req.method === "GET" && url.pathname === "/api/playing") return json(200, { playing: isPlaying() });

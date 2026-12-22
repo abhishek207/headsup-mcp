@@ -68,6 +68,21 @@ switch (cmd) {
   case "config":
     process.exitCode = configCommand(process.argv.slice(3));
     break;
+  case "tray": {
+    const { setTray, trayRunning } = await import("./tray.mjs");
+    const { mac } = await import("./popup.mjs");
+    const action = process.argv[3] ?? "status";
+    if (!mac()) { console.log("Mac only for now."); break; }
+    if (!["on", "off", "status"].includes(action)) throw new Error("Use headsup tray on, off, or status.");
+    if (action !== "status") {
+      const on = action === "on";
+      const login = on && loadConfig().tray.start_at_login;
+      setTray(on, login);
+      updateConfig((c) => { Object.assign(c.tray, { enabled: on, start_at_login: login }); });
+    }
+    console.log(trayRunning() ? "Menu bar icon is on." : "Menu bar icon is off.");
+    break;
+  }
   case "on":
   case "off":
     if (!editConfig((c) => ({ ...c, enabled: cmd === "on", ...(cmd === "on" && { muted_until: null }) }))) break;

@@ -70,7 +70,7 @@ test("canonical names win and extra data survives at every depth", () => {
   assert.deepEqual(c.project_names.muted, []);
   assert.equal(c.project_names.aliases.app, "New");
   assert.equal(Object.getOwnPropertyDescriptor(c.project_names.aliases, "__proto__").value, "Safe");
-  assert.equal(c.answer, undefined);
+  assert.deepEqual(c.answer, { popup: false });
   assert.equal({}.extra, undefined);
   assert.equal(json("set", "theme", "dark").code, 0);
   const saved = disk();

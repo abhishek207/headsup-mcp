@@ -177,14 +177,14 @@ export function activeFocus(now = new Date(), db = FOCUS_DB) {
 // process list; everything in that command line is checked first, so nothing can add a
 // second command.
 export function secretRead(service) {
-  const r = spawnSync("security", ["find-generic-password", "-a", process.env.USER, "-s", service, "-w"], { encoding: "utf8" });
+  const r = spawnSync("/usr/bin/security", ["find-generic-password", "-a", process.env.USER, "-s", service, "-w"], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() || null : null;
 }
 
 export function secretSave(service, label, key) {
   if (!/^[\w.@-]+$/.test(process.env.USER ?? "")) throw new Error("Couldn't save to the Keychain: unusual account name");
   if (!/^[\w .-]+$/.test(`${service}${label}`)) throw new Error("Couldn't save to the Keychain");
-  const r = spawnSync("security", ["-i"], {
+  const r = spawnSync("/usr/bin/security", ["-i"], {
     input: `add-generic-password -U -a "${process.env.USER}" -s "${service}" -l "${label}" -w "${key}"\n`,
     encoding: "utf8",
   });
@@ -192,7 +192,7 @@ export function secretSave(service, label, key) {
 }
 
 export function secretDelete(service) {
-  spawnSync("security", ["delete-generic-password", "-a", process.env.USER, "-s", service]);
+  spawnSync("/usr/bin/security", ["delete-generic-password", "-a", process.env.USER, "-s", service]);
 }
 
 export const secretDeleteHint = (service) => `security delete-generic-password -s ${service}`;
