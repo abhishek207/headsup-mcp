@@ -1,12 +1,106 @@
-# Heads-up
+# Heads-up: voice alerts for Claude Code and Codex
 
-Spoken alerts on your Mac, Linux or Windows PC when Claude Code finishes a task or needs you, so you can step away from the keyboard and still know when to come back.
+Heads-up makes your computer say out loud when Claude Code or Codex finishes, gets stuck or needs your approval, so you can leave the keyboard and come back at the right moment. It's free and open source, works on Mac, Linux and Windows, and needs no account or API key.
 
-> "Hello from Kosh. I need your review."
+<!-- Demo video goes here. -->
 
-Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a skill that teaches the agent when to speak up, and hooks. The agent calls one tool, `notify_user`, and your computer plays a short line: one of 20 built-in clips, or Claude's own words in the voice you picked, spoken by a free voice that runs on your computer or by ElevenLabs or Sarvam with your own key. It stays quiet when you're on a call, in Focus or Do Not Disturb, or away from home, and it can also wait until you've left the keyboard.
+## Install
+
+In Claude Code, one step:
+
+```
+/plugin install heads-up --marketplace abhishek207/headsup-mcp
+```
+
+Or from a terminal, which also builds the helper your system needs and adds the `headsup` command:
+
+```bash
+npx headsup-mcp install      # add --dry-run to see the changes first
+```
+
+From a checkout, `npm run setup` does the same with the local copy. It's safe to run again after an update. It:
+
+1. checks Node and ffmpeg, and on Linux the sound, call and keyring tools,
+2. builds the helper into the data folder: the call detector on macOS (needs `swiftc`), the Windows helper on Windows; Linux needs none,
+3. adds the heads-up marketplace and installs the plugin in Claude Code, and allows its `notify_user` tool in `~/.claude/settings.json` (backs up an existing file to `settings.json.heads-up-backup` before editing it). Without the allow rule the first alert in each session waits on a permission prompt, which defeats the point when you're away,
+4. removes the pre-plugin setup if it finds it (MCP entry, hooks, CLAUDE.md section), so alerts don't double,
+5. installs the plugin in Codex too if Codex is installed; trust its hooks there with `/hooks` (Codex asks again after every Heads-up update: until you do, `codex exec` reports the hooks as Failed),
+6. writes the `headsup` command to `~/.local/bin` (`%USERPROFILE%\.local\bin\headsup.cmd` on Windows, the same folder Claude Code's own installer uses).
+
+`headsup uninstall` takes it all out again and keeps your settings.
+
+If Heads-up saves you a wait, a star helps other people find it.
+
+[Install instructions for AI agents](llms-install.md)
+
+### What the plugin contains
+
+| Part | Claude Code | Codex |
+|---|---|---|
+| Manifest | `.claude-plugin/plugin.json` (MCP server inline) | `.codex-plugin/plugin.json` |
+| MCP server `heads-up` | `server.mjs` | `server.mjs` via `.codex-plugin/mcp.json` |
+| Skill | `skills/heads-up/SKILL.md` | same |
+| Hooks | `hooks/hooks.json`: prompt, notification, stop | `hooks/codex.json`: prompt, permission request, stop |
+| Marketplace | `.claude-plugin/marketplace.json` | same file (Codex reads it) |
+
+Check the manifests with `npm run validate`.
+
+### Other MCP clients
+
+Any MCP client can run the server on its own over stdio:
+
+```bash
+npx -y headsup-mcp serve
+```
+
+That gives the client the `notify_user` tool. The Claude Code and Codex plugins also provide the skill and hooks. The terminal installer builds the helper where needed.
+
+For Cursor, add this to `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "heads-up": {
+      "command": "npx",
+      "args": ["-y", "headsup-mcp", "serve"]
+    }
+  }
+}
+```
+
+For VS Code, add this to `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "heads-up": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "headsup-mcp", "serve"]
+    }
+  }
+}
+```
+
+For the server on its own in Claude Code:
+
+```bash
+claude mcp add heads-up -- npx -y headsup-mcp serve
+```
+
+For the server on its own in Codex, add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.heads-up]
+command = "npx"
+args = ["-y", "headsup-mcp", "serve"]
+```
+
+[![Heads-up on Glama](https://glama.ai/mcp/servers/abhishek207/headsup-mcp/badges/score.svg)](https://glama.ai/mcp/servers/abhishek207/headsup-mcp)
 
 ## What it does
+
+The Claude Code and Codex plugins include a local MCP server, a skill that tells the agent when to speak, and hooks for automatic alerts. The agent calls the `notify_user` tool to play a short line.
 
 - **20 alerts** in **7 voices** (American, British, Australian and Indian; male and female), 140 built-in clips. No API key needed for these.
 - **Works without a key**: out of the box it plays the built-in clips ("Hello. I need your review."). Project names and Claude's own words are opt-in features that switch on once you download the local voice or add your own ElevenLabs or Sarvam key.
@@ -25,7 +119,7 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
   - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
   - Quiet hours, a gap between alerts, and an hourly limit.
 - **Ear-safe volume**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. When it turns the volume up, it goes no higher than 90% on speakers and 50% on AirPods and headphones. Headphones set louder than 50% are turned down for the alert; speakers you've set louder yourself are left as they are. When Heads-up can't tell what's playing the sound, it uses the headphone limit.
-- **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only.
+- **Settings page** at `http://127.0.0.1:4777` (`headsup settings`), local only.
 
 ## Requirements
 
@@ -48,57 +142,10 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
 
 Linux and Windows support is new in 1.7.0. Linux has been tested on PipeWire with GNOME's Do Not Disturb; other desktops are best effort. Windows is early: it hasn't run on a real PC yet, so if something doesn't work there, please open an issue. Over SSH, in a container or on a machine with no sound server, alerts are skipped with a reason instead of playing into nothing.
 
-## Install
-
-In Claude Code, one step:
-
-```
-/plugin install heads-up --marketplace abhishek207/headsup-mcp
-```
-
-Or from a terminal, which also builds the helper your system needs and adds the `headsup` command:
-
-```bash
-npx headsup-mcp install      # add --dry-run to see the changes first
-```
-
-From a checkout, `npm run setup` does the same with the local copy. It's safe to run again after an update. It:
-
-1. checks Node and ffmpeg, and on Linux the sound, call and keyring tools,
-2. builds the helper into the data folder: the call detector on macOS (needs `swiftc`), the Windows helper on Windows; Linux needs none,
-3. adds the heads-up marketplace and installs the plugin in Claude Code, and allows its `notify_user` tool in `~/.claude/settings.json` (backup in `settings.json.heads-up-backup`). Without the allow rule the first alert in each session waits on a permission prompt, which defeats the point when you're away,
-4. removes the pre-plugin setup if it finds it (MCP entry, hooks, CLAUDE.md section), so alerts don't double,
-5. installs the plugin in Codex too if Codex is installed; trust its hooks there with `/hooks` (Codex asks again after every Heads-up update: until you do, `codex exec` reports the hooks as Failed),
-6. writes the `headsup` command to `~/.local/bin` (`%USERPROFILE%\.local\bin\headsup.cmd` on Windows, the same folder Claude Code's own installer uses).
-
-`headsup uninstall` takes it all out again and keeps your settings.
-
-### What the plugin contains
-
-| Part | Claude Code | Codex |
-|---|---|---|
-| Manifest | `.claude-plugin/plugin.json` (MCP server inline) | `.codex-plugin/plugin.json` |
-| MCP server `heads-up` | `server.mjs` | `server.mjs` via `.codex-plugin/mcp.json` |
-| Skill | `skills/heads-up/SKILL.md` | same |
-| Hooks | `hooks/hooks.json`: prompt, notification, stop | `hooks/codex.json`: prompt, permission request, stop |
-| Marketplace | `.claude-plugin/marketplace.json` | same file (Codex reads it) |
-
-Check the manifests with `npm run validate`.
-
-### Other MCP clients
-
-Any MCP client can run the server on its own over stdio:
-
-```bash
-npx -y headsup-mcp serve
-```
-
-That gives the client the `notify_user` tool. The skill and hooks only come with the Claude Code plugin, and `npx headsup-mcp install` builds the helper.
-
 ## Use
 
 ```bash
-headsup              # open the settings page
+headsup settings     # open the settings page (bare headsup also works in a terminal)
 headsup status       # what would happen right now
 headsup test review  # play an alert now
 headsup stop         # stop the alert that's speaking
@@ -143,12 +190,42 @@ With a key, Claude's lines are sent to your provider to be spoken, so Claude is 
 
 ## Privacy and security
 
-- **What leaves your computer:** nothing, until you add a key. The local voice speaks on your computer; downloading it fetches two files from npm and GitHub and sends nothing about you. With a key, only the text being recorded (a project's name, your wording, Claude's line) goes to ElevenLabs or Sarvam, plus free calls to list your ElevenLabs voices and plan usage. No analytics, no telemetry, no other servers.
+- **What leaves your computer:** built-in alerts and local speech stay on your computer. Downloading the local voice fetches two files from npm and GitHub. If you add a key, text being recorded (a project's name, your wording, Claude's line) goes to ElevenLabs or Sarvam. Heads-up can also check your key and fetch your ElevenLabs voices and plan usage. No analytics or telemetry.
 - **What stays on your computer:** the call, Focus, away and location checks all run locally. The mic and camera check only asks the system whether a device is in use (macOS, PipeWire, or Windows' privacy record); it never opens one or records anything. Locations are your router's hardware address, kept in your settings file. The alert log (including Claude's lines) is in the data folder above, readable only by you.
 - **Keys:** in your system's key store (or your environment), never in a file, a log or the settings page. `headsup uninstall` keeps them in case you reinstall and prints the command to remove them.
 - **Settings page:** listens on 127.0.0.1 only, answers only to `127.0.0.1` and `localhost` (no DNS rebinding), refuses requests from other websites, can't be framed by another site, and stops after 30 idle minutes.
 - **No dependencies:** plain Node and your system's own tools. The only thing fetched at runtime is the local voice, and only when you ask for it: a pinned sherpa-onnx build and Kokoro model, each checked against a SHA checksum before use.
 - Found a security problem? See [SECURITY.md](SECURITY.md).
+
+## Questions
+
+### How do I make Claude Code speak when it finishes?
+
+Install the Heads-up plugin and restart Claude Code. The plugin gives Claude the `notify_user` tool and a skill that tells it when to speak. A hook also announces the end of long turns in interactive sessions, even if Claude forgets to call the tool. The default threshold is two minutes.
+
+### How do I get told when Claude Code needs permission?
+
+Install the plugin and leave permission alerts on in Heads-up settings. In an interactive Claude Code session, the permission hook plays a short line when Claude asks you to approve something. It still respects quiet hours and the other settings that control when Heads-up can speak.
+
+### Does it work with Codex?
+
+Yes. The terminal installer adds the Heads-up plugin if Codex is installed. Open `/hooks` in Codex and trust the plugin's hooks again after each Heads-up update. The hooks can announce approval requests and the end of long turns. You can also add just the MCP server to Codex.
+
+### Does it work on Windows and Linux?
+
+Yes. Linux has been tested with PipeWire and GNOME's Do Not Disturb. Support for other Linux desktops depends on which sound and detection tools are available. The Windows helper builds with the C# compiler included with Windows 10 and 11. Heads-up has yet to be tested on a real Windows PC.
+
+### Will it talk over my calls?
+
+When call detection is available and enabled, Heads-up stays quiet while your microphone or camera is in use. If either comes on during an alert, Heads-up stops speaking. Run `headsup status` to see whether call detection works on your computer. The check never opens or records from either device.
+
+### Does anything leave my computer?
+
+Built-in alerts and the optional local voice speak on your computer. Downloading the local voice fetches files from npm and GitHub. Heads-up has no analytics or telemetry. If you add an ElevenLabs or Sarvam key, Heads-up can check the key and send text for recording. It can also fetch your ElevenLabs voices and plan usage.
+
+### Do I need an API key?
+
+No. The built-in alerts play without a key. If you want spoken project names or the agent's own words, you can download the free local voice and use it without an account. A key is only needed if you choose to record new lines with ElevenLabs or Sarvam.
 
 ## Troubleshooting
 

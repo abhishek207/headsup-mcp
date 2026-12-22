@@ -16,7 +16,15 @@
     "macos",
     "linux",
     "windows",
-    "tts"
+    "tts",
+    "mcp-server",
+    "claude-code-plugin",
+    "claude-code-hooks",
+    "codex-cli",
+    "text-to-speech",
+    "voice-notifications",
+    "agent-notifications",
+    "offline"
   ],
   "mcpServers": {
     "heads-up": {
