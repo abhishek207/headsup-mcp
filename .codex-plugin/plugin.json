@@ -1,7 +1,7 @@
 {
   "name": "heads-up",
   "version": "1.7.1",
-  "description": "Spoken voice alerts on your Mac, Linux or Windows PC when your coding agent finishes a task or needs you.",
+  "description": "Spoken notifications on Mac, Linux and Windows (early) when your coding agent finishes a task or needs you.",
   "author": {
     "name": "Brand Bakery",
     "url": "https://brandbakery.tech"
@@ -15,7 +15,17 @@
     "macos",
     "linux",
     "windows",
-    "tts"
+    "tts",
+    "mcp-server",
+    "claude-code-plugin",
+    "claude-code-hooks",
+    "codex-cli",
+    "text-to-speech",
+    "voice-notifications",
+    "agent-notifications",
+    "offline",
+    "claude-code-notifications",
+    "codex-notifications"
   ],
   "skills": "./skills/",
   "mcpServers": "./.codex-plugin/mcp.json",
@@ -23,7 +33,7 @@
   "interface": {
     "displayName": "Heads-up",
     "shortDescription": "Hear when your agent needs you",
-    "longDescription": "Plays a short spoken line on your Mac, Linux or Windows PC (\"Hello. I need your review.\") when a task finishes or the agent needs an approval, input or a review. Stays quiet on calls, in Focus or Do Not Disturb, when you're away or outside your quiet hours.",
+    "longDescription": "Plays a short spoken line when a task finishes or the agent needs approval, input or a review. For example, \"Hello. I need your review.\" Stays quiet on calls, in Focus or Do Not Disturb, and during your quiet hours.",
     "developerName": "Brand Bakery",
     "websiteURL": "https://brandbakery.tech",
     "category": "Productivity",

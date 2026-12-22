@@ -2,7 +2,7 @@
   "name": "headsup-mcp",
   "version": "1.7.1",
   "mcpName": "io.github.abhishek207/headsup-mcp",
-  "description": "Spoken voice alerts on your Mac, Linux or Windows PC when Claude Code or Codex finishes a task or needs you.",
+  "description": "Spoken notifications on Mac, Linux and Windows (early) when Claude Code or Codex finishes a task or needs you.",
   "keywords": [
     "mcp",
     "claude-code",
@@ -17,7 +17,17 @@
     "tts",
     "elevenlabs",
     "kokoro",
-    "local-tts"
+    "local-tts",
+    "mcp-server",
+    "claude-code-plugin",
+    "claude-code-hooks",
+    "codex-cli",
+    "text-to-speech",
+    "voice-notifications",
+    "agent-notifications",
+    "offline",
+    "claude-code-notifications",
+    "codex-notifications"
   ],
   "repository": {
     "type": "git",
@@ -54,6 +64,9 @@
   "files": [
     ".claude-plugin/",
     ".codex-plugin/",
+    "plugin.json",
+    "mcp.json",
+    "mcp_config.json",
     "hooks/",
     "skills/",
     "assets/",
@@ -75,6 +88,7 @@
     "templates.json",
     "voices.json",
     "README.md",
+    "llms-install.md",
     "LICENSE"
   ],
   "contributors": [
