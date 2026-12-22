@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileS
 import { join } from "node:path";
 import { test } from "node:test";
 
-const { withHeadsUp, withoutHeadsUp, withoutSection, shim, pluginPath, quote, TOOL_RULE, OLD_TOOL_RULE, PLUGIN } = await import("../tools/install.mjs");
+const { withHeadsUp, withoutHeadsUp, withoutSection, shim, pluginPath, quote, TOOL_RULE, OLD_TOOL_RULE, PLUGIN, REPO_URL, starLine } = await import("../tools/install.mjs");
 
 // A settings.json with a pre-plugin heads-up setup mixed in with the user's own things.
 const theirs = {
@@ -77,4 +77,28 @@ test("installer: runs when started through a symlinked folder (macOS /var is /pr
   const env = { ...process.env, HOME: join(DATA, "home"), CLAUDE_CONFIG_DIR: join(DATA, "claude-cfg"), PATH: "/usr/bin:/bin" };
   const r = spawnSync(process.execPath, [join(link, "tools", "install.mjs"), "--dry-run"], { encoding: "utf8", env });
   assert.match(r.stdout, /Dry run: nothing was changed/);
+});
+
+test("installer: star line only on successful TTY installs that changed something", () => {
+  const pkgRepo = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).repository.url.replace(/^git\+|\.git$/g, "");
+  assert.equal(REPO_URL, pkgRepo);
+  assert.equal(starLine({ changed: true, isTTY: true }), `Like it? Star it on GitHub: ${pkgRepo}`);
+  assert.equal(starLine({ dry: true, changed: true, isTTY: true }), null);
+  assert.equal(starLine({ uninstall: true, changed: true, isTTY: true }), null);
+  assert.equal(starLine({ failed: true, changed: true, isTTY: true }), null);
+  assert.equal(starLine({ changed: false, isTTY: true }), null);
+  assert.equal(starLine({ changed: true, isTTY: false }), null);
+
+  if (process.platform !== "win32") {
+    const home = join(DATA, "star-home");
+    const data = join(DATA, "star-data");
+    const env = { ...process.env, HOME: home, HEADS_UP_HOME: data, CLAUDE_CONFIG_DIR: join(home, ".claude"), PATH: "/usr/bin:/bin" };
+    const first = spawnSync(process.execPath, [join(import.meta.dirname, "..", "tools", "install.mjs")], { encoding: "utf8", env });
+    assert.equal(first.status, 0);
+    assert.doesNotMatch(first.stdout, /Star it on GitHub/, "non-TTY stdout stays quiet");
+    const second = spawnSync(process.execPath, [join(import.meta.dirname, "..", "tools", "install.mjs")], { encoding: "utf8", env });
+    assert.equal(second.status, 0);
+    assert.match(second.stdout, /already done/, "re-run sees existing shim unchanged");
+    assert.doesNotMatch(second.stdout, /Star it on GitHub/);
+  }
 });
