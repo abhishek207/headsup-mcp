@@ -125,6 +125,12 @@ test("Plugin manifests: portable installs keep the Codex hooks and the same Anti
   const { type, ...server } = json("mcp.json").mcpServers["heads-up"];
   assert.equal(type, "stdio");
   assert.deepEqual(server, json("mcp_config.json").mcpServers["heads-up"]);
+  for (const manifest of [json(".claude-plugin/plugin.json"), codex, json("plugin.json")]) {
+    const skills = manifest.skills ?? "./skills/";
+    const skill = new URL(`../${skills}/heads-up/`, import.meta.url);
+    assert.match(readFileSync(new URL("SKILL.md", skill), "utf8"), /\[SETTINGS.md\]\(SETTINGS.md\)/);
+    assert.match(readFileSync(new URL("SETTINGS.md", skill), "utf8"), /headsup config/);
+  }
 });
 
 test("MCP server: bad JSON gets a parse error, not a crash", () => {

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { release as osRelease } from "node:os";
 import { join } from "node:path";
 import { DEFAULTS, ROOT } from "./core.mjs";
+import { changedSettingNames } from "./config.mjs";
 import { voiceInfo } from "./speech.mjs";
 import { VOICES } from "./tts.mjs";
 
@@ -15,30 +16,6 @@ const OS_NAMES = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 const ARCH_NAMES = { arm64: "arm64", x64: "x64", ia32: "x86", arm: "arm" };
 const ENGINES = { local: "local", elevenlabs: "ElevenLabs", sarvam: "Sarvam" };
 const PKG_VERSION = (() => { try { return JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version; } catch { return ""; } })();
-const pathGet = (o, p) => p.split(".").reduce((a, k) => a?.[k], o);
-
-// Allow-listed setting names checked against DEFAULTS. Output is always a static name, never a value.
-const SCALAR_SETTINGS = [
-  "enabled", "voice", "location_lock", "cooldown_seconds", "max_per_hour", "chime",
-  "quiet_hours.enabled", "quiet_hours.start", "quiet_hours.end",
-  "away.enabled", "away.idle_seconds", "calls.mic", "calls.camera", "calls.focus",
-  "project_names.enabled", "hooks.permission", "hooks.long_turn", "hooks.long_turn_seconds", "hooks.idle_reminder",
-  "volume.auto", "volume.speakers.floor", "volume.speakers.target", "volume.speakers.cap",
-  "volume.headphones.floor", "volume.headphones.target", "volume.headphones.cap",
-  "sound.headphones", "live.enabled", "live.max_chars", "live.daily_chars", "live.fast",
-  "say.detail", "say.place", "local.speed", "local.max_chars",
-];
-const EXTRA_DIFFS = [
-  ["muted_until", (c) => Boolean(c.muted_until)],
-  ["locations", (c) => Array.isArray(c.locations) && c.locations.length > 0],
-  ["statuses", (c, d) => Object.keys(d.statuses).some((k) => c.statuses?.[k] !== d.statuses[k])],
-  ["project_names.aliases", (c) => Object.keys(c.project_names?.aliases ?? {}).length > 0],
-  ["project_names.muted", (c) => (c.project_names?.muted?.length ?? 0) > 0],
-  ["wording", (c) => Object.keys(c.wording ?? {}).length > 0],
-  ["custom_voices", (c) => Array.isArray(c.custom_voices) && c.custom_voices.length > 0],
-  ["agent_instructions", (c) => Boolean(c.agent_instructions)],
-  ["theme", (c, d) => typeof c.theme === "string" && c.theme !== (d.theme ?? "auto")],
-];
 const NOTE_RULES = [
   [/\b(401|403|unauthorized|invalid.*key|forbidden)\b/i, "provider_auth_error"], [/\b(429|rate.?limit|quota)\b/i, "provider_rate_limit"],
   [/\b5\d\d\b|service.?unavailable|bad.?gateway/i, "provider_server_error"], [/no (elevenlabs|sarvam) key|missing.*key/i, "missing_provider_key"],
@@ -57,10 +34,7 @@ export function voiceEngine(config = DEFAULTS) {
   const info = config?.voice ? voiceInfo(config.voice, { custom_voices: [], ...config }) : null;
   return ENGINES[info?.provider] ?? "built-in";
 }
-export function changedSettings(config = DEFAULTS, defaults = DEFAULTS) {
-  const c = config ?? defaults;
-  return [...SCALAR_SETTINGS.filter((k) => pathGet(c, k) !== pathGet(defaults, k)), ...EXTRA_DIFFS.filter(([, f]) => f(c, defaults)).map(([k]) => k)];
-}
+export { changedSettingNames as changedSettings };
 export function categorizeNote(raw) {
   const s = String(raw ?? "").trim();
   if (!s) return null;
@@ -77,12 +51,13 @@ export function recentNotes(history = [], limit = 5) {
   }
   return out;
 }
-export function buildReport({ version = PKG_VERSION, node = process.version, platform = process.platform, release = osRelease(), arch = process.arch, device = null, config = DEFAULTS, history = [] } = {}) {
+export function buildReport({ version = PKG_VERSION, node = process.version, platform = process.platform, release = osRelease(), arch = process.arch, device = null, config = DEFAULTS, configProblem = null, history = [] } = {}) {
   const ver = String(version ?? "").match(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/)?.[0] ?? "unknown";
   const nodeVer = String(node ?? "").match(/^v?\d+\.\d+\.\d+/)?.[0] ?? "unknown";
   const osVer = `${OS_NAMES[platform] ?? "Other"} ${String(release ?? "").match(/^\d+(?:\.\d+){1,3}/)?.[0] ?? "unknown"}`;
   const output = !device || device.name === "unknown" ? "unknown (headphones)" : device.headphones ? "headphones" : "speakers";
-  const diffs = changedSettings(config), notes = recentNotes(history, 5);
+  const diffs = changedSettingNames(config), notes = recentNotes(history, configProblem ? 4 : 5);
+  if (configProblem) notes.unshift("config");
   return [
     `Heads-up: ${ver}`, `Node: ${nodeVer}`, `OS: ${osVer}`, `CPU: ${ARCH_NAMES[arch] ?? "other"}`,
     `Output: ${output}`, `Voice engine: ${voiceEngine(config)}`,
@@ -105,6 +80,5 @@ export function issueUrl({ title = "", body = "" } = {}) {
   const make = (t, b) => { const u = new URL(ISSUE_URL); if (t) u.searchParams.set("title", t); if (b) u.searchParams.set("body", b); return u.toString(); };
   const full = make(cleanTitle, String(body ?? ""));
   if (full.length <= MAX_URL_LENGTH) return { url: full, truncated: false };
-  const short = make(cleanTitle, OVERFLOW_NOTE);
-  return { url: short.length <= MAX_URL_LENGTH ? short : make(cleanTitle.slice(0, 60), OVERFLOW_NOTE), truncated: true };
+  return { url: make(cleanTitle, OVERFLOW_NOTE), truncated: true };
 }

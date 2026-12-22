@@ -41,8 +41,8 @@ test("1.8 config with Windows line endings loads unchanged and saves 1.8-compati
   const file = disk();
   assert.deepEqual(file.alerts.review, { enabled: false, words: "Please take a look." });
   assert.equal(file.say_project_names, true);
-  assert.deepEqual(file.projects.app, { spoken_name: "The App" });
-  assert.deepEqual(file.projects["quiet-app"], { say_name: false });
+  assert.deepEqual(file.projects.app, { say_name: true, spoken_name: "The App" });
+  assert.deepEqual(file.projects["quiet-app"], { say_name: false, spoken_name: "" });
   assert.deepEqual(file.project_names, c.project_names);
   assert.deepEqual(file.wording, c.wording);
   assert.deepEqual(file.statuses, c.statuses);
@@ -72,6 +72,11 @@ test("canonical names win and extra data survives at every depth", () => {
   assert.equal(Object.getOwnPropertyDescriptor(c.project_names.aliases, "__proto__").value, "Safe");
   assert.equal(c.answer, undefined);
   assert.equal({}.extra, undefined);
+  const mismatch = json("check");
+  assert.equal(mismatch.code, 1);
+  for (const name of ["alerts.review.enabled", "alerts.review.words", "projects.app.say_name", "projects.app.spoken_name", "say_project_names"]) {
+    assert.match(mismatch.problems.find((p) => p.name === name)?.message ?? "", /Disagrees with/);
+  }
   assert.equal(json("set", "theme", "dark").code, 0);
   const saved = disk();
   assert.equal(saved.theme, "dark");
@@ -91,7 +96,20 @@ test("canonical names win and extra data survives at every depth", () => {
 test("CLI lists, gets, sets and resets with tracking, validation and legacy names", () => {
   write({});
   assert.deepEqual(json().settings, []);
-  assert.ok(json("list").settings.some((r) => r.name === "theme" && r.value === "auto" && r.default === "auto" && r.allowed === "auto, light, dark" && r.description));
+  const listed = new Set(json("list").settings.map((r) => r.name));
+  const leaves = (value, path = "") => {
+    if (value === null || typeof value !== "object" || Array.isArray(value) || !Object.keys(value).length) return [path];
+    return Object.entries(value).flatMap(([key, child]) => leaves(child, path ? `${path}.${key}` : key));
+  };
+  const names = leaves(DEFAULTS).filter((name) => !["wording", "project_names.aliases", "project_names.muted"].includes(name));
+  for (const name of names) {
+    const canonical = name === "project_names.enabled" ? "say_project_names" : name.replace(/^statuses\.(.+)$/, "alerts.$1.enabled");
+    assert.ok(listed.has(canonical), `Missing ${canonical} from config list`);
+  }
+  for (const { id } of TEMPLATES) assert.ok(listed.has(`alerts.${id}.words`));
+  assert.ok(listed.has("projects.<name>.spoken_name"));
+  assert.ok(listed.has("projects.<name>.say_name"));
+  assert.ok(listed.has("local.model"));
   assert.deepEqual(json("get", "theme"), { code: 0, name: "theme", value: "auto" });
   assert.deepEqual(json("set", "theme", "dark"), { code: 0, name: "theme", old: "auto", value: "dark" });
   assert.equal(json().settings[0].name, "theme");

@@ -261,19 +261,16 @@ function toFile(raw, c) {
       value = value.map((v) => ({ ...array(own(file, row[0])).find((old) => id(old) === id(v)), ...v }));
     }
     const wire = pathOf(row);
-    if (row[4]) put(file, wire, wire[0] === "alerts" && value === row[1] ? undefined : value);
+    if (row[4]) put(file, wire, value ?? "");
     put(file, path, value);
-  }
-  for (const [id, alert] of entries(file.alerts)) {
-    if (Object.hasOwn(STATUSES, id) && isObject(alert) && !Object.keys(alert).length) delete file.alerts[id];
   }
   const known = projectKeys(c);
   const projects = new Set([...Object.keys(file.projects ?? {}), ...known]);
   for (const name of projects) {
     const path = ["projects", name];
     if (!isObject(get(file, path)) && !known.has(name)) continue;
-    put(file, [...path, "say_name"], c.project_names.muted.includes(name) ? false : undefined);
-    put(file, [...path, "spoken_name"], own(c.project_names.aliases, name));
+    put(file, [...path, "say_name"], known.has(name) ? !c.project_names.muted.includes(name) : undefined);
+    put(file, [...path, "spoken_name"], known.has(name) ? own(c.project_names.aliases, name) ?? "" : undefined);
     if (!Object.keys(get(file, path)).length) put(file, path, undefined);
   }
   if (isObject(file.local)) delete file.local.model;
@@ -396,7 +393,7 @@ export function updateConfig(fn) {
     const file = current();
     if (file.unreadable) throw new Error(file.error);
     const before = normalize(fromFile(file.raw));
-    const edited = fn(before) ?? before;
+    const edited = fn(before, { hasTheme: Object.hasOwn(file.raw, "theme") }) ?? before;
     if (!isObject(edited) || typeof edited.then === "function") throw new Error("Settings changes must return an object or edit the existing settings synchronously.");
     const after = normalize(edited);
     const text = serialize(toFile(file.raw, after));
@@ -429,6 +426,24 @@ export function saveConfig(c) {
     if (isObject(c.wording)) before.wording = c.wording;
     return before;
   });
+}
+
+// A page post contains only the fields it edits. Project patches use the file names.
+export function patchConfig(c, patch) {
+  function merge(before, edits) {
+    return { ...before, ...Object.fromEntries(entries(edits).map(([k, v]) => [
+      k, isObject(v) ? merge(own(before, k), v) : v,
+    ])) };
+  }
+  return fromFile(merge(c, patch));
+}
+
+// Report only schema names. Group alerts so even the report's labels stay static.
+export function changedSettingNames(c, defaults = DEFAULTS) {
+  const grouped = ["muted_until", "locations", "statuses", "project_names.aliases", "project_names.muted", "wording", "custom_voices", "agent_instructions"];
+  const names = new Set(memoryRows.filter((row) => !equal(get(c, memoryPath(row)), get(defaults, memoryPath(row))))
+    .map((row) => memoryPath(row).join(".").replace(/^(statuses|wording)\..+$/, "$1")));
+  return [...[...names].filter((name) => !grouped.includes(name)), ...grouped.filter((name) => names.has(name))];
 }
 
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -482,6 +497,23 @@ function checkFile(file) {
     }
   }
   visit(file, []);
+  function compare(path, legacy, present, old, fallback) {
+    const value = get(file, path);
+    if (present && value !== undefined && !equal(value ?? fallback, old ?? fallback)) {
+      issues.push({ name: path.join("."), message: `Disagrees with ${legacy}. Edit ${path.join(".")} or use headsup config set.` });
+    }
+  }
+  for (const row of memoryRows.filter((r) => r[4])) {
+    const legacy = memoryPath(row);
+    compare(pathOf(row), row[4], isObject(own(file, legacy[0])), get(file, legacy), legacy[0] === "wording" ? "" : row[1]);
+  }
+  const oldProjects = file.project_names;
+  for (const [name] of entries(file.projects)) {
+    const prefix = ["projects", name];
+    compare([...prefix, "say_name"], "project_names.muted", isObject(oldProjects), !array(oldProjects?.muted).includes(name), true);
+    compare([...prefix, "spoken_name"], "project_names.aliases", isObject(oldProjects), own(oldProjects?.aliases, name), "");
+  }
+
   for (const device of Object.keys(HARD_CAP)) {
     const path = ["volume", device];
     const v = { ...DEFAULTS.volume[device], ...get(file, path) };

@@ -1,6 +1,6 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -319,17 +319,43 @@ test("settings API: POST /api/report/preview enforces origin/JSON checks, repo U
   await post("/api/config", cur.config);
 });
 
-test("settings API: theme saves through /api/config (ready to enforce once normalize adds theme)", async () => {
-  const cur = JSON.parse((await http("GET", "/api/state")).body);
-  const hasTheme = Object.hasOwn(DEFAULTS, "theme");
-  for (const t of ["dark", "light", "auto"]) {
-    const r = await post("/api/config", { ...cur.config, theme: t });
+test("settings API: theme saves and an old browser theme cannot replace an explicit choice", async () => {
+  for (const theme of ["dark", "light", "auto", "neon"]) {
+    const r = await post("/api/config", { theme });
     assert.equal(r.status, 200);
-    const saved = JSON.parse(r.body);
-    if (hasTheme) assert.equal(saved.config.theme, t);
+    assert.equal(JSON.parse(r.body).config.theme, theme === "neon" ? "auto" : theme);
   }
-  if (hasTheme) {
-    const bad = JSON.parse((await post("/api/config", { ...cur.config, theme: "neon" })).body);
-    assert.equal(bad.config.theme, "auto");
-  }
+  const r = await post("/api/config", { themeIfMissing: "dark" });
+  assert.equal(JSON.parse(r.body).config.theme, "auto");
+});
+
+test("settings API: a page save preserves CLI changes made since the page loaded", async () => {
+  const starting = JSON.parse((await http("GET", "/api/state")).body).config;
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  const cooldown = starting.cooldown_seconds === 47 ? 48 : 47;
+  execFileSync(process.execPath, [cli, "config", "set", "cooldown_seconds", String(cooldown)]);
+  const target = starting.volume.speakers.target === 67 ? 68 : 67;
+  const r = await post("/api/config", { volume: { speakers: { target } } }, { "sec-fetch-site": "same-origin" });
+  assert.equal(r.status, 200);
+  const saved = JSON.parse(r.body).config;
+  assert.equal(saved.cooldown_seconds, cooldown);
+  assert.equal(saved.volume.speakers.target, target);
+  assert.equal(saved.volume.speakers.cap, starting.volume.speakers.cap);
+  await post("/api/config", { cooldown_seconds: starting.cooldown_seconds, volume: starting.volume });
+});
+
+test("settings API: the config banner gets recovery details and reports get only the category", async () => {
+  const config = join(DATA, "config.json");
+  const good = readFileSync(config, "utf8");
+  writeFileSync(config, '{"agent_instructions":"private broken contents",}');
+  try {
+    const state = JSON.parse((await http("GET", "/api/state")).body);
+    assert.equal(state.config_problem.using, "config.last-good.json");
+    assert.match(state.config_problem.message, /invalid JSON/);
+    const report = JSON.parse((await post("/api/report/preview", {})).body).details;
+    assert.match(report, /^Recent notes: config(?:,|$)/m);
+    assert.doesNotMatch(report, /private broken contents|config.last-good|invalid JSON/);
+  } finally { writeFileSync(config, good); }
+  const state = JSON.parse((await http("GET", "/api/state")).body);
+  assert.equal(state.config_problem, null);
 });

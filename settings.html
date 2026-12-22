@@ -842,11 +842,10 @@ function sayExampleLine(detail, place) {
   return parts.join(" ");
 }
 
-let S = null, saveTimer = null, savePromise = Promise.resolve(), wave = { voice: null, id: "completed", duration: 0 };
+let S = null, savePromise = Promise.resolve(), wave = { voice: null, id: "completed", duration: 0 };
 const waveCache = new Map();
 const $ = (s) => document.querySelector(s);
 const get = (o, path) => path.split(".").reduce((a, k) => a?.[k], o);
-const set = (o, path, v) => { const ks = path.split("."); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const label = (id) => LABELS[id] ?? id.replace(/_/g, " ");
@@ -878,17 +877,15 @@ async function api(path, body) {
   return j;
 }
 
-let saveSeq = 0;
-function save(now) {
-  clearTimeout(saveTimer);
-  const go = async () => {
-    const mine = ++saveSeq; // a slow answer to an earlier save must not undo a newer choice
-    try { const next = await api("/api/config", S.config); if (mine === saveSeq) { S = next; render(); toast("Saved"); } }
-    catch (e) { toast("Couldn't save: " + e.message); }
-  };
-  if (now) savePromise = go();
-  else saveTimer = setTimeout(() => { savePromise = go(); }, 400);
+function writeConfig(patch) {
+  const request = savePromise.then(async () => { S = await api("/api/config", patch); render(); });
+  savePromise = request.catch(() => {});
+  return request;
 }
+function save(patch) {
+  return writeConfig(patch).then(() => toast("Saved"), (e) => toast("Couldn't save: " + e.message));
+}
+const edit = (path, value) => save(path.split(".").reduceRight((v, k) => ({ [k]: v }), value));
 
 /* Waveform of the real clip, decoded in the browser (nothing plays here). */
 async function loadWave(voice, id) {
@@ -1000,8 +997,7 @@ function renderBanner() {
   const p = S.config_problem, el = $("#configBanner");
   el.hidden = !p;
   if (!p) return (el.innerHTML = "");
-  const parts = [p.message && (p.message.endsWith(".") ? p.message : p.message + "."), p.using && `Using ${p.using}.`].filter(Boolean).join(" ");
-  el.innerHTML = `<div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text"><div class="title">Your settings file has a mistake</div><div class="desc">${esc(parts)}${p.kept ? ` File: <code>${esc(p.kept)}</code>` : ""}</div></div></div><button type="button" class="btn small" id="checkConfigBtn">Check again</button>`;
+  el.innerHTML = `<div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text"><div class="title">Your settings file has a mistake</div><div class="desc">${esc(p.message)}${p.kept.length ? ` Kept: <code>${esc(p.kept.join(", "))}</code>` : ""}</div></div></div><button type="button" class="btn small" id="checkConfigBtn">Check again</button>`;
 }
 
 function render() { keepFocus(() => {
@@ -1100,7 +1096,7 @@ function render() { keepFocus(() => {
   $("#locList").innerHTML = c.locations.map((l, i) => `
     <div class="row">
       <div class="text"><div class="title">${esc(l.name)}</div><div class="desc">Router ${esc(l.mac)}${S.here.networks.some((n) => n.mac === l.mac) ? ", current network" : ""}</div></div>
-      <div class="controls"><button class="btn" data-delloc="${i}">Remove</button></div>
+      <div class="controls"><button class="btn" data-delloc="${esc(l.mac)}">Remove</button></div>
     </div>`).join("");
 
   const vol = (dev, name) => `
@@ -1322,10 +1318,7 @@ function renderSayExample() {
 function selectRadio(btn) {
   const k = btn.dataset.radioK, v = btn.dataset.radioV;
   if (!S || get(S.config, k) === v) return;
-  set(S.config, k, v);
-  renderRadios();
-  if (k === "say.detail") renderSayExample();
-  save(true);
+  edit(k, v);
 }
 
 /* Instructions for agents: a draft in the box until Save; agents read the saved text at session start. */
@@ -1363,7 +1356,7 @@ function renderAgents() {
 async function saveAgents() {
   const text = agentDraft();
   try {
-    S = await api("/api/config", { ...S.config, agent_instructions: text });
+    await writeConfig({ agent_instructions: text });
     const saved = S.config.agent_instructions;
     delete $("#agentText").dataset.draft;
     $("#agentText").value = saved;
@@ -1388,23 +1381,12 @@ function fill(el) {
 
 document.addEventListener("change", (e) => {
   const el = e.target;
-  if (el.name === "voice") { S.config.voice = el.value; return save(true); }
-  if (el.dataset.alias !== undefined) {
-    const aliases = S.config.project_names.aliases, v = el.value.trim();
-    if (v) aliases[el.dataset.alias] = v; else delete aliases[el.dataset.alias];
-    return save(true);
-  }
-  if (el.dataset.projectOn !== undefined) {
-    const muted = new Set(S.config.project_names.muted);
-    el.checked ? muted.delete(el.dataset.projectOn) : muted.add(el.dataset.projectOn);
-    S.config.project_names.muted = [...muted];
-    return save(true);
-  }
+  if (el.name === "voice") return save({ voice: el.value });
+  if (el.dataset.alias !== undefined) return save({ projects: { [el.dataset.alias]: { spoken_name: el.value.trim() } } });
+  if (el.dataset.projectOn !== undefined) return save({ projects: { [el.dataset.projectOn]: { say_name: el.checked } } });
   if (!el.dataset.k) return;
   const num = Number(el.value) * (Number(el.dataset.scale) || 1);
-  set(S.config, el.dataset.k, el.type === "checkbox" ? el.checked : el.type === "number" || el.type === "range" ? num : el.value);
-  if (el.dataset.k === "say.place") renderSayExample();
-  save(el.type === "checkbox");
+  edit(el.dataset.k, el.type === "checkbox" ? el.checked : el.type === "number" || el.type === "range" ? num : el.value);
 });
 document.addEventListener("input", (e) => {
   if (e.target.type === "range") { fill(e.target); e.target.nextElementSibling.textContent = e.target.dataset.k === "local.speed" ? speedLabel(e.target.value) : e.target.value + "%"; }
@@ -1412,7 +1394,7 @@ document.addEventListener("input", (e) => {
   if (e.target.id === "wordingText") wordingCount();
   if (e.target.id === "agentText") { e.target.dataset.draft = "1"; agentStatus(); }
   if (e.target.id === "sayText") $("#sayCount").textContent = e.target.value.trim() ? e.target.value.trim().length + " characters" : "";
-  if (e.target.closest("#reportDialog")) syncReportLink();
+  if (e.target.closest("#reportDialog")) syncReportLink().catch(() => {});
 });
 document.addEventListener("keydown", (e) => {
   const radio = e.target.closest?.('[role="radio"][data-radio-k]');
@@ -1447,32 +1429,29 @@ function applyTheme(t) {
   document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeSet === v)));
 }
 function syncTheme() {
-  const cfg = THEMES.includes(S.config.theme) ? S.config.theme : null, local = THEMES.includes(store("theme")) ? store("theme") : null;
-  if (!cfg) {
-    applyTheme(local ?? "auto");
-    if (!themeMigrated && local) { themeMigrated = true; api("/api/config", { ...S.config, theme: local }).catch(() => {}); }
-    return;
+  const local = store("theme");
+  if (!themeMigrated && !S.config_problem && THEMES.includes(local) && local !== "auto" && store("theme_synced") !== "1") {
+    themeMigrated = true;
+    writeConfig({ themeIfMissing: local }).catch(() => {});
   }
-  if (cfg === "auto" && local && local !== "auto" && store("theme_synced") !== "1" && !themeMigrated) {
-    themeMigrated = true; S.config.theme = local; applyTheme(local);
-    return void api("/api/config", S.config).then((next) => { S = next; store("theme_synced", "1"); }).catch(() => {});
-  }
-  store("theme_synced", "1"); applyTheme(cfg);
+  store("theme_synced", "1");
+  applyTheme(S.config.theme);
 }
-function setTheme(t) { applyTheme(t); if (S) { S.config.theme = t; save(true); } }
+function setTheme(theme) { if (S) { applyTheme(theme); save({ theme }); } }
 applyTheme(store("theme") ?? "auto");
 
 const REPORT_URL = "https://github.com/abhishek207/headsup-mcp/issues/new";
 let reportState = { body: "", url: REPORT_URL, truncated: false }, reportSeq = 0;
-function syncReportLink() {
+function syncReportLink(opening = false) {
   const mine = ++reportSeq;
-  return api("/api/report/preview", { title: $("#reportSubject").value, summary: $("#reportHappened").value, details: $("#reportDetails").value }).then((r) => {
+  return api("/api/report/preview", { title: $("#reportSubject").value, summary: $("#reportHappened").value, details: opening ? undefined : $("#reportDetails").value }).then((r) => {
     if (mine !== reportSeq || !r.url.startsWith(REPORT_URL)) return r;
+    if (opening) $("#reportDetails").value = r.details;
     reportState = r; $("#reportSubmit").href = r.url;
     $("#reportHint").hidden = !r.truncated;
     if (r.truncated) $("#reportHint").textContent = "Too long for a link. Opening GitHub will copy the details so you can paste them there.";
     return r;
-  }).catch(() => reportState);
+  });
 }
 async function copyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
@@ -1491,15 +1470,12 @@ document.addEventListener("click", (e) => {
   if (b.id === "checkConfigBtn") { b.disabled = true; return refresh().then(() => toast(S?.config_problem ? "Still seeing a mistake in the settings file" : "Settings file looks good")).finally(() => { b.disabled = false; }); }
   if (b.id === "reportOpen") {
     b.disabled = true;
-    return api("/api/report/preview", { title: $("#reportSubject").value, summary: $("#reportHappened").value }).then((r) => {
-      $("#reportDetails").value = r.details; reportState = r; $("#reportSubmit").href = r.url;
-      $("#reportHint").hidden = !r.truncated;
-      if (r.truncated) $("#reportHint").textContent = "Too long for a link. Opening GitHub will copy the details so you can paste them there.";
+    return syncReportLink(true).then(() => {
       $("#reportDialog").showModal(); $("#reportSubject").focus();
     }).catch((err) => toast("Couldn't build report: " + err.message)).finally(() => { b.disabled = false; });
   }
   if (b.id === "reportClose") return $("#reportDialog").close();
-  if (b.id === "reportCopy") return syncReportLink().then((r) => copyText(r.body).then(() => toast("Copied to clipboard")).catch(() => toast("Couldn't copy text")));
+  if (b.id === "reportCopy") return syncReportLink().then((r) => copyText(r.body)).then(() => toast("Copied to clipboard"), () => toast("Couldn't copy text"));
   if (b.dataset.themeSet) return setTheme(b.dataset.themeSet);
   if (b.dataset.radioK) return selectRadio(b);
   if (b.id === "sayExampleBtn") {
@@ -1542,11 +1518,10 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.id === "testBtn") return S.playing ? stopNow() : play(wave.id);
-  if (b.id === "powerBtn") { S.config.enabled = !S.config.enabled; return save(true); }
+  if (b.id === "powerBtn") return save({ enabled: !S.config.enabled });
   if (b.dataset.mute !== undefined) {
     const m = Number(b.dataset.mute);
-    S.config.muted_until = m ? new Date(Date.now() + m * 60000).toISOString() : null;
-    return save(true);
+    return save({ muted_until: m ? new Date(Date.now() + m * 60000).toISOString() : null });
   }
   if (b.dataset.test) return play(b.dataset.test);
   if (b.id === "addVoice" || b.dataset.localPick !== undefined) {
@@ -1673,14 +1648,22 @@ document.addEventListener("click", (e) => {
   }
   if (b.dataset.preview) { e.preventDefault(); return play(wave.id, b.dataset.preview); }
   if (b.dataset.addloc) {
-    S.config.locations.push({ name: $("#locName").value.trim() || "Location " + (S.config.locations.length + 1), mac: b.dataset.addloc });
-    return save(true);
+    const name = $("#locName").value.trim() || "Location " + (S.config.locations.length + 1);
+    return save({ location: { name, mac: b.dataset.addloc } });
   }
-  if (b.dataset.delloc !== undefined) { S.config.locations.splice(Number(b.dataset.delloc), 1); return save(true); }
+  if (b.dataset.delloc !== undefined) return save({ location: { mac: b.dataset.delloc, remove: true } });
 });
 
 async function refresh() {
-  try { S = await api("/api/state"); render(); requestAnimationFrame(() => document.body.classList.add("ready")); }
+  const pending = savePromise;
+  try {
+    await pending;
+    const state = await api("/api/state");
+    if (pending !== savePromise) return;
+    S = state;
+    render();
+    requestAnimationFrame(() => document.body.classList.add("ready"));
+  }
   catch { $("#stateTitle").textContent = "Offline"; $("#stateText").textContent = "The settings server stopped. Run headsup to start it again."; }
 }
 refresh();
