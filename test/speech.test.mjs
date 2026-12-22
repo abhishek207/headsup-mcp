@@ -69,7 +69,7 @@ test("normalize: wording, library voices and live settings", () => {
 test("built-in alerts need no key and no recording", async () => {
   noKeys();
   const p = await prepare("american-male", "review", {}, normalize(quiet));
-  assert.match(p.file, /voices\/american-male\/review\.mp3$/);
+  assert.match(p.file, /voices[\\/]american-male[\\/]review\.mp3$/);
   assert.equal(p.line, "Hello. I need your review.");
   assert.equal(p.note, null);
 });
@@ -136,7 +136,7 @@ test("library voice: costed, recorded on demand, falls back to its built-in voic
   assert.ok(all > 400, `all 20 lines plus Hello (${all})`);
   noKeys();
   let p = await prepare("el-lib1", "completed", {}, c);
-  assert.match(p.file, /voices\/british-female\/completed\.mp3$/);
+  assert.match(p.file, /voices[\\/]british-female[\\/]completed\.mp3$/);
   await withTts(async () => {
     p = await prepare("el-lib1", "completed", {}, c);
     assert.match(p.file, /cache\/clips\/el-lib1\//);
@@ -160,7 +160,7 @@ test("project names: recorded once per voice", needsFfmpeg, () =>
 test("out of the box: no project names and no own lines, only the built-in clip", async () => {
   noKeys();
   const p = await prepare("american-male", "review", { project: "brand-bakery-hub", message: "Two tables need your review." }, normalize(quiet));
-  assert.match(p.file, /voices\/american-male\/review\.mp3$/);
+  assert.match(p.file, /voices[\\/]american-male[\\/]review\.mp3$/);
   assert.equal(p.line, "Hello. I need your review.");
   assert.equal(p.note, "live messages are switched off");
 });

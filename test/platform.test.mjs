@@ -24,13 +24,14 @@ test("every platform module has the whole interface and the same words", () => {
 });
 
 test("data folder per platform", () => {
-  assert.equal(defaultData("darwin", {}, "/Users/a"), "/Users/a/Library/Application Support/heads-up");
-  assert.equal(defaultData("linux", {}, "/home/a"), "/home/a/.local/share/heads-up");
-  assert.equal(defaultData("linux", { XDG_DATA_HOME: "/data" }, "/home/a"), "/data/heads-up");
+  const slashes = (p) => p.replace(/\\/g, "/"); // Windows joins every path with \
+  assert.equal(slashes(defaultData("darwin", {}, "/Users/a")), "/Users/a/Library/Application Support/heads-up");
+  assert.equal(slashes(defaultData("linux", {}, "/home/a")), "/home/a/.local/share/heads-up");
+  assert.equal(slashes(defaultData("linux", { XDG_DATA_HOME: "/data" }, "/home/a")), "/data/heads-up");
   assert.match(defaultData("win32", { LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" }, "C:\\Users\\a"), /AppData.Local.heads-up$/);
   // The Claude desktop app's folder (for chat titles).
-  assert.equal(claudeAppData("darwin", {}, "/Users/a"), "/Users/a/Library/Application Support/Claude");
-  assert.equal(claudeAppData("linux", {}, "/home/a"), "/home/a/.config/Claude");
+  assert.equal(slashes(claudeAppData("darwin", {}, "/Users/a")), "/Users/a/Library/Application Support/Claude");
+  assert.equal(slashes(claudeAppData("linux", {}, "/home/a")), "/home/a/.config/Claude");
   assert.match(claudeAppData("win32", { APPDATA: "C:\\Users\\a\\AppData\\Roaming" }, "C:\\Users\\a"), /Roaming.Claude$/);
 });
 
@@ -100,7 +101,7 @@ test("Linux: calls from pactl on plain PulseAudio", () => {
   assert.equal(linux.parseSourceOutputs(""), false);
 });
 
-test("Linux: camera holders from /proc", () => {
+test("Linux: camera holders from /proc", { skip: process.platform === "win32" && "symlinks need admin" }, () => {
   const proc = mkdtempSync(join(tmpdir(), "proc-"));
   const fake = (pid, comm, target) => {
     mkdirSync(join(proc, pid, "fd"), { recursive: true });
