@@ -7,11 +7,12 @@ import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync 
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, saveConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
+import { patchConfig } from "./config.mjs";
+import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, configProblem, updateConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
+import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
 import { composed, usageSummary, voiceInfo } from "./speech.mjs";
 import { PROVIDERS, cachedSegment, checkKey, deleteKey, elevenUsage, keySource, providerVoices, saveKey, segKey, synth } from "./tts.mjs";
-import { updateConfig } from "./config.mjs";
 import { confirmPopup, mac, popupApproved, revokePopup, trayReady } from "./popup.mjs";
 import { setTray, trayRunning } from "./tray.mjs";
 
@@ -37,7 +38,7 @@ async function elevenAccount(fresh = false) {
 }
 
 async function state() {
-  const config = loadConfig();
+  const config = loadConfig(), config_problem = configProblem();
   const approval = popupApproved(config);
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, keySource(p)]));
   const [volume, device] = await Promise.all([getVolume().catch(() => null), outputDevice()]);
@@ -83,6 +84,7 @@ async function state() {
     recordCost: Object.fromEntries(listVoices(config).map((v) => [v, recordingCost(v, config)])),
     // The user's instructions for agents, exactly as agents will read them.
     agents: { max: AGENT_INSTRUCTIONS_MAX, preview: agentInstructions(config) },
+    config_problem,
   };
 }
 
@@ -106,7 +108,6 @@ function projects(c) {
 // either they stay off, whatever the page sends, and removing the last one switches them off again.
 const anyKey = () => PROVIDERS.some((p) => keySource(p)) || localReady();
 const keyFeaturesOff = (c) => ({ ...c, project_names: { ...c.project_names, enabled: false }, live: { ...c.live, enabled: false } });
-const withKeyGate = (c) => (anyKey() ? c : keyFeaturesOff(c));
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -238,9 +239,25 @@ const server = createServer(async (req, res) => {
       return createReadStream(file).pipe(res);
     }
     if (req.method === "POST" && url.pathname === "/api/config") {
-      const form = await readBody(req);
-      const { enabled, start_at_login } = loadConfig().tray;
-      saveConfig(withKeyGate({ ...form, tray: { ...form.tray, enabled, start_at_login } }));
+      const { themeIfMissing, location, ...patch } = await readBody(req);
+      updateConfig((c, { hasTheme }) => {
+        if (themeIfMissing && !hasTheme && !configProblem()) patch.theme ??= themeIfMissing;
+        const next = patchConfig(c, patch);
+        next.answer = c.answer;
+        next.tray = { ...c.tray, count: next.tray?.count ?? c.tray.count };
+        if (typeof location?.mac === "string") {
+          const mac = location.mac.toLowerCase();
+          if (location.remove === true) next.locations = next.locations.filter((l) => l.mac !== mac);
+          else if (!next.locations.some((l) => l.mac === mac)) next.locations = [...next.locations, { mac, name: location.name }];
+        }
+        const names = patch.project_names?.enabled === true || patch.say_project_names === true;
+        const live = patch.live?.enabled === true;
+        if ((names || live) && !anyKey()) {
+          if (names) next.project_names.enabled = false;
+          if (live) next.live.enabled = false;
+        }
+        return next;
+      });
       return json(200, await state());
     }
     if (req.method === "POST" && url.pathname === "/api/tray") {
@@ -290,18 +307,20 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/voices/add") {
       // Added and selected at once; it falls back to the built-in voice in use until now.
       const v = await readBody(req);
-      const c = loadConfig();
-      const fallback = builtinVoices().includes(c.voice) ? c.voice : voiceInfo(c.voice, c)?.fallback;
       const id = libraryVoiceId(v);
-      const next = saveConfig({ ...c, custom_voices: [...c.custom_voices, { ...v, fallback }], voice: id });
+      const next = updateConfig((c) => {
+        const fallback = builtinVoices().includes(c.voice) ? c.voice : voiceInfo(c.voice, c)?.fallback;
+        return { ...c, custom_voices: [...c.custom_voices, { ...v, fallback }], voice: id };
+      });
       if (next.voice !== id) return json(400, { error: "That voice couldn't be added" });
       return json(200, await state());
     }
     if (req.method === "POST" && url.pathname === "/api/voices/remove") {
       const { id } = await readBody(req);
-      const c = loadConfig();
-      const gone = c.custom_voices.find((v) => v.id === id);
-      saveConfig({ ...c, custom_voices: c.custom_voices.filter((v) => v.id !== id), voice: c.voice === id ? gone?.fallback : c.voice });
+      updateConfig((c) => {
+        if (c.voice === id) c.voice = c.custom_voices.find((v) => v.id === id)?.fallback;
+        c.custom_voices = c.custom_voices.filter((v) => v.id !== id);
+      });
       return json(200, await state());
     }
     // Record every alert in a voice now, with the user's key. The page shows the cost first.
@@ -316,11 +335,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/wording") {
       const { id, text } = await readBody(req);
       if (!TEMPLATES.some((t) => t.id === id)) return json(400, { error: "unknown alert" });
-      const c = loadConfig();
-      const wording = { ...c.wording };
-      if (String(text ?? "").trim()) wording[id] = String(text);
-      else delete wording[id];
-      const next = saveConfig({ ...c, wording });
+      const next = updateConfig((c) => { c.wording[id] = text; });
       if (String(text ?? "").trim() && !next.wording[id]) return json(400, { error: "Nothing speakable in that text" });
       const r = next.wording[id] ? await recordAlerts(next.voice, next, [id], "wording") : { spent: 0, note: null };
       return json(200, { ...r, state: await state() });
@@ -368,7 +383,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/local/remove") {
       removeLocal();
-      if (!anyKey()) saveConfig(keyFeaturesOff(loadConfig()));
+      if (!anyKey()) updateConfig(keyFeaturesOff);
       return json(200, await state());
     }
     // A short sample of a local voice for the library list. The package ships one per voice
@@ -394,9 +409,19 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "audio/wav", "cache-control": "no-store" });
       return createReadStream(file).pipe(res);
     }
+    if (req.method === "POST" && url.pathname === "/api/report/preview") {
+      const b = await readBody(req);
+      for (const k of ["title", "summary", "details"]) if (b[k] !== undefined && typeof b[k] !== "string") throw httpError(400, "invalid report field");
+      const device = b.details === undefined ? await outputDevice() : null;
+      const details = b.details ?? buildReport({ config: loadConfig(), configProblem: configProblem(), history: loadHistory(), device });
+      const body = formatIssueBody({ summary: b.summary ?? "", details });
+      const { url: issue, truncated } = issueUrl({ title: b.title ?? "", body });
+      if (!isIssueUrl(issue)) throw httpError(400, "invalid report address");
+      return json(200, { details, body, url: issue, truncated });
+    }
     if (req.method === "POST" && url.pathname === "/api/key/delete") {
       deleteKey((await readBody(req)).provider);
-      if (!anyKey()) saveConfig(keyFeaturesOff(loadConfig()));
+      if (!anyKey()) updateConfig(keyFeaturesOff);
       await elevenAccount(true);
       return json(200, await state());
     }

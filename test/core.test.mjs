@@ -30,6 +30,14 @@ test("normalize validates sound.headphones against HEADPHONE_TUNINGS", () => {
   for (const bad of ["loud", "high", "", null, 42, "__proto__"]) assert.equal(normalize({ sound: { headphones: bad } }).sound.headphones, "soft");
 });
 
+test("the settings guide points to the generated list of defaults", () => {
+  const skill = readFileSync(new URL("../skills/heads-up/SKILL.md", import.meta.url), "utf8");
+  const guide = readFileSync(new URL("../skills/heads-up/SETTINGS.md", import.meta.url), "utf8");
+  assert.match(skill, /\[SETTINGS.md\]\(SETTINGS.md\)/);
+  assert.match(guide, /headsup config list/);
+  assert.match(guide, /headsup config check/);
+});
+
 test("away detection is off out of the box, and a saved choice is kept either way", () => {
   assert.equal(normalize({}).away.enabled, false);
   assert.equal(normalize({ away: { enabled: true } }).away.enabled, true);

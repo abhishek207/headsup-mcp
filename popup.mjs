@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { DATA } from "./paths.mjs";
+import { takeFileLock } from "./storage.mjs";
 import { secretDelete, secretRead, secretSave } from "./platform/index.mjs";
 
 export const trayProgram = join(DATA, "bin", "headsup-tray");
@@ -36,33 +37,10 @@ export function revokePopup() {
   if (mac() && process.env.HEADS_UP_NO_KEYCHAIN !== "1") secretDelete(service());
 }
 
-// Claim a numbered slot before drawing. The owner name lets another process reclaim an
-// abandoned slot without deleting a slot newly acquired by a different process.
 export function claimSlot(prefix, count) {
-  const owner = `${process.pid}-${randomUUID()}`;
-  function release(dir, marker) {
-    try { if (marker) rmdirSync(join(dir, marker)); } catch { return; }
-    try { rmdirSync(dir); } catch {}
+  for (let slot = 0; slot < count; slot++) {
+    try { return { slot, release: takeFileLock(prefix + slot, 0) }; } catch {}
   }
-  const temp = `${prefix}.${owner}`;
-  try {
-    mkdirSync(join(temp, owner), { recursive: true, mode: 0o700 });
-    for (let slot = 0; slot < count; slot++) {
-      const dir = prefix + slot;
-      try {
-        try {
-          const [old] = readdirSync(dir);
-          let dead = !old && Date.now() - statSync(dir).mtimeMs > 5000;
-          if (/^\d+-/.test(old ?? "")) {
-            try { process.kill(Number(old.split("-")[0]), 0); } catch (e) { dead = e.code === "ESRCH"; }
-          }
-          if (dead) release(dir, old);
-        } catch {}
-        renameSync(temp, dir);
-        return { slot, release: () => release(dir, owner) };
-      } catch {}
-    }
-  } catch {} finally { release(temp, owner); }
   return null;
 }
 

@@ -1,6 +1,6 @@
 ---
 name: heads-up
-description: Use notify_user to speak an alert when the user needs to act, a long task finishes or fails, or work starts that they can step away from.
+description: Use notify_user for spoken alerts when the user needs to act or long work starts, finishes or fails. Also use when the user asks about Heads-up settings.
 ---
 
 # Heads-up voice alerts
@@ -26,4 +26,4 @@ Keep code, paths, links, IDs, personal names and secrets out of the spoken field
 
 If the tool says the alert was skipped or used its built-in line, carry on without retrying.
 
-For settings changes, use [the config command](../../README.md#settings) first, and run `headsup config check` after any hand edit.
+For settings requests, follow [SETTINGS.md](SETTINGS.md).

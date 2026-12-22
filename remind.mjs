@@ -34,12 +34,17 @@ export async function remindDue(c, alert) {
 
 if (process.argv[1] === script && process.argv[2] === "--worker") {
   const lease = claimSlot(lock, 1);
-  if (lease) try {
+  if (lease) {
     const { alert, loadConfig } = await import("./core.mjs");
-    for (;;) {
-      const next = await remindDue(loadConfig(), alert);
-      if (next === null) break;
-      await sleep(Math.max(100, Math.min(1000, next - Date.now())));
-    }
-  } finally { lease.release(); }
+    let checked;
+    try {
+      for (;;) {
+        checked = Date.now();
+        const next = await remindDue(loadConfig(), alert);
+        if (next === null) break;
+        await sleep(Math.max(100, Math.min(1000, next - Date.now())));
+      }
+    } finally { lease.release(); }
+    if (loadConfig().remind.enabled && listWaiting({ reminders: true }).some((row) => Date.parse(row.t) >= checked)) startReminder();
+  }
 }

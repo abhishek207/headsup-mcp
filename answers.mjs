@@ -1,26 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { loadConfig, popupBlocked } from "./core.mjs";
 import { popupApproved, showCard } from "./popup.mjs";
-import { listWaiting } from "./requests.mjs";
+import { isWaiting } from "./requests.mjs";
 
 const display = (value) => String(value).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) =>
   `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-export async function answerRequest(row, input, c) {
+export async function answerRequest(row, input, c, agent) {
   if (!row || popupBlocked(c)) return null;
-  const agent = row.app === "t3" ? "claude-code" : row.app;
-  if (!["claude-code", "codex"].includes(agent) || (agent === "codex" && row.kind === "plan")) return null;
+  if (!["claude-code", "codex"].includes(agent)
+    || (agent === "codex" && (row.kind === "plan" || (row.kind === "text" && input.permission_mode === "plan")))) return null;
   const event = input.hook_event_name;
   const toolInput = input.tool_input;
   const question = row.kind === "question";
   const questions = question ? toolInput?.questions ?? [toolInput] : [null];
   if (!Array.isArray(questions) || !questions.length || questions.length > 10) return null;
   if (question && new Set(questions.map((q) => q?.question)).size !== questions.length) return null;
-  const complete = row.kind === "plan" ? toolInput?.plan : JSON.stringify(toolInput, null, 2);
+  const missingPlan = row.kind === "plan" && (typeof toolInput?.plan !== "string" || !toolInput.plan.trim());
+  const complete = missingPlan ? null : JSON.stringify(toolInput, null, 2);
   const detail = typeof complete === "string" ? display(complete) : "";
   const full = detail.length > 0 && detail.length <= 20_000;
   const accept = full && ["permission", "plan"].includes(row.kind) && popupApproved(c);
-  const waiting = () => listWaiting().some(({ id }) => id === row.id);
+  const waiting = () => isWaiting(row.id);
   const answers = [];
   const deadline = Date.now() + c.popup.seconds * 1000;
   let decision;
@@ -51,11 +52,12 @@ export async function answerRequest(row, input, c) {
     if (decision === "decline") break;
   }
   const latest = loadConfig();
-  if (!latest.popup.enabled || popupBlocked(latest) || !waiting()) return null;
+  if (!latest.popup.enabled || popupBlocked(latest)) return null;
   if (decision === "accept" && !popupApproved(latest)) return null;
+  if (!waiting()) return null;
   const user = "The user answered: ";
   const message = decision === "decline" ? "The user declined this." : user + answers.map(([label, text]) => question && answers.length > 1 ? `${label}: ${text}` : text).join("\n");
-  if (event === "Stop") return decision === "change" ? { decision: "block", reason: message } : null;
+  if (event === "Stop") return { decision: "block", reason: message };
   const hook = (output) => ({ hookSpecificOutput: { hookEventName: event, ...output } });
   if (event === "PermissionRequest") return hook({ decision: decision === "accept" ? { behavior: "allow" } : { behavior: "deny", message } });
   if (event !== "PreToolUse") return null;

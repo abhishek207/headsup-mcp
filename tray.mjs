@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { DATA, ROOT } from "./paths.mjs";
 import { mac, trayProgram, trayReady } from "./popup.mjs";
+import { atomicWrite } from "./storage.mjs";
 
 const label = "app.heads-up.tray." + createHash("sha256").update(DATA).digest("hex").slice(0, 12);
 const job = () => `gui/${process.getuid()}`;
@@ -34,9 +35,7 @@ export function setTray(on, login = false) {
   const running = trayRunning();
   const write = (file) => {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, body, { mode: 0o600, flag: "wx" });
-    try { renameSync(temp, file); } finally { rmSync(temp, { force: true }); }
+    atomicWrite(file, body);
   };
   if (!running) {
     write(plist);

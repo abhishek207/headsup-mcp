@@ -1,6 +1,6 @@
 // Settings schema, compatibility with older sessions and atomic file updates.
 import { randomUUID } from "node:crypto";
-import * as fs from "node:fs";
+import { readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, ROOT } from "./paths.mjs";
 import { installedModel, LOCAL_VOICES } from "./local.mjs";
@@ -8,9 +8,9 @@ import { MAC } from "./platform/common.mjs";
 import { SAY_LEVELS } from "./say.mjs";
 import { HEADPHONE_TUNINGS } from "./sound.mjs";
 import { cleanMessage, withoutKeys } from "./speech.mjs";
+import { atomicWrite, jsonText, withFileLock } from "./storage.mjs";
 import { VOICE_PROVIDERS } from "./tts.mjs";
 
-const { readFileSync, readdirSync, renameSync, writeFileSync } = fs;
 const VOICES = join(ROOT, "voices");
 export const FALLBACK_VOICE = "american-male";
 
@@ -271,19 +271,16 @@ function toFile(raw, c) {
       value = value.map((v) => ({ ...array(own(file, row[0])).find((old) => id(old) === id(v)), ...v }));
     }
     const wire = pathOf(row);
-    if (row[4]) put(file, wire, wire[0] === "alerts" && value === row[1] ? undefined : value);
+    if (row[4]) put(file, wire, value ?? "");
     put(file, path, value);
-  }
-  for (const [id, alert] of entries(file.alerts)) {
-    if (Object.hasOwn(STATUSES, id) && isObject(alert) && !Object.keys(alert).length) delete file.alerts[id];
   }
   const known = projectKeys(c);
   const projects = new Set([...Object.keys(file.projects ?? {}), ...known]);
   for (const name of projects) {
     const path = ["projects", name];
     if (!isObject(get(file, path)) && !known.has(name)) continue;
-    put(file, [...path, "say_name"], c.project_names.muted.includes(name) ? false : undefined);
-    put(file, [...path, "spoken_name"], own(c.project_names.aliases, name));
+    put(file, [...path, "say_name"], known.has(name) ? !c.project_names.muted.includes(name) : undefined);
+    put(file, [...path, "spoken_name"], known.has(name) ? own(c.project_names.aliases, name) ?? "" : undefined);
     if (!Object.keys(get(file, path)).length) put(file, path, undefined);
   }
   if (isObject(file.local)) delete file.local.model;
@@ -293,60 +290,9 @@ function toFile(raw, c) {
 export const CONFIG_PATH = join(DATA, "config.json");
 const GOOD = join(DATA, "config.last-good.json");
 const LOCK = join(DATA, "config.lock");
-const STALE_MS = 5000;
-const waitCell = new Int32Array(new SharedArrayBuffer(4));
 let problem = null;
 export const configProblem = () => problem;
 
-function lock(fn) {
-  const until = Date.now() + 1500;
-  const owner = join(LOCK, `${process.pid}-${randomUUID()}`);
-  for (;;) {
-    try {
-      fs.mkdirSync(LOCK);
-      try { writeFileSync(owner, ""); }
-      catch (e) { fs.rmdirSync(LOCK); throw e; }
-      break;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      try {
-        if (Date.now() - fs.statSync(LOCK).mtimeMs > STALE_MS) {
-          const [held] = readdirSync(LOCK);
-          let alive = false;
-          if (/^\d+-/.test(held ?? "")) {
-            try { process.kill(Number(held.split("-")[0]), 0); alive = true; }
-            catch (err) { alive = err.code !== "ESRCH"; }
-          }
-          if (!alive) {
-            if (held) fs.unlinkSync(join(LOCK, held));
-            fs.rmdirSync(LOCK);
-            continue;
-          }
-        }
-      } catch (err) {
-        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(err.code)) throw err;
-      }
-      if (Date.now() >= until) throw new Error("Settings are busy. Try again.");
-      Atomics.wait(waitCell, 0, 0, 15);
-    }
-  }
-  try { return fn(); }
-  finally {
-    fs.unlinkSync(owner);
-    fs.rmdirSync(LOCK);
-  }
-}
-
-function atomic(path, text) {
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
-    renameSync(tmp, path);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
-}
 function read(path) {
   try {
     const text = readFileSync(path, "utf8");
@@ -375,23 +321,22 @@ function current() {
   problem = { message: `${file.error ?? "Config is missing."} Using ${using}.`, using, kept };
   return { ...file, raw: good.raw ?? { enabled: false } };
 }
-const serialize = (file) => JSON.stringify(file, null, 2) + "\n";
 function backupText() {
   try { return readFileSync(GOOD, "utf8"); } catch { return undefined; }
 }
 function remember(text) {
-  try { atomic(GOOD, text); } catch { /* settings can still be read from a read-only folder */ }
+  try { atomicWrite(GOOD, text); } catch { /* settings can still be read from a read-only folder */ }
 }
 
 export function loadConfig() {
   let file = current();
   if (file.missing || (file.text !== undefined && file.text !== backupText())) {
     try {
-      lock(() => {
+      withFileLock(LOCK, () => {
         file = current();
         if (file.missing) {
-          file.text = serialize(toFile({}, normalize()));
-          atomic(CONFIG_PATH, file.text);
+          file.text = jsonText(toFile({}, normalize()));
+          atomicWrite(CONFIG_PATH, file.text);
         }
         if (file.text !== undefined && file.text !== backupText()) remember(file.text);
       });
@@ -402,26 +347,26 @@ export function loadConfig() {
 
 // The callback runs synchronously under the lock. It may edit or replace the config.
 export function updateConfig(fn) {
-  return lock(() => {
+  return withFileLock(LOCK, () => {
     const file = current();
     if (file.unreadable) throw new Error(file.error);
     const before = normalize(fromFile(file.raw));
-    const edited = fn(before) ?? before;
+    const edited = fn(before, { hasTheme: Object.hasOwn(file.raw, "theme") }) ?? before;
     if (!isObject(edited) || typeof edited.then === "function") throw new Error("Settings changes must return an object or edit the existing settings synchronously.");
     const after = normalize(edited);
-    const text = serialize(toFile(file.raw, after));
+    const text = jsonText(toFile(file.raw, after));
     let broken;
     if (file.error) {
       broken = join(DATA, `config.broken-${Date.now()}-${randomUUID()}.json`);
       renameSync(CONFIG_PATH, broken);
     }
-    try { atomic(CONFIG_PATH, text); }
+    try { atomicWrite(CONFIG_PATH, text); }
     catch (e) {
       if (broken) renameSync(broken, CONFIG_PATH);
       throw e;
     }
     remember(text);
-    if (broken) for (const name of archives().slice(3)) fs.rmSync(join(DATA, name), { force: true });
+    if (broken) for (const name of archives().slice(3)) rmSync(join(DATA, name), { force: true });
     problem = null;
     return after;
   });
@@ -440,6 +385,27 @@ export function saveConfig(c) {
     if (isObject(c.wording)) before.wording = c.wording;
     return before;
   });
+}
+
+// A page post contains only the fields it edits. Project patches use the file names.
+export function patchConfig(c, patch) {
+  function merge(before, edits) {
+    return { ...before, ...Object.fromEntries(entries(edits).map(([k, v]) => [
+      k, isObject(v) ? merge(own(before, k), v) : v,
+    ])) };
+  }
+  const next = fromFile(merge(c, patch));
+  if (own(patch.remind, "enabled") === undefined && typeof own(patch.hooks, "idle_reminder") === "boolean")
+    next.remind = { ...next.remind, enabled: patch.hooks.idle_reminder };
+  return next;
+}
+
+// Report only schema names. Group alerts so even the report's labels stay static.
+export function changedSettingNames(c, defaults = DEFAULTS) {
+  const grouped = ["muted_until", "locations", "statuses", "project_names.aliases", "project_names.muted", "wording", "custom_voices", "agent_instructions"];
+  const names = new Set(memoryRows.filter((row) => !equal(get(c, memoryPath(row)), get(defaults, memoryPath(row))))
+    .map((row) => memoryPath(row).join(".").replace(/^(statuses|wording)\..+$/, "$1")));
+  return [...[...names].filter((name) => !grouped.includes(name)), ...grouped.filter((name) => names.has(name))];
 }
 
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -494,6 +460,23 @@ function checkFile(file) {
     }
   }
   visit(file, []);
+  function compare(path, legacy, present, old, fallback) {
+    const value = get(file, path);
+    if (present && value !== undefined && !equal(value ?? fallback, old ?? fallback)) {
+      issues.push({ name: path.join("."), message: `Disagrees with ${legacy}. Edit ${path.join(".")} or use headsup config set.` });
+    }
+  }
+  for (const row of memoryRows.filter((r) => r[4])) {
+    const legacy = memoryPath(row);
+    compare(pathOf(row), row[4], isObject(own(file, legacy[0])), get(file, legacy), legacy[0] === "wording" ? "" : row[1]);
+  }
+  const oldProjects = file.project_names;
+  for (const [name] of entries(file.projects)) {
+    const prefix = ["projects", name];
+    compare([...prefix, "say_name"], "project_names.muted", isObject(oldProjects), !array(oldProjects?.muted).includes(name), true);
+    compare([...prefix, "spoken_name"], "project_names.aliases", isObject(oldProjects), own(oldProjects?.aliases, name), "");
+  }
+
   for (const device of Object.keys(HARD_CAP)) {
     const path = ["volume", device];
     const v = { ...DEFAULTS.volume[device], ...get(file, path) };
@@ -596,6 +579,7 @@ export function configCommand(args) {
     const all = [...rows, ...(projects.length ? projects : ["<name>"]).flatMap(projectRows)].map((r) => ({
       name: r[0], value: readValue(c, r), default: r[1], allowed: allowedText(r[2]), description: r[3],
     }));
+    if (cmd === "list") all.push({ ...all.find((row) => row.name === "remind.enabled"), name: "hooks.idle_reminder", description: "Older name for remind.enabled." });
     const settings = cmd === "list" ? all : all.filter((r) => !equal(r.value, r.default));
     return print({ path: CONFIG_PATH, settings }, [CONFIG_PATH, ...settings.map((r) => cmd === "list"
       ? `${r.name}: ${JSON.stringify(r.value)} (default ${JSON.stringify(r.default)}). ${r.allowed}. ${r.description}`

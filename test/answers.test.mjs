@@ -18,7 +18,7 @@ const keyFile = join(DATA, "mock-keychain");
 writeFileSync(join(DATA, "popup-test"), "");
 const env = (reply = {}) => ({
   ...process.env, HEADS_UP_DISABLED: "1", HEADS_UP_NO_KEYCHAIN: "0", CLAUDE_CONFIG_DIR: DATA,
-  CLAUDE_CODE_HOST_SESSION_ID: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1",
+  CLAUDE_CODE_HOST_SESSION_ID: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_CODE_ENTRYPOINT: reply.t3 ? "t3-code" : "cli", CLAUDE_CODE_SESSION_ATTENDED: "1",
   HEADS_UP_TEST_TRAY: fixture("popup-fake.cjs"), HEADS_UP_TEST_REPLY: JSON.stringify(reply),
 });
 const argv = (file, ...args) => ["--require", fixture("popup-preload.cjs"), root(file), ...args];
@@ -72,6 +72,8 @@ test("question choices and replies use the agent's own response shape", () => {
   assert.deepEqual(claude.updatedInput.answers, { "Which color?": "Blue" });
   assert.deepEqual(hook({ ...question, tool_name: "request_user_input.invoke" }, choice, "codex").hookSpecificOutput,
     { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The user answered: Blue" });
+  assert.equal(hook({ ...question, tool_name: "request_user_input.invoke" }, { ...choice, t3: true }, "codex").hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(cards().at(-1).app, "t3");
   assert.equal(hook(question, { decision: "change", text: "Teal" }).hookSpecificOutput.updatedInput.answers["Which color?"], "Teal");
   assert.equal(hook(question, { decision: "choose", choices: ["Purple"] }), null);
   const q = { ...question.tool_input.questions[0], multiSelect: true };
@@ -93,6 +95,7 @@ test("plans need their complete text, Codex plans never show, and Stop continues
     { decision: "block", reason: "The user answered: Yes, stage it." });
   assert.equal(hook({ ...stop, stop_hook_active: true }, { decision: "change", text: "Once is enough." }), null);
   assert.equal(cards().filter((c) => c.kind === "text").length, 1);
+  assert.deepEqual(hook(stop, { decision: "decline" }), { decision: "block", reason: "The user declined this." });
 });
 
 test("unconfirmed, oversized, malformed, second line, wrong id and crash cannot approve", () => {

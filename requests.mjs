@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { DATA } from "./paths.mjs";
+import { writeJson } from "./storage.mjs";
 
 const DIR = join(DATA, "requests");
 const SESSION = /^[\w-]{1,128}$/;
@@ -40,11 +41,9 @@ export function openRequest({ app, session, project = null, title = null, kind, 
     transcript: typeof transcript === "string" && isAbsolute(transcript) ? transcript : null, status: "waiting" };
   try {
     mkdirSync(DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(`${file}.tmp`, JSON.stringify(row), { mode: 0o600, flag: "wx" });
-    renameSync(`${file}.tmp`, file);
+    writeJson(file, row);
     return row;
   } catch {
-    remove(`${file}.tmp`);
     return null;
   }
 }
@@ -104,16 +103,23 @@ function advanced(row, since) {
   return false;
 }
 
+function waitingFile(file) {
+  try {
+    const row = JSON.parse(readFileSync(file, "utf8"));
+    const t = Date.parse(row?.t);
+    if (row?.v !== 1 || row.status !== "waiting" || !Number.isFinite(t)) return null;
+    if (Date.now() - t < TTL && !advanced(row, t)) return row;
+    retire(file);
+  } catch {}
+  return null;
+}
+
+export function isWaiting(id) {
+  return /^[\w-]{1,128}\.[0-9a-f-]{36}$/.test(id) && waitingFile(join(DIR, `${id}.json`))?.id === id;
+}
+
 export function listWaiting({ reminders = false } = {}) {
-  const waiting = [];
-  for (const file of files()) {
-    try {
-      const row = JSON.parse(readFileSync(join(DIR, file), "utf8"));
-      const t = Date.parse(row?.t);
-      if (row?.v !== 1 || row.status !== "waiting" || !Number.isFinite(t)) continue;
-      if (Date.now() - t >= TTL || advanced(row, t)) retire(join(DIR, file));
-      else if (!reminders || !statSync(join(DIR, `${file}.reminded`), { throwIfNoEntry: false })) waiting.push(row);
-    } catch {}
-  }
-  return waiting.sort((a, b) => b.t.localeCompare(a.t));
+  return files().map((file) => join(DIR, file))
+    .filter((file) => !reminders || !existsSync(`${file}.reminded`))
+    .map(waitingFile).filter(Boolean).sort((a, b) => b.t.localeCompare(a.t));
 }

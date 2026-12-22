@@ -4,11 +4,17 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 
 ## Unreleased
 
-- Use `headsup config` to inspect, edit and check settings. Broken files fall back to the last good settings, and simultaneous CLI changes stay intact.
+- On Mac, use a popup to answer a waiting Claude Code or Codex session. Installing Heads-up leaves popups and the menu bar icon off.
+- Heads-up can repeat an unanswered alert once. Existing reminder settings carry over.
+- After upgrading, Codex asks you to trust the changed Heads-up hooks again.
+
+- Use `headsup config` to inspect, edit and check settings. Broken files fall back to the last good settings. The settings page preserves changes made through the command and saves your theme.
+- Heads-up tracks sessions waiting for a permission decision or an answer until the session moves on.
+- Use Report a problem on the settings page to preview a diagnostic report before sharing it on GitHub.
 
 - Alerts say where they come from (thread, channel, project or folder), what you need to do, and why. Pick Short, Brief or Detailed on the settings page (`say.detail`), and whether the place is spoken (`say.place`).
 - Permission prompts and long turns say what is being asked, in the free local voice with live lines on.
-- Long lines in the local voice start much sooner: the first words play while the rest is recorded.
+- Long lines in the local voice start sooner: the first words play while the rest is recorded (3.4 s instead of 5.2 s to the first words on a test Mac).
 - Softer sound in earphones: less bass and less sharpness, with four strengths (`sound.headphones`). The chime is softer there too.
 - The volume cap on speakers is now a firm limit. A louder setting is turned down while the alert plays, then put back.
 - Fixed: a finished turn stayed silent when another session had spoken since it started.

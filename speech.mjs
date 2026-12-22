@@ -254,7 +254,7 @@ export function streamTiming(units, push, clock = realClock) {
 
     // The slower of two renders leaves more headroom when their rates diverge, and a
     // computer with more work than cores may slow down again partway.
-    const pace = 1.35 * Math.max(1, clock.load?.() ?? 1) * Math.max(latest, previous);
+    const pace = 1.35 * Math.min(1.25, Math.max(1, clock.load?.() ?? 1)) * Math.max(latest, previous);
     const audioPerChar = spokenSeconds / Math.max(1, spokenChars);
     let deadline = ahead;
     let needed = PLAYER_MARGIN_S;

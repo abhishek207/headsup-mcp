@@ -1,6 +1,6 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, HEADPHONE_TUNINGS, SAY_LEVELS, normalize } from "../core.mjs";
 import { PINNED } from "../local.mjs";
+import { ISSUE_URL, MAX_URL_LENGTH, isIssueUrl } from "../report.mjs";
 import { parseTestBody } from "../settings.mjs";
 
 const SETTINGS = fileURLToPath(new URL("../settings.mjs", import.meta.url));
@@ -270,5 +271,91 @@ test("settings page: new controls have radiogroup semantics, CSP compliance and 
   assert.match(html, /How much alerts say sets how much of them is spoken./);
   const repoUrl = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).repository.url.replace(/^git\+|\.git$/g, "");
   assert.ok(html.includes(`<a href="${repoUrl}" target="_blank" rel="noopener">Star on GitHub</a>`), "quiet footer link to repo");
+  assert.ok(html.includes('id="reportOpen">Report a problem</button>'), "quiet footer link opens report dialog");
+  assert.match(html, /id="reportDialog"[^>]*aria-labelledby="reportTitle"/);
+  assert.match(html, /id="configBanner"[^>]*role="status"/);
   assert.doesNotMatch(html, /api\.github\.com/, "no request to GitHub");
+  // Dark mode primary button ink contrasts cleanly against the violet-to-rose gradient.
+  const darkOnAccent = [...html.matchAll(/--on-accent:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1]);
+  assert.deepEqual(darkOnAccent, ["#FFFFFF", "#110F0E", "#110F0E"]);
+});
+
+test("settings API: POST /api/report/preview enforces origin/JSON checks, repo URL, length cap and privacy", async () => {
+  assert.equal((await post("/api/report/preview", {}, { origin: "https://evil.example" })).status, 403);
+  assert.equal((await http("POST", "/api/report/preview", { headers: { "content-type": "text/plain" }, body: "{}" })).status, 415);
+  assert.equal((await post("/api/report/preview", {}, { "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await post("/api/report/preview", { title: 42 })).status, 400);
+  assert.equal((await post("/api/report/preview", { details: [] })).status, 400);
+
+  const cur = JSON.parse((await http("GET", "/api/state")).body);
+  assert.equal(cur.config_problem, null);
+  await post("/api/config", {
+    ...cur.config,
+    locations: [{ name: "Secret Home Network", mac: "aa:bb:cc:dd:ee:ff" }],
+    project_names: { ...cur.config.project_names, aliases: { "secret-repo": "Secret Alias" } },
+    agent_instructions: "Never tell anyone about Project Zebra",
+  });
+  const r = await post("/api/report/preview", { title: "Silent alerts", summary: "Nothing played." });
+  assert.equal(r.status, 200);
+  const preview = JSON.parse(r.body);
+  assert.equal(preview.truncated, false);
+  assert.equal(isIssueUrl(preview.url), true);
+  assert.ok(preview.url.startsWith(ISSUE_URL + "?"));
+  assert.ok(preview.url.length <= MAX_URL_LENGTH);
+  for (const leak of ["Secret Home Network", "aa:bb:cc:dd:ee:ff", "secret-repo", "Secret Alias", "Project Zebra"]) {
+    assert.equal(preview.details.includes(leak), false, `preview leaked ${leak}`);
+  }
+  assert.match(preview.details, /Changed settings: .*locations.*project_names\.aliases.*agent_instructions/);
+
+  const over = await post("/api/report/preview", { title: "Very long", summary: "x".repeat(7000) });
+  assert.equal(over.status, 200);
+  const big = JSON.parse(over.body);
+  assert.equal(big.truncated, true);
+  assert.equal(isIssueUrl(big.url), true);
+  assert.ok(big.url.length <= MAX_URL_LENGTH);
+  assert.match(new URL(big.url).searchParams.get("body"), /paste/i);
+  assert.ok(big.body.includes("x".repeat(100)), "full body still returned for clipboard copy");
+
+  await post("/api/config", cur.config);
+});
+
+test("settings API: theme saves and an old browser theme cannot replace an explicit choice", async () => {
+  for (const theme of ["dark", "light", "auto", "neon"]) {
+    const r = await post("/api/config", { theme });
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.body).config.theme, theme === "neon" ? "auto" : theme);
+  }
+  const r = await post("/api/config", { themeIfMissing: "dark" });
+  assert.equal(JSON.parse(r.body).config.theme, "auto");
+});
+
+test("settings API: a page save preserves CLI changes made since the page loaded", async () => {
+  const starting = JSON.parse((await http("GET", "/api/state")).body).config;
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  const cooldown = starting.cooldown_seconds === 47 ? 48 : 47;
+  execFileSync(process.execPath, [cli, "config", "set", "cooldown_seconds", String(cooldown)]);
+  const target = starting.volume.speakers.target === 67 ? 68 : 67;
+  const r = await post("/api/config", { volume: { speakers: { target } } }, { "sec-fetch-site": "same-origin" });
+  assert.equal(r.status, 200);
+  const saved = JSON.parse(r.body).config;
+  assert.equal(saved.cooldown_seconds, cooldown);
+  assert.equal(saved.volume.speakers.target, target);
+  assert.equal(saved.volume.speakers.cap, starting.volume.speakers.cap);
+  await post("/api/config", { cooldown_seconds: starting.cooldown_seconds, volume: starting.volume });
+});
+
+test("settings API: the config banner gets recovery details and reports get only the category", async () => {
+  const config = join(DATA, "config.json");
+  const good = readFileSync(config, "utf8");
+  writeFileSync(config, '{"agent_instructions":"private broken contents",}');
+  try {
+    const state = JSON.parse((await http("GET", "/api/state")).body);
+    assert.equal(state.config_problem.using, "config.last-good.json");
+    assert.match(state.config_problem.message, /invalid JSON/);
+    const report = JSON.parse((await post("/api/report/preview", {})).body).details;
+    assert.match(report, /^Recent notes: config(?:,|$)/m);
+    assert.doesNotMatch(report, /private broken contents|config.last-good|invalid JSON/);
+  } finally { writeFileSync(config, good); }
+  const state = JSON.parse((await http("GET", "/api/state")).body);
+  assert.equal(state.config_problem, null);
 });

@@ -19,7 +19,8 @@ const DAY = 24 * 3600 * 1000;
 
 const entrypoint = process.env.CLAUDE_CODE_ENTRYPOINT ?? "unknown";
 const args = process.argv.slice(2);
-const app = entrypoint === "t3-code" ? "t3" : args.includes("claude-code") ? "claude-code" : args.includes("codex") ? "codex" : "other";
+const hookApp = args.includes("claude-code") ? "claude-code" : args.includes("codex") ? "codex" : "other";
+const app = entrypoint === "t3-code" ? "t3" : hookApp;
 
 // One line per hook decision, for troubleshooting. Trimmed when it passes ~200 KB.
 function log(msg) {
@@ -47,6 +48,7 @@ function storageError(e) {
 const event = input.hook_event_name;
 const playing = args.includes("--play");
 if (!playing && !["UserPromptSubmit", "Notification", "PermissionRequest", "PreToolUse", "Stop", "SessionEnd"].includes(event)) process.exit(0);
+if (event === "PreToolUse" && process.platform !== "darwin") process.exit(0);
 const requests = await import("./requests.mjs").catch(storageError);
 if (!requests) process.exit(0);
 const { closeRequest, openRequest } = requests;
@@ -68,7 +70,7 @@ if (event === "UserPromptSubmit") {
   log(`${tag} turn started`);
   process.exit(0);
 }
-const { alert, loadConfig, loadHistory, projectFor, sessionKey, sessionTitle } = await import("./core.mjs");
+const { alert, loadConfig, loadHistory, popupBlocked, projectFor, sessionKey, sessionTitle } = await import("./core.mjs");
 const { permissionWords, stopWords } = await import("./say.mjs");
 const { cleanMessage, voiceInfo } = await import("./speech.mjs");
 const cwd = typeof input.cwd === "string" ? input.cwd : null;
@@ -197,11 +199,11 @@ function notificationAlert({ notification_type: type, message = "" }) {
 }
 
 if (event === "PreToolUse") {
-  if (!popup || (!question && !plan)) process.exit(0);
+  if (!popup || (!question && !plan) || popupBlocked(c)) process.exit(0);
   const tool = toolName;
   const kind = plan ? "plan" : "question";
   const words = permissionWords(tool, input.tool_input);
-  if (kind === "plan" && app === "codex") process.exit(0);
+  if (kind === "plan" && hookApp === "codex") process.exit(0);
   const { trayReady } = await import("./popup.mjs");
   if (!trayReady()) process.exit(0);
   closeRequest(sessionId);
@@ -253,10 +255,12 @@ if (waiting && c.remind.enabled && process.env.HEADS_UP_DISABLED !== "1") {
   startReminder();
 }
 if (waiting && popup && (event !== "PermissionRequest" || waiting.kind === "permission")) {
-  const { answerRequest } = await import("./answers.mjs");
-  const answer = await answerRequest(waiting, input, c);
-  if (answer) {
-    closeRequest(waiting.id);
-    console.log(JSON.stringify(answer));
-  }
+  try {
+    const { answerRequest } = await import("./answers.mjs");
+    const answer = await answerRequest(waiting, input, c, hookApp);
+    if (answer) {
+      closeRequest(waiting.id);
+      console.log(JSON.stringify(answer));
+    }
+  } catch { log(`${tag} popup did not return an answer`); }
 }

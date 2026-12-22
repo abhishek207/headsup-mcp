@@ -93,16 +93,44 @@ test("MCP server: `headsup serve` (what the MCP registry's npx entry runs) is th
   assert.match(out[3].result.content[0].text, /^Not played: disabled by HEADS_UP_DISABLED=1/);
 });
 
+test("MCP server: bare `headsup` answers initialize and tools/list over pipes", () => {
+  const out = rpcVia(
+    [CLI],
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+  );
+  assert.deepEqual(Object.keys(out), ["1", "2"]);
+  assert.equal(out[1].jsonrpc, "2.0");
+  assert.equal(out[1].result.serverInfo.name, "heads-up");
+  assert.ok(out[2].result.tools.some((tool) => tool.name === "notify_user"));
+});
+
 test("Release: one version everywhere, and the registry entry matches the npm package", () => {
   const pkg = json("package.json");
   const reg = json("server.json");
   const init = rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })[1].result;
-  const versions = [json(".claude-plugin/plugin.json").version, json(".codex-plugin/plugin.json").version, init.serverInfo.version, reg.version, reg.packages[0].version];
+  const versions = [json(".claude-plugin/plugin.json").version, json(".codex-plugin/plugin.json").version, json("plugin.json").version, init.serverInfo.version, reg.version, reg.packages[0].version];
   assert.deepEqual(versions, versions.map(() => pkg.version));
   assert.equal(reg.name, pkg.mcpName); // the registry checks this field in the published package
   assert.equal(reg.packages[0].identifier, pkg.name);
   assert.deepEqual(reg.packages[0].packageArguments, [{ type: "positional", value: "serve" }]);
   assert.ok(reg.description.length <= 100);
+});
+
+test("Plugin manifests: portable installs keep the Codex hooks and the same Antigravity server", () => {
+  const codex = json(".codex-plugin/plugin.json");
+  const openai = json("plugin.json").extensions["com.openai"];
+  assert.equal(openai.hooks, codex.hooks);
+  assert.deepEqual(openai.interface, codex.interface);
+  const { type, ...server } = json("mcp.json").mcpServers["heads-up"];
+  assert.equal(type, "stdio");
+  assert.deepEqual(server, json("mcp_config.json").mcpServers["heads-up"]);
+  for (const manifest of [json(".claude-plugin/plugin.json"), codex, json("plugin.json")]) {
+    const skills = manifest.skills ?? "./skills/";
+    const skill = new URL(`../${skills}/heads-up/`, import.meta.url);
+    assert.match(readFileSync(new URL("SKILL.md", skill), "utf8"), /\[SETTINGS.md\]\(SETTINGS.md\)/);
+    assert.match(readFileSync(new URL("SETTINGS.md", skill), "utf8"), /headsup config/);
+  }
 });
 
 test("MCP server: bad JSON gets a parse error, not a crash", () => {
