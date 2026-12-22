@@ -251,19 +251,24 @@ export const PAUSE_MS = PAUSE_S * 1000;
 
 // One piece of a streamed line, at the same loudness as a finished clip: WAV, 16-bit mono
 // at 44.1 kHz (the format the player streams, see pcmOf).
-export const levelClip = (file, out) =>
-  ffmpeg(["-y", "-loglevel", "error", "-i", file, "-af", `aresample=44100,${LOCAL_FX}loudnorm=I=-16:TP=-1.5:LRA=11`, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out]);
+export function levelClip([file, tail], out, joined) {
+  const fx = `aresample=44100,${LOCAL_FX}loudnorm=I=-16:TP=-1.5:LRA=11`;
+  const wav = ["-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out];
+  const input = ["-y", "-loglevel", "error", "-i", file];
+  if (!tail) return ffmpeg([...input, "-af", fx, ...wav]);
+  // Trim the internal edges and crossfade before applying one loudness pass.
+  // Write the joined raw WAV for the finished clip in the same ffmpeg process.
+  const trim = "silenceremove=start_periods=1:start_threshold=-50dB";
+  const filter = `[0:a]areverse,${trim},areverse[a];[1:a]${trim}[b];[a][b]acrossfade=d=0.005,asplit[raw][speech];[speech]${fx}[leveled]`;
+  return ffmpeg([...input, "-i", tail, "-filter_complex", filter,
+    "-map", "[raw]", "-c:a", "pcm_s16le", joined, "-map", "[leveled]", ...wav]);
+}
 
 // Pieces of one recording back to back, as WAV (a streamed line's sentences).
-export function concatClips(files, out, { joinClauses = false } = {}) {
+export function concatClips(files, out) {
   const inputs = files.flatMap((f) => ["-i", f]);
-  const trim = "silenceremove=start_periods=1:start_threshold=-50dB";
-  const labels = files.map((_, i) => {
-    const edge = !joinClauses ? "" : i === 0 ? `,areverse,${trim},areverse` : `,${trim}`;
-    return `[${i}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono${edge}[a${i}]`;
-  }).join(";");
-  const combine = joinClauses ? "acrossfade=d=0.005" : `concat=n=${files.length}:v=0:a=1`;
-  const filter = `${labels};${files.map((_, i) => `[a${i}]`).join("")}${combine}[o]`;
+  const labels = files.map((_, i) => `[${i}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono[a${i}]`).join(";");
+  const filter = `${labels};${files.map((_, i) => `[a${i}]`).join("")}concat=n=${files.length}:v=0:a=1[o]`;
   return ffmpeg(["-y", "-loglevel", "error", ...inputs, "-filter_complex", filter, "-map", "[o]", "-c:a", "pcm_s16le", out]);
 }
 

@@ -217,8 +217,6 @@ export function streamPlan(o, { greetHit, leadHit } = {}) {
 const STREAM = join(DATA, "cache", "stream");
 const LEVEL_S = 0.15;
 const PLAYER_MARGIN_S = 0.35;
-const PAUSE_CHECK_S = 0.45;
-const MAX_EXTRA_PAUSE_MS = 500;
 const realClock = {
   now: () => performance.now() / 1000,
   after: (seconds, fn) => {
@@ -227,127 +225,88 @@ const realClock = {
   },
 };
 
-// All durations here are in seconds. Generated clauses update pace immediately, while only
-// complete sentences enter the player. The clock starts at the earliest possible playback.
+// Estimate each sentence's deadline from the audio already buffered and the
+// speech that will play before it. All times here are in seconds.
 export function streamTiming(units, push, clock = realClock) {
   const remaining = units.map(({ hit, parts }) => hit ? 0 : parts.reduce((n, text) => n + text.length, 0));
   const held = [];
-  const rates = [];
-  const generatedAt = [];
   let ready = 0;
-  let lastReady = 0;
   let ahead = 0;
-  let audioEnd = null;
   let spokenChars = 0;
   let spokenSeconds = 0;
+  let latest = null;
+  let previous = 0;
   let lastGenerated = 0;
-  let extraPause = MAX_EXTRA_PAUSE_MS;
+  let started = false;
   let cancelStart;
-  let cancelPause;
 
-  function prediction() {
-    const slow = Math.max(...rates);
-    const fast = Math.min(...rates);
-    return slow * (1.18 + (slow > 0 ? (slow - fast) / slow : 0));
+  function release() {
+    cancelStart?.();
+    started = true;
+    for (const value of held.splice(0)) push(value);
   }
 
   function maybeStart() {
     cancelStart?.();
-    if (audioEnd !== null || !held.length) return;
-    if (ready < units.length) {
-      if (!rates.length || (units[1]?.hit && ready < 2)) return;
-      const pace = prediction();
-      const spokenPace = spokenSeconds / Math.max(1, spokenChars);
-      const next = remaining.findIndex((chars) => chars > 0);
-      let deadline = ahead;
-      let needed = PLAYER_MARGIN_S;
-      let deficit = 0;
-      for (let i = ready; i < units.length; i++) {
-        needed += remaining[i] * pace + LEVEL_S * units[i].parts.length;
-        if (needed > deadline && (next < 0 || i < next)) return;
-        deficit = Math.max(deficit, needed - deadline);
-        deadline += units[i].text.length * spokenPace + units[i].pause / 1000;
-      }
-      if (deficit > 0) {
-        // The next render is already running. Credit some elapsed time while
-        // retaining a reserve for an unusually slow piece.
-        const next = remaining.findIndex((chars) => chars > 0);
-        const limit = remaining[next] * pace * 0.75;
-        if (deficit > limit) return;
-        const wait = deficit - (clock.now() - lastGenerated);
-        if (wait > 0.001) {
-          cancelStart = clock.after(wait, maybeStart);
-          return;
-        }
+    if (started || !held.length) return;
+    if (ready === units.length) return release();
+    if (latest === null || (units[1]?.hit && ready < 2)) return;
+
+    // The slower of two renders leaves more headroom when their rates diverge.
+    const pace = 1.18 * Math.max(latest, previous);
+    const audioPerChar = spokenSeconds / Math.max(1, spokenChars);
+    let deadline = ahead;
+    let needed = PLAYER_MARGIN_S;
+    let deficit = 0;
+    let credit = 0;
+    for (let i = ready; i < units.length; i++) {
+      const synth = remaining[i] * pace;
+      credit ||= synth * 0.75;
+      needed += synth + LEVEL_S;
+      deficit = Math.max(deficit, needed - deadline);
+      if (deficit > credit) return;
+      deadline += units[i].text.length * audioPerChar + units[i].pause / 1000;
+    }
+    // Credit elapsed time in the active render, with a quarter of its estimate
+    // held in reserve. The timer lets a cold opening start during that render.
+    if (deficit > 0) {
+      const wait = deficit - (clock.now() - lastGenerated);
+      if (wait > 0.001) {
+        cancelStart = clock.after(wait, maybeStart);
+        return;
       }
     }
     release();
   }
 
-  function watchBoundary() {
-    cancelPause?.();
-    if (!extraPause || audioEnd === null || ready === units.length) return;
-    cancelPause = clock.after(Math.max(0, audioEnd - clock.now() - PAUSE_CHECK_S), () => {
-      const timeLeft = audioEnd - clock.now();
-      const rendering = remaining[ready] > 0;
-      const level = LEVEL_S * units[ready].parts.length;
-      const elapsed = clock.now() - (rendering ? lastGenerated : Math.max(lastReady, generatedAt[ready] ?? 0));
-      const expected = rendering ? remaining[ready] * prediction() : level;
-      // An overdue render has no reliable finish estimate. Use the remaining allowance.
-      const shortfall = expected - elapsed + (rendering ? level : 0) + PLAYER_MARGIN_S - timeLeft;
-      const pause = elapsed >= expected ? extraPause : Math.min(extraPause, Math.max(0, Math.ceil(shortfall * 1000)));
-      if (pause > 0) {
-        push(pause);
-        audioEnd += pause / 1000;
-        extraPause -= pause;
-      }
-    });
-  }
-
-  function release() {
-    if (audioEnd === null) {
-      audioEnd = clock.now() + ahead;
-      for (const value of held.splice(0)) push(value);
-    }
-    watchBoundary();
-  }
-
   return {
     generated(i, text, seconds) {
+      if (started) return;
       remaining[i] -= text.length;
       lastGenerated = clock.now();
-      if (!remaining[i]) generatedAt[i] = lastGenerated;
       if (text.length >= 20) {
-        rates.push(seconds / text.length);
-        if (rates.length > 3) rates.shift();
+        previous = latest ?? 0;
+        latest = seconds / text.length;
       }
       maybeStart();
     },
     ready(value, seconds) {
-      const { text, pause } = units[ready];
-      if (ready > 0) {
+      const { text, pause } = units[ready++];
+      if (started) {
+        push(value);
+        if (pause) push(pause);
+        return;
+      }
+      if (ready > 1) {
         spokenChars += text.length;
         spokenSeconds += seconds;
       }
-      ready++;
-      lastReady = clock.now();
-      const values = pause ? [value, pause] : [value];
-      const duration = seconds + pause / 1000;
-      if (audioEnd === null) {
-        held.push(...values);
-        ahead += duration;
-        maybeStart();
-      } else {
-        audioEnd = Math.max(audioEnd, clock.now()) + duration;
-        for (const item of values) push(item);
-        watchBoundary();
-      }
+      held.push(value);
+      if (pause) held.push(pause);
+      ahead += seconds + pause / 1000;
+      maybeStart();
     },
-    finish() {
-      if (held.length) release();
-      cancelStart?.();
-      cancelPause?.();
-    },
+    finish: release,
   };
 }
 
@@ -381,9 +340,8 @@ export async function composeStream(voice, c, o, push) {
   const send = (i, files, key) => {
     chain = chain.then(async () => {
       const file = files.length === 1 ? files[0] : join(tmp, `clauses-${i}.wav`);
-      if (files.length > 1) await concatClips(files, file, { joinClauses: true });
       const leveled = join(tmp, `${i}.wav`);
-      await levelClip(file, leveled);
+      await levelClip(files, leveled, file);
       const pcm = pcmOf(readFileSync(leveled));
       if (!pcm) throw new Error("the local voice produced an invalid WAV");
       if (key) {

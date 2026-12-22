@@ -67,8 +67,8 @@ test("a cached opening permits an earlier pace sample without a playback split",
   assert.equal(streamPlan({ ...options, text: `${implicit} ${body}` })[1].text, implicit);
 });
 
-test("per-piece deadlines release the opening and extend a late sentence boundary once", () => {
-  const units = streamPlan({ ...options, text: `${options.text} The checkout button still needs another review.` }, { greetHit: true, leadHit: true });
+test("per-piece deadlines release a cold opening while the next sentence renders", () => {
+  const units = streamPlan(options);
   const queued = [];
   let now = 0;
   let timer;
@@ -79,26 +79,20 @@ test("per-piece deadlines release the opening and extend a late sentence boundar
       return () => { timer = null; };
     },
   });
+  timing.generated(0, options.greet, options.greet.length * 0.023);
   timing.ready("hello", 0.5);
+  now = 1;
+  timing.generated(1, lead, lead.length * 0.023);
   timing.ready("place", 1.2);
   assert.deepEqual(queued, []);
-  const [first, second] = units[2].parts;
-  now = 1;
-  timing.generated(2, first, 0.65);
-  assert.deepEqual(queued, ["hello", 600, "place"]);
-  assert.ok(timer.at < 3.3, "the pause is offered before the place audio runs out");
+  assert.ok(timer.at > now && timer.at < now + body.length * 0.023);
   now = timer.at;
   timer.fn();
-  assert.deepEqual(queued, ["hello", 600, "place", 500]);
-  now = 4;
-  timing.generated(2, second, 3);
-  assert.equal(queued.at(-1), 500, "clauses are never pushed separately");
+  assert.deepEqual(queued, ["hello", 600, "place"]);
+  timing.generated(2, body, body.length * 0.023);
   timing.ready("body", 2);
-  assert.equal(timer, null, "the extension budget is exhausted");
-  timing.generated(3, units[3].text, 0.5);
-  timing.ready("end", 1);
   timing.finish();
-  assert.deepEqual(queued, ["hello", 600, "place", 500, "body", "end"]);
+  assert.deepEqual(queued, ["hello", 600, "place", "body"]);
 });
 
 test("different local alerts reuse the same lead and stream joined clauses as one WAV", { skip }, async (t) => {
