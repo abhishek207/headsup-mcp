@@ -31,13 +31,13 @@ let server, base;
 before(async () => {
   mkdirSync(join(FIX, "e", "package"), { recursive: true });
   writeFileSync(join(FIX, "e", "package", "sherpa-onnx.node"), "not really an addon");
-  execFileSync("tar", ["-czf", join(FIX, "engine.tgz"), "-C", join(FIX, "e"), "package"]);
+  execFileSync(local.TAR, ["-czf", join(FIX, "engine.tgz"), "-C", join(FIX, "e"), "package"]);
   // One archive per model, each with that model's file name.
   for (const [id, m] of Object.entries(local.MODELS)) {
     const dir = join(FIX, `m-${id}`, "kokoro-test");
     mkdirSync(join(dir, "dict"), { recursive: true });
     for (const f of [m.file, "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt", "dict/jieba.dict"]) writeFileSync(join(dir, f), `${id} ${f}`);
-    execFileSync("tar", ["-cjf", join(FIX, `model-${id}.tar.bz2`), "-C", join(FIX, `m-${id}`), "kokoro-test"]);
+    execFileSync(local.TAR, ["-cjf", join(FIX, `model-${id}.tar.bz2`), "-C", join(FIX, `m-${id}`), "kokoro-test"]);
   }
   server = createServer((req, res) => {
     const file = join(FIX, req.url.slice(1));
@@ -141,7 +141,7 @@ test("local voices: only Kokoro's listed voices can be added", () => {
 test("local voice not downloaded: the built-in voice plays, with a reason", async () => {
   const c = normalize({ ...optedIn, custom_voices: [{ provider: "local", provider_id: "af_heart", fallback: "british-female" }], voice: "local-af_heart" });
   const p = await prepare("local-af_heart", "review", { message: "Two tables need your review." }, c);
-  assert.match(p.file, /voices\/british-female\/review\.mp3$/);
+  assert.match(p.file, /voices[\\/]british-female[\\/]review\.mp3$/);
   assert.equal(p.live, false);
   assert.equal(p.note, "the local voice isn't downloaded");
 });
