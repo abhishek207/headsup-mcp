@@ -65,6 +65,7 @@
     "hook.mjs",
     "local.mjs",
     "paths.mjs",
+    "requests.mjs",
     "say.mjs",
     "server.mjs",
     "settings.mjs",
