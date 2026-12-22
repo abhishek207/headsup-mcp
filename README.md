@@ -1,6 +1,6 @@
-# Heads-up: voice alerts for Claude Code and Codex
+# Heads-up: spoken notifications for Claude Code and Codex
 
-Heads-up makes your computer say out loud when Claude Code or Codex finishes, gets stuck or needs your approval, so you can leave the keyboard and come back at the right moment. It's free and open source, works on Mac, Linux and Windows, and needs no account or API key.
+Heads-up turns Claude Code notifications into spoken messages and does the same for Codex. Your computer tells you when your agent finishes, gets stuck or needs your approval, so you can step away and come back at the right moment. It's free and open source, works on Mac, Linux and Windows, and needs no account or API key.
 
 <!-- Demo video goes here. -->
 
@@ -12,7 +12,9 @@ In Claude Code, one step:
 /plugin install heads-up --marketplace abhishek207/headsup-mcp
 ```
 
-Or from a terminal, which also builds the helper your system needs and adds the `headsup` command:
+Or install the plugin from a terminal with `npx plugins add abhishek207/headsup-mcp`. Use `npx headsup-mcp install` to also build the helper where needed, add the `headsup` command and set the Claude Code allow rule.
+
+For that setup, run:
 
 ```bash
 npx headsup-mcp install      # add --dry-run to see the changes first
@@ -199,17 +201,21 @@ With a key, Claude's lines are sent to your provider to be spoken, so Claude is 
 
 ## Questions
 
-### How do I make Claude Code speak when it finishes?
+### How do I get a sound or voice notification when Claude Code is done?
 
 Install the Heads-up plugin and restart Claude Code. The plugin gives Claude the `notify_user` tool and a skill that tells it when to speak. A hook also announces the end of long turns in interactive sessions, even if Claude forgets to call the tool. The default threshold is two minutes.
 
-### How do I get told when Claude Code needs permission?
+### How do I get notified when Claude Code needs permission or input?
 
-Install the plugin and leave permission alerts on in Heads-up settings. In an interactive Claude Code session, the permission hook plays a short line when Claude asks you to approve something. It still respects quiet hours and the other settings that control when Heads-up can speak.
+Install the plugin and leave permission alerts on in Heads-up settings. In an interactive Claude Code session, the notification hook can speak when Claude asks for approval or needs input. Claude can also use the `notify_user` tool when it needs an answer. Alerts still respect quiet hours and your other settings.
 
-### Does it work with Codex?
+### Does it work as Codex notifications too?
 
 Yes. The terminal installer adds the Heads-up plugin if Codex is installed. Open `/hooks` in Codex and trust the plugin's hooks again after each Heads-up update. The hooks can announce approval requests and the end of long turns. You can also add just the MCP server to Codex.
+
+### Do I need to write a Claude Code notification hook myself?
+
+No. The Heads-up plugin ships three Claude Code hooks. `UserPromptSubmit` marks the start of a turn, `Notification` handles prompts for permission or input, and `Stop` checks how long the turn ran so it can announce the end of a long turn. The hooks run automatically in interactive sessions.
 
 ### Does it work on Windows and Linux?
 

@@ -2,7 +2,7 @@
   "name": "heads-up",
   "displayName": "Heads-up",
   "version": "1.7.1",
-  "description": "Spoken voice alerts on your Mac, Linux or Windows PC when your coding agent finishes a task or needs you.",
+  "description": "Spoken notifications on your Mac, Linux or Windows PC when your coding agent finishes a task or needs you.",
   "author": {
     "name": "Brand Bakery",
     "url": "https://brandbakery.tech"
@@ -24,7 +24,9 @@
     "text-to-speech",
     "voice-notifications",
     "agent-notifications",
-    "offline"
+    "offline",
+    "claude-code-notifications",
+    "codex-notifications"
   ],
   "mcpServers": {
     "heads-up": {

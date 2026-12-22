@@ -5,15 +5,15 @@
     "url": "https://brandbakery.tech"
   },
   "metadata": {
-    "description": "Heads-up: spoken voice alerts on your Mac, Linux or Windows PC for Claude Code and Codex."
+    "description": "Heads-up: spoken notifications on your Mac, Linux or Windows PC for Claude Code and Codex."
   },
   "plugins": [
     {
       "name": "heads-up",
       "source": "./",
-      "description": "Spoken voice alerts on your Mac, Linux or Windows PC when your coding agent finishes a task or needs you.",
+      "description": "Spoken notifications on your Mac, Linux or Windows PC when your coding agent finishes a task or needs you.",
       "category": "productivity",
-      "tags": ["mcp-server", "claude-code-plugin", "claude-code-hooks", "codex-cli", "text-to-speech", "voice-notifications", "agent-notifications", "offline"]
+      "tags": ["mcp-server", "claude-code-plugin", "claude-code-hooks", "codex-cli", "text-to-speech", "voice-notifications", "agent-notifications", "offline", "claude-code-notifications", "codex-notifications"]
     }
   ]
 }
