@@ -4,9 +4,14 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 
 ## Unreleased
 
-- Spoken alerts use Short, Brief or Detailed to say where the work is, what the user needs to do, why and any useful background.
-- The free local voice can describe permission prompts and summarize long turns when live speech is on.
-- `headsup say` uses the session title and current project. Alert history records the chosen level and the line prepared for playback.
+- Alerts say where they come from (thread, channel, project or folder), what you need to do, and why. Pick Short, Brief or Detailed on the settings page (`say.detail`), and whether the place is spoken (`say.place`).
+- Permission prompts and long turns say what is being asked, in the free local voice with live lines on.
+- Long lines in the local voice start much sooner: the first words play while the rest is recorded.
+- Softer sound in earphones: less bass and less sharpness, with four strengths (`sound.headphones`). The chime is softer there too.
+- The volume cap on speakers is now a firm limit. A louder setting is turned down while the alert plays, then put back.
+- Fixed: a finished turn stayed silent when another session had spoken since it started.
+- Fixed: a `wording` entry named like a built-in object property stopped the settings file from loading.
+- `headsup say` names the current thread and project.
 
 ## 1.7.1 (2026-12-22)
 

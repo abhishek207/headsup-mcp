@@ -174,7 +174,7 @@ export function normalize(c = {}) {
     },
     wording: Object.fromEntries(
       Object.entries(c.wording ?? {})
-        .filter(([id]) => id in STATUSES)
+        .filter(([id]) => Object.hasOwn(STATUSES, id))
         .map(([id, t]) => [id, cleanMessage(t, LIMITS.wording_chars)])
         .filter(([id, t]) => t && t !== TEMPLATES.find((x) => x.id === id).text),
     ),
@@ -636,6 +636,9 @@ const tidyTitle = (t) => {
   const s = typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   return s && !GENERIC_TITLE.test(s) ? s : null;
 };
+// The session an alert comes from, so the Stop hook can tell its own alerts from other sessions'.
+export const sessionKey = (env = process.env) => env.CLAUDE_CODE_HOST_SESSION_ID || env.CLAUDE_CODE_SESSION_ID || null;
+
 export function sessionTitle(env = process.env, sessionId = env.CLAUDE_CODE_SESSION_ID, home = homedir()) {
   const id = /^[\w-]{8,80}$/;
   try {
@@ -711,7 +714,7 @@ export const isProjectName = (name) => Boolean(name) && !GENERIC_DIRS.test(name)
 
 // How a project's name is spoken: the user's alias, else "brand-bakery-hub" -> "Brand Bakery Hub".
 export function spokenName(project, c = loadConfig()) {
-  if (c.project_names.aliases[project]) return c.project_names.aliases[project];
+  if (Object.hasOwn(c.project_names.aliases, project)) return c.project_names.aliases[project];
   return project
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .split(/[-_.\s]+/)

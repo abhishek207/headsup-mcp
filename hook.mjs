@@ -13,7 +13,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSyn
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { DATA, alert, loadConfig, loadHistory, projectFor, sessionTitle } from "./core.mjs";
+import { DATA, alert, loadConfig, loadHistory, projectFor, sessionKey, sessionTitle } from "./core.mjs";
 import { permissionWords, stopWords } from "./say.mjs";
 import { voiceInfo } from "./speech.mjs";
 
@@ -151,6 +151,10 @@ function play(id, parts, pendingSession) {
   child.unref();
 }
 
+// Whether a logged alert came from this session. Agents that don't say which session they are
+// (Codex) are matched by project.
+const sameSession = (h) => (h.session ? [sessionKey(), sessionId].includes(h.session) : (h.project ?? null) === projectFor(input.cwd));
+
 // Which alert a Notification maps to, or null. Falls back to the message text
 // for Claude Code versions that don't send notification_type.
 function notificationAlert({ notification_type: type, message = "" }) {
@@ -187,7 +191,7 @@ if (event === "UserPromptSubmit") {
   if (!c.hooks.long_turn) log(`${tag} long-turn alerts off`);
   else if (secs === null) log(`${tag} no turn start recorded`);
   else if (secs < c.hooks.long_turn_seconds) log(`${tag} turn ${secs}s, under ${c.hooks.long_turn_seconds}s`);
-  else if (loadHistory().some((h) => h.source === "claude" && Date.parse(h.t) >= Date.parse(start))) {
+  else if (loadHistory().some((h) => h.source === "claude" && Date.parse(h.t) >= Date.parse(start) && sameSession(h))) {
     // Claude already called notify_user this turn and chose the alert; don't double up.
     log(`${tag} turn ${secs}s, Claude already alerted`);
   } else {

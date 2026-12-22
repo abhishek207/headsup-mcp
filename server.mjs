@@ -10,7 +10,7 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { ROOT, STATUSES, TEMPLATES, agentInstructions, alert, detectorProblems, loadConfig, projectFor, sessionTitle, textFor } from "./core.mjs";
+import { ROOT, STATUSES, TEMPLATES, agentInstructions, alert, detectorProblems, loadConfig, projectFor, sessionKey, sessionTitle, textFor } from "./core.mjs";
 
 const config = loadConfig();
 const PREPARE_WAIT_MS = 15_000; // how long the tool waits for a live line to be recorded
@@ -146,7 +146,7 @@ async function callTool(args) {
   const { status, repeat, volume, folder, where, need, why, more, message } = args ?? {};
   const w = runAlert(status, {
     repeat: Number(repeat) || 1, volume, project: projectFor(workDir(folder)), title: sessionTitle(),
-    where, need, why, more, message,
+    where, need, why, more, message, meta: sessionKey() ? { session: sessionKey() } : {},
   });
   const r = (await w.first) ?? { ok: false, error: "the alert stopped before it started" };
   if (!r.ok) return { isError: true, content: [{ type: "text", text: r.error }] };

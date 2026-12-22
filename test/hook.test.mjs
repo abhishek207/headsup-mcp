@@ -179,3 +179,25 @@ test("hook: malformed payloads stay quiet or use the stock line", async () => {
   assert.equal(r.status, 0);
   assert.equal((await nextAlert(before)).message, undefined);
 });
+
+test("hook: a finished turn still alerts when only another session has called notify_user", async () => {
+  const log = (entry) => writeFileSync(join(DATA, "state.json"), JSON.stringify({ history: [{ t: new Date().toISOString(), status: "review", source: "claude", result: "played", ...entry }] }));
+  const stop = { hook_event_name: "Stop", last_assistant_message: "All done." };
+  const env = { CLAUDE_CODE_HOST_SESSION_ID: "", CLAUDE_CODE_SESSION_ID: "" };
+
+  log({ session: "another-session", project: "kosh" });
+  startTurn(600);
+  hook(stop, env);
+  assert.equal((await nextAlert(1)).source, "hook:Stop");
+
+  log({ session: "test-session" });
+  startTurn(600);
+  hook(stop, env);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(historyLength(), 1, "its own alert isn't doubled");
+
+  log({ project: "kosh" }); // an agent that doesn't say its session, in another project
+  startTurn(600);
+  hook(stop, env);
+  assert.equal((await nextAlert(1)).source, "hook:Stop");
+});

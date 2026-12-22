@@ -243,3 +243,9 @@ test("agent instructions: plain text, capped, no control characters or keys, and
   const note = core.agentInstructions(normalize({ agent_instructions: "Keep every line under 15 words." }));
   assert.match(note, /theirs win:\nKeep every line under 15 words\.$/);
 });
+
+test("config: names that every object inherits are ignored, not crashed on", () => {
+  const c = normalize({ wording: { constructor: "x", toString: "y", review: "Please look." }, project_names: { enabled: true } });
+  assert.deepEqual(c.wording, { review: "Please look." });
+  assert.equal(spokenName("constructor", c), "Constructor");
+});
