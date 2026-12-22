@@ -6,7 +6,7 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 
 - Alerts say where they come from (thread, channel, project or folder), what you need to do, and why. Pick Short, Brief or Detailed on the settings page (`say.detail`), and whether the place is spoken (`say.place`).
 - Permission prompts and long turns say what is being asked, in the free local voice with live lines on.
-- Long lines in the local voice start much sooner: the first words play while the rest is recorded.
+- Long lines in the local voice start sooner: the first words play while the rest is recorded (3.4 s instead of 5.2 s to the first words on a test Mac).
 - Softer sound in earphones: less bass and less sharpness, with four strengths (`sound.headphones`). The chime is softer there too.
 - The volume cap on speakers is now a firm limit. A louder setting is turned down while the alert plays, then put back.
 - Fixed: a finished turn stayed silent when another session had spoken since it started.
