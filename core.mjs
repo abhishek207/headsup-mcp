@@ -31,6 +31,8 @@ export const STATUSES = Object.fromEntries(templates.map((t) => [t.id, `${greeti
 
 // Ceilings no config value can exceed (ear safety, AirPods especially).
 export const HARD_CAP = { speakers: 90, headphones: 50 };
+export const SAY_LEVELS = ["short", "brief", "detailed"];
+export const HEADPHONE_TUNINGS = ["off", "light", "soft", "softest"];
 
 export const DEFAULTS = {
   enabled: true,
@@ -67,6 +69,8 @@ export const DEFAULTS = {
   // The local voice: speaking speed (1 = normal), and the longest line Claude may say with it.
   // It's free, so the limit is only a guard against runaway text; live.max_chars is for paid voices.
   local: { speed: 1, max_chars: 1000 },
+  say: { detail: "brief", place: true },
+  sound: { headphones: "soft" },
   // The user's own words on how agents should use the alerts (when to call, what to say).
   // The MCP server hands them to every agent at session start; no agent files are written.
   agent_instructions: "",
@@ -179,6 +183,13 @@ export function normalize(c = {}) {
       // 0.7 to 1.5 in steps of 0.05
       speed: Number.isFinite(c.local?.speed) ? Math.min(1.5, Math.max(0.7, Math.round(c.local.speed * 20) / 20)) : d.local.speed,
       max_chars: clamp(c.local?.max_chars, 40, 2000, d.local.max_chars),
+    },
+    say: {
+      detail: SAY_LEVELS.includes(c.say?.detail) ? c.say.detail : d.say.detail,
+      place: c.say?.place !== false,
+    },
+    sound: {
+      headphones: HEADPHONE_TUNINGS.includes(c.sound?.headphones) ? c.sound.headphones : d.sound.headphones,
     },
     agent_instructions: cleanInstructions(c.agent_instructions),
   };

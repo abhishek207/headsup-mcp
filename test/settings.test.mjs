@@ -2,13 +2,15 @@ import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULTS, HEADPHONE_TUNINGS, SAY_LEVELS, normalize } from "../core.mjs";
 import { PINNED } from "../local.mjs";
+import { parseTestBody } from "../settings.mjs";
 
 const SETTINGS = fileURLToPath(new URL("../settings.mjs", import.meta.url));
 let port, child;
@@ -38,7 +40,14 @@ const post = (path, body, headers = {}) => http("POST", path, { headers: { "cont
 // Its own settings server on a spare port, in the test DATA folder; nothing plays, no keys.
 before(async () => {
   port = await freePort();
-  child = spawn(process.execPath, [SETTINGS], { env: { ...process.env, HEADS_UP_HOME: DATA, HEADS_UP_PORT: String(port), HEADS_UP_DISABLED: "1" }, stdio: "ignore" });
+  const fakeBin = join(DATA, "fake-bin");
+  mkdirSync(fakeBin, { recursive: true });
+  for (const bin of ["afplay", "pw-play", "paplay", "ffplay", "mpg123"]) {
+    writeFileSync(join(fakeBin, bin), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(fakeBin, bin), 0o755);
+  }
+  const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, HEADS_UP_HOME: DATA, HEADS_UP_PORT: String(port), HEADS_UP_DISABLED: "1" };
+  child = spawn(process.execPath, [SETTINGS], { env, stdio: "ignore" });
   for (let i = 0; i < 50; i++) {
     try {
       if ((await http("GET", "/api/ping")).status === 200) return;
@@ -146,4 +155,117 @@ test("settings API: Stop answers whether anything was playing, and cross-site St
   assert.deepEqual(JSON.parse((await http("GET", "/api/playing")).body), { playing: false });
   assert.deepEqual(JSON.parse((await post("/api/stop", {})).body), { stopped: false });
   assert.equal((await post("/api/stop", {}, { origin: "https://evil.example" })).status, 403);
+});
+
+test("config contract: say and sound defaults, exports, validation and persistence", async () => {
+  assert.deepEqual(SAY_LEVELS, ["short", "brief", "detailed"]);
+  assert.deepEqual(HEADPHONE_TUNINGS, ["off", "light", "soft", "softest"]);
+  assert.deepEqual(DEFAULTS.say, { detail: "brief", place: true });
+  assert.deepEqual(DEFAULTS.sound, { headphones: "soft" });
+
+  assert.deepEqual(normalize({}).say, { detail: "brief", place: true });
+  assert.deepEqual(normalize({}).sound, { headphones: "soft" });
+  assert.deepEqual(normalize({ say: { detail: "short", place: false }, sound: { headphones: "softest" } }).say, { detail: "short", place: false });
+  assert.deepEqual(normalize({ sound: { headphones: "off" } }).sound, { headphones: "off" });
+
+  for (const bad of ["verbose", "", "__proto__", "toString", 42, null]) {
+    assert.equal(normalize({ say: { detail: bad } }).say.detail, "brief", String(bad));
+    assert.equal(normalize({ sound: { headphones: bad } }).sound.headphones, "soft", String(bad));
+  }
+  assert.equal(normalize({ say: { place: "no" } }).say.place, true);
+
+  const state = JSON.parse((await http("GET", "/api/state")).body);
+  assert.deepEqual(state.config.say, { detail: "brief", place: true });
+  assert.deepEqual(state.config.sound, { headphones: "soft" });
+
+  const saved = JSON.parse((await post("/api/config", { ...state.config, say: { detail: "detailed", place: false }, sound: { headphones: "light" } })).body);
+  assert.deepEqual(saved.config.say, { detail: "detailed", place: false });
+  assert.deepEqual(saved.config.sound, { headphones: "light" });
+
+  const fallback = JSON.parse((await post("/api/config", { ...saved.config, say: { detail: "huge", place: true }, sound: { headphones: "loud" } })).body);
+  assert.deepEqual(fallback.config.say, { detail: "brief", place: true });
+  assert.deepEqual(fallback.config.sound, { headphones: "soft" });
+});
+
+test("parseTestBody: strict validation, string caps, and unknown fields ignored", () => {
+  const { status, opts } = parseTestBody({
+    status: "review",
+    detail: "detailed",
+    tune: "headphones",
+    where: "  " + "w".repeat(200),
+    need: "n".repeat(400),
+    why: "y".repeat(400),
+    more: "m".repeat(600),
+    project: "p".repeat(120),
+    message: "x".repeat(2500),
+    repeat: 3,
+    volume: 100,
+    force: false,
+    source: "attacker",
+    meta: { bad: true },
+    extra: "ignored",
+  });
+  assert.equal(status, "review");
+  assert.equal(opts.force, true);
+  assert.equal(opts.source, "settings test");
+  assert.equal(opts.detail, "detailed");
+  assert.equal(opts.tune, "headphones");
+  assert.equal(opts.where.length, 120);
+  assert.equal(opts.need.length, 240);
+  assert.equal(opts.why.length, 240);
+  assert.equal(opts.more.length, 400);
+  assert.equal(opts.project.length, 80);
+  assert.equal(opts.message.length, 2000);
+  assert.equal("repeat" in opts, false);
+  assert.equal("volume" in opts, false);
+  assert.equal("meta" in opts, false);
+  assert.equal("extra" in opts, false);
+
+  const nonStrings = parseTestBody({ status: "completed", where: 123, need: ["a"], why: {}, more: "   " });
+  assert.equal("where" in nonStrings.opts, false);
+  assert.equal("need" in nonStrings.opts, false);
+  assert.equal("why" in nonStrings.opts, false);
+  assert.equal("more" in nonStrings.opts, false);
+
+  for (const bad of ["huge", "", "__proto__", "toString", 1, {}]) {
+    assert.throws(() => parseTestBody({ status: "review", detail: bad }), { status: 400 });
+    assert.throws(() => parseTestBody({ status: "review", tune: bad }), { status: 400 });
+    assert.throws(() => parseTestBody({ status: bad }), { status: 400 });
+  }
+});
+
+test("settings API: POST /api/test validates detail, tune and message parts strictly", async () => {
+  const state = JSON.parse((await http("GET", "/api/state")).body);
+  await post("/api/config", { ...state.config, chime: false, volume: { ...state.config.volume, auto: false } });
+
+  for (const detail of SAY_LEVELS) {
+    const r = await post("/api/test", { status: "review", detail, where: "Kosh", need: "Need review.", why: "Two tests failed.", more: "Refund timed out.", extra: "ignored" });
+    assert.equal(r.status, 200, detail);
+    assert.equal(JSON.parse(r.body).played, true);
+  }
+  for (const tune of ["headphones", "speakers"]) {
+    const r = await post("/api/test", { status: "completed", tune, repeat: 3, volume: 100 });
+    assert.equal(r.status, 200, tune);
+    assert.equal(JSON.parse(r.body).played, true);
+  }
+  for (const bad of ["huge", "", "__proto__", "constructor", 1]) {
+    assert.equal((await post("/api/test", { status: "review", detail: bad })).status, 400, "detail=" + bad);
+    assert.equal((await post("/api/test", { status: "completed", tune: bad })).status, 400, "tune=" + bad);
+    assert.equal((await post("/api/test", { status: bad })).status, 400, "status=" + bad);
+  }
+  assert.equal((await post("/api/test", { status: "completed", tune: "headphones" }, { origin: "https://evil.example" })).status, 403);
+});
+
+test("settings page: new controls have radiogroup semantics, CSP compliance and updated labels", async () => {
+  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i, "no inline event handlers (CSP)");
+  assert.match(html, /id="sayDetailGroup"[^>]*role="radiogroup"/);
+  assert.match(html, /id="soundHeadphonesGroup"[^>]*role="radiogroup"/);
+  assert.match(html, /How much alerts say/);
+  assert.match(html, /Say where it's from/);
+  assert.match(html, /Sound in earphones/);
+  assert.match(html, /Hear earphones sound/);
+  assert.match(html, /Hear speaker sound/);
+  assert.match(html, /Speaker limit/);
+  assert.match(html, /Your own instructions win over the alert detail level\./);
 });

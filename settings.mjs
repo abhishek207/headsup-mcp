@@ -3,10 +3,11 @@
 // Started by `headsup settings`; shuts itself down after 30 idle minutes.
 
 import { createHash } from "node:crypto";
-import { createReadStream, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, saveConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
+import { fileURLToPath } from "node:url";
+import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, saveConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
 import { composed, usageSummary, voiceInfo } from "./speech.mjs";
 import { PROVIDERS, cachedSegment, checkKey, deleteKey, elevenUsage, keySource, providerVoices, saveKey, segKey, synth } from "./tts.mjs";
@@ -100,6 +101,40 @@ const keyFeaturesOff = (c) => ({ ...c, project_names: { ...c.project_names, enab
 const withKeyGate = (c) => (anyKey() ? c : keyFeaturesOff(c));
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+const TEST_TUNES = ["headphones", "speakers"];
+const TEST_PARTS = [
+  ["where", 120],
+  ["need", 240],
+  ["why", 240],
+  ["more", 400],
+];
+const capText = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) || null : null);
+
+export function parseTestBody(body) {
+  if (body.detail !== undefined && body.detail !== null && !SAY_LEVELS.includes(body.detail)) {
+    throw httpError(400, "unknown detail level");
+  }
+  if (body.tune !== undefined && body.tune !== null && !TEST_TUNES.includes(body.tune)) {
+    throw httpError(400, "unknown sound target");
+  }
+  const status = typeof body.status === "string" && TEMPLATES.some((t) => t.id === body.status) ? body.status : null;
+  if (!status) throw httpError(400, "unknown status");
+  const opts = {
+    force: true,
+    source: "settings test",
+    voice: typeof body.voice === "string" ? body.voice.slice(0, 80) : undefined,
+    project: capText(body.project, 80),
+    message: capText(body.message, 2000),
+  };
+  for (const [key, max] of TEST_PARTS) {
+    const value = capText(body[key], max);
+    if (value) opts[key] = value;
+  }
+  if (body.detail != null) opts.detail = body.detail;
+  if (body.tune != null) opts.tune = body.tune;
+  return { status, opts };
+}
 
 // A JSON object from the request body (100 KB at most).
 const readBody = (req) =>
@@ -201,14 +236,8 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/playing") return json(200, { playing: isPlaying() });
     if (req.method === "POST" && url.pathname === "/api/stop") return json(200, stopPlaying());
     if (req.method === "POST" && url.pathname === "/api/test") {
-      const { status, voice, project, message } = await readBody(req);
-      const r = alert(status, {
-        force: true,
-        source: "settings test",
-        voice,
-        project: typeof project === "string" ? project : null,
-        message: typeof message === "string" ? message : null,
-      });
+      const { status, opts } = parseTestBody(await readBody(req));
+      const r = alert(status, opts);
       if (!r.ok) return json(400, { error: r.error });
       // Wait for any recording, so the page can say what played and what it cost.
       const p = await r.prepared;
@@ -345,4 +374,11 @@ server.on("error", (e) => {
   if (e.code === "EADDRINUSE") process.exit(0); // already running
   throw e;
 });
-server.listen(PORT, "127.0.0.1", resetIdle);
+const isMain = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) server.listen(PORT, "127.0.0.1", resetIdle);
