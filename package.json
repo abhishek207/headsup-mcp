@@ -17,7 +17,15 @@
     "tts",
     "elevenlabs",
     "kokoro",
-    "local-tts"
+    "local-tts",
+    "mcp-server",
+    "claude-code-plugin",
+    "claude-code-hooks",
+    "codex-cli",
+    "text-to-speech",
+    "voice-notifications",
+    "agent-notifications",
+    "offline"
   ],
   "repository": {
     "type": "git",
@@ -75,6 +83,7 @@
     "templates.json",
     "voices.json",
     "README.md",
+    "llms-install.md",
     "LICENSE"
   ],
   "contributors": [

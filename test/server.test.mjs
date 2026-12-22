@@ -55,6 +55,18 @@ test("MCP server: `headsup serve` (what the MCP registry's npx entry runs) is th
   assert.match(out[3].result.content[0].text, /^Not played: disabled by HEADS_UP_DISABLED=1/);
 });
 
+test("MCP server: bare `headsup` answers initialize and tools/list over pipes", () => {
+  const out = rpcVia(
+    [CLI],
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+  );
+  assert.deepEqual(Object.keys(out), ["1", "2"]);
+  assert.equal(out[1].jsonrpc, "2.0");
+  assert.equal(out[1].result.serverInfo.name, "heads-up");
+  assert.ok(out[2].result.tools.some((tool) => tool.name === "notify_user"));
+});
+
 test("Release: one version everywhere, and the registry entry matches the npm package", () => {
   const pkg = json("package.json");
   const reg = json("server.json");
