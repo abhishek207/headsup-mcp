@@ -170,6 +170,10 @@ Voices powered by [ElevenLabs](https://elevenlabs.io) (elevenlabs.io) and [Sarva
 
 Lines you record with your own key are made under your own account and your provider's terms.
 
+## Changes
+
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
 ## Contributing
 
 Use it, fork it, change it. Outside pull requests aren't accepted and are closed automatically; bug reports are welcome as issues. See [CONTRIBUTING.md](CONTRIBUTING.md).
