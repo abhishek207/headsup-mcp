@@ -7,7 +7,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DATA, ROOT, claudeAppData } from "./paths.mjs";
@@ -264,12 +264,57 @@ export function currentLocation(c = loadConfig(), nets = currentNetworks()) {
 }
 
 export function loadHistory() {
-  return readJson(STATE, { history: [] }).history ?? [];
+  const history = readJson(STATE, null)?.history;
+  return Array.isArray(history) ? history : [];
+}
+
+const HISTORY_LOCK = `${STATE}.lock`;
+const historyWait = new Int32Array(new SharedArrayBuffer(4));
+
+function releaseHistory(dir, owner) {
+  if (owner) {
+    try { rmdirSync(join(dir, owner)); } catch { return; }
+  }
+  try { rmdirSync(dir); } catch {}
+}
+
+function updateHistory(change) {
+  const owner = `${process.pid}-${randomUUID()}`;
+  const mine = `${HISTORY_LOCK}.${owner}`;
+  const deadline = Date.now() + 150;
+  try {
+    mkdirSync(join(mine, owner), { recursive: true, mode: 0o700 });
+    while (Date.now() < deadline) {
+      try {
+        // A nonempty directory cannot replace another writer's nonempty lock.
+        renameSync(mine, HISTORY_LOCK);
+      } catch (e) {
+        if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(e.code)) return;
+        try {
+          if (Date.now() - statSync(HISTORY_LOCK).mtimeMs > 5000) {
+            const [held] = readdirSync(HISTORY_LOCK);
+            if (!held || !alive(Number(held.split("-")[0]))) releaseHistory(HISTORY_LOCK, held);
+          }
+        } catch {}
+        Atomics.wait(historyWait, 0, 0, 5);
+        continue;
+      }
+      try {
+        writeJson(STATE, { history: change(loadHistory()) });
+      } finally {
+        releaseHistory(HISTORY_LOCK, owner);
+      }
+      return;
+    }
+  } catch {
+    // History storage is best effort.
+  } finally {
+    releaseHistory(mine, owner);
+  }
 }
 
 function record(entry) {
-  const history = [{ t: new Date().toISOString(), ...entry }, ...loadHistory()].slice(0, 100);
-  writeJson(STATE, { history });
+  updateHistory((history) => [{ t: new Date().toISOString(), ...entry }, ...history].slice(0, 100));
 }
 
 function inQuietHours({ start, end }, now = new Date()) {
@@ -839,7 +884,7 @@ let queue = Promise.resolve();
 // The longest line Claude may say in a voice: the local voice's own limit, else the paid one.
 export const maxChars = (voice, c) => (voiceInfo(voice, c)?.provider === "local" ? c.local.max_chars : c.live.max_chars);
 
-export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
+export function alert(status, { repeat = 1, volume, force = false, source = "claude", app = "other", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
   if (!Object.hasOwn(STATUSES, status)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
   const c = loadConfig();
   const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
@@ -862,7 +907,8 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
   const reason = force ? null : blockedReason(status, c);
   // Record before synthesis so Stop can see that notify_user already alerted.
   const id = reason ? undefined : randomUUID();
-  record({ status, source, ...(project && { project }), ...(thread && { thread: title.trim() }), ...meta, detail: level, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
+  const row = { status, source, app, voice: useVoice, ...(project && { project }), ...(thread && { thread: title.trim() }), ...meta, detail: level };
+  record({ ...row, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
   if (reason) return { ok: true, played: false, reason };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
   const times = clamp(repeat, 1, 3, 1);
@@ -874,13 +920,14 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
     live: false,
     note: e.message,
   })).then((p) => {
-    const history = loadHistory();
-    const entry = history.find((h) => h.id === id);
-    if (entry) {
-      entry.message = p.line;
-      delete entry.id;
-      writeJson(STATE, { history });
-    }
+    updateHistory((history) => {
+      const entry = history.find((h) => h?.id === id);
+      if (entry) {
+        entry.message = p.line;
+        delete entry.id;
+      }
+      return history;
+    });
     return p;
   });
   const since = Date.now();
@@ -889,7 +936,7 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
       const p = await prepared;
       const bell = c.chime ? chime() : null;
       const stopped = await play(sequence(p, times, bell), c, vol, { since, force, tune });
-      if (stopped) record({ status, source, ...(project && { project }), result: "stopped", reason: stopped });
+      if (stopped) record({ status, source, app, voice: useVoice, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`));
   const greet = namedGreeting ? projectGreeting(project, c) : greeting;
