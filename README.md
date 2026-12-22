@@ -263,7 +263,7 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
-Use it, fork it, change it. Outside pull requests aren't accepted and are closed automatically; bug reports are welcome as issues. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Use it, fork it, change it. Pull requests from outside are turned off, so please send bugs and ideas as [GitHub issues](https://github.com/abhishek207/headsup-mcp/issues). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
