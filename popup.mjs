@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { DATA } from "./paths.mjs";
@@ -38,9 +39,11 @@ export function revokePopup() {
   if (mac() && process.env.HEADS_UP_NO_KEYCHAIN !== "1") secretDelete(service());
 }
 
-const controls = /[\p{Cc}\p{Cf}\p{Cs}]/gu;
+const controls = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 export function cleanCard(text, cap = Infinity, multiline = false) {
-  return typeof text === "string" ? text.replace(controls, (c) => multiline ? /[\n\t]/.test(c) ? c : JSON.stringify(c).slice(1, -1).replace(/^.$/u, () => `\\u{${c.codePointAt(0).toString(16)}}`) : " ").slice(0, cap).replace(/\p{Cs}/gu, "") : "";
+  if (typeof text !== "string") return "";
+  return text.replace(controls, (c) => !multiline ? " " : /[\n\t]/.test(c) ? c : `\\u{${c.codePointAt(0).toString(16)}}`)
+    .slice(0, cap).replace(/\p{Cs}/gu, "");
 }
 
 function parseCard(chunks, id) {
@@ -66,41 +69,33 @@ export async function showCard(card, waiting = () => true, deadline = Date.now()
   let unlock, slot = 0;
   for (; slot < 16; slot++) try { unlock = takeFileLock(join(DATA, `popup-slot-${slot}`), 0); break; } catch {}
   if (!unlock) return null;
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  const cancel = () => { abort(); setImmediate(() => process.exit(0)); };
+  let child, reply, timer, check;
   try {
-    return await new Promise((done) => {
-      const child = spawn(trayProgram, ["card"], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
-      const chunks = [];
-      let bytes = 0, closed = false, drain;
-      const finish = (answer) => {
-        if (closed) return;
-        closed = true;
-        clearTimeout(timeout);
-        clearTimeout(drain);
-        clearInterval(check);
-        for (const signal of ["SIGTERM", "SIGINT"]) process.off(signal, cancel);
-        child.stdin.end();
-        if (!answer && child.pid) try { process.kill(-child.pid, "SIGKILL"); } catch {}
-        done(answer);
-      };
-      const cancel = () => { finish(null); unlock(); setImmediate(() => process.exit(0)); };
-      const stillWaiting = () => { try { return waiting(); } catch { return false; } };
-      const timeout = setTimeout(() => finish(null), Math.min(card.seconds * 1000, Math.max(0, deadline - Date.now())));
-      const check = setInterval(() => { if (!stillWaiting()) finish(null); }, 250);
-      for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, cancel);
-      child.on("error", () => finish(null));
-      child.stdin.on("error", () => finish(null));
-      child.stdout.on("data", (chunk) => {
-        if ((bytes += chunk.length) > 32_000) finish(null);
-        else chunks.push(chunk);
-      });
-      child.on("exit", () => { drain = setTimeout(() => finish(null), 50); });
-      child.on("close", (code) => {
-        try { finish(code === 0 && stillWaiting() ? parseCard(chunks, card.id) : null); }
-        catch { finish(null); }
-      });
-      child.stdin.write(JSON.stringify({
-        v: 1, project: null, title: null, cwd: null, options: [], multi: false, ...card, slot,
-      }) + "\n");
-    });
-  } catch { return null; } finally { unlock(); }
+    child = spawn(trayProgram, ["card"], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
+    const chunks = [];
+    let bytes = 0;
+    for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, cancel);
+    timer = setTimeout(abort, Math.min(card.seconds * 1000, Math.max(0, deadline - Date.now())));
+    check = setInterval(() => { try { if (!waiting()) abort(); } catch { abort(); } }, 100);
+    child.once("exit", () => setTimeout(abort, 50).unref());
+    child.stdin.on("error", abort);
+    child.stdout.on("data", (chunk) => { if ((bytes += chunk.length) <= 32_000) chunks.push(chunk); else abort(); });
+    const closed = once(child, "close", { signal: ctrl.signal });
+    child.stdin.write(JSON.stringify({
+      v: 1, project: null, title: null, cwd: null, options: [], multi: false, ...card, slot,
+    }) + "\n");
+    const [code] = await closed;
+    if (code === 0 && waiting()) reply = parseCard(chunks, card.id);
+  } catch { return null; } finally {
+    clearTimeout(timer);
+    clearInterval(check);
+    for (const signal of ["SIGTERM", "SIGINT"]) process.off(signal, cancel);
+    child?.stdin.end();
+    if (!reply && child?.pid) try { process.kill(-child.pid, "SIGKILL"); } catch {}
+    unlock();
+  }
+  return reply ?? null;
 }

@@ -226,8 +226,7 @@ test("concurrent processes merge their changes and take over a stale lock", asyn
   const child = spawnSync(process.execPath, ["-e", ""]);
   mkdirSync(join(lock, `${child.pid}-dead`), { recursive: true });
   updateConfig((c) => { c.theme = "light"; });
-  writeFileSync(lock, "old lock");
-  utimesSync(lock, then, then);
+  writeFileSync(lock, "ownerless lock");
   assert.equal(json("set", "enabled", "true").code, 0);
   assert.equal(disk().theme, "light");
 });
@@ -268,6 +267,13 @@ test("config rejects unusable dates and text and shows harmless cleanup", () => 
   write({});
   assert.match(json("set", "muted_until", "6").error, /ISO 8601/);
   assert.match(json("set", "muted_until", "2001-01-01T10:00:00Z").error, /future/);
+  for (const [input, saved] of [
+    ["2099-01-15T18:00:00+0530", "2099-01-15T12:30:00.000Z"],
+    ["2099-01-15T18:00:00.123456Z", "2099-01-15T18:00:00.123Z"],
+    ["2099-01-15T18:00:00z", "2099-01-15T18:00:00.000Z"],
+    ["2099-01-15 18:00:00Z", "2099-01-15T18:00:00.000Z"],
+  ]) assert.equal(JSON.parse(cli("config", "set", "--json", "muted_until", input).stdout).value, saved);
+  assert.equal(JSON.parse(cli("config", "get", "--json", "theme").stdout).value, "auto");
   assert.match(json("set", "alerts.review.words", "!!!").error, /speakable text/);
   assert.match(json("set", "projects.app.spoken_name", "🚀").error, /speakable text/);
   assert.equal(json("set", "projects.app.spoken_name", "App/2").value, "App2");
@@ -288,7 +294,8 @@ test("config rejects malformed alias maps and project names over the limit", () 
 });
 
 test("config follows a working symlink and refuses a dangling one", (t) => {
-  const source = join(DATA, "linked-settings.json");
+  const folder = join(DATA, "linked"), source = join(folder, "settings.json");
+  mkdirSync(folder);
   rmSync(CONFIG_PATH);
   try { symlinkSync(source, CONFIG_PATH, "file"); }
   catch (e) {
@@ -301,9 +308,23 @@ test("config follows a working symlink and refuses a dangling one", (t) => {
     assert.match(configProblem().message, /could not be read/);
     assert.equal(json("set", "theme", "dark").code, 1);
     writeFileSync(source, "{");
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const earlier = readdirSync(DATA).filter((n) => n.startsWith("config.broken-"));
+      chmodSync(folder, 0o500);
+      try { assert.equal(json("set", "theme", "dark").code, 1); }
+      finally { chmodSync(folder, 0o700); }
+      assert.equal(readFileSync(source, "utf8"), "{");
+      assert.deepEqual(readdirSync(DATA).filter((n) => n.startsWith("config.broken-")), earlier);
+    }
     assert.equal(json("set", "theme", "dark").code, 0);
     assert.equal(lstatSync(CONFIG_PATH).isSymbolicLink(), true);
     assert.equal(JSON.parse(readFileSync(source, "utf8")).theme, "dark");
     assert.ok(readdirSync(DATA).some((n) => n.startsWith("config.broken-") && readFileSync(join(DATA, n), "utf8") === "{"));
+    if (process.platform !== "win32") {
+      rmSync(CONFIG_PATH);
+      symlinkSync("/dev/null", CONFIG_PATH);
+      assert.equal(loadConfig().enabled, false);
+      assert.match(configProblem().message, /regular file/);
+    }
   } finally { rmSync(CONFIG_PATH); write({}); }
 });

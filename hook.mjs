@@ -71,7 +71,7 @@ function request(kind, tool, need) {
   const title = input.session_title ?? loadHistory().find((row) => row?.session === sessionId && row.thread)?.thread;
   return openRequest({ app, session: sessionId, project: projectFor(cwd),
     title: cleanTitle(title) || null,
-    kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path, callId: input.tool_use_id ?? input.call_id, ...requests.matchCall(input) });
+    kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path, callId: input.tool_use_id ?? input.call_id });
 }
 
 // Detached child: read any saved permission, run the guardrails and play.

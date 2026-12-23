@@ -93,22 +93,17 @@ export function detectorProblems(c = loadConfig(), probe = probeDetectors()) {
 // The reason an alert is skipped while Focus (macOS) or Do Not Disturb (Linux, Windows) is on.
 export const focusReason = (name) => (name === platform.words.focus ? `${name} is on` : `${platform.words.focus} is on (${name})`);
 
-export function popupBlocked(c, now = new Date()) {
-  const media = c.calls.mic || c.calls.camera ? mediaInUse() : null;
-  return platform.screenLocked?.() || c.calls.mic && media?.mic || c.calls.camera && media?.camera
-    || (c.muted_until && Date.parse(c.muted_until) > now.getTime())
-    || (c.quiet_hours.enabled && inQuietHours(c.quiet_hours, now))
-    || (c.location_lock && !currentLocation(c).location)
-    || (c.calls.focus && Boolean(activeFocus(now)));
-}
+export const popupBlocked = (c) => platform.screenLocked?.() || blockedReason(null, c);
 
 // Returns null if the alert may play, otherwise the reason it is blocked.
 export function blockedReason(status, c = loadConfig(), now = Date.now()) {
-  if (process.env.HEADS_UP_DISABLED === "1") return "disabled by HEADS_UP_DISABLED=1";
-  if (!c.enabled) return "voice alerts are switched off";
-  if (process.env.HEADS_UP_ASSUME_AUDIO !== "1" && !platform.audioReady()) return "no sound output on this machine (a remote or headless session)";
+  if (status !== null) {
+    if (process.env.HEADS_UP_DISABLED === "1") return "disabled by HEADS_UP_DISABLED=1";
+    if (!c.enabled) return "voice alerts are switched off";
+    if (process.env.HEADS_UP_ASSUME_AUDIO !== "1" && !platform.audioReady()) return "no sound output on this machine (a remote or headless session)";
+  }
   if (c.muted_until && Date.parse(c.muted_until) > now) return `muted until ${hhmm(c.muted_until)}`;
-  if (!c.statuses[status]) return `the "${status}" alert is switched off`;
+  if (status !== null && !c.statuses[status]) return `the "${status}" alert is switched off`;
   if (c.quiet_hours.enabled && inQuietHours(c.quiet_hours, new Date(now))) return `quiet hours (${c.quiet_hours.start}–${c.quiet_hours.end})`;
   if (c.location_lock) {
     if (!c.locations.length) return "location lock is on but no locations are saved";
@@ -123,6 +118,7 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
     if (m && c.calls.camera && m.camera) return "you're on a call (camera in use)";
     if (m && c.calls.mic && m.mic) return "you're on a call (microphone in use)";
   }
+  if (status === null) return null;
   if (c.away.enabled) {
     const idle = idleSeconds();
     if (idle !== null && idle < c.away.idle_seconds) return `you're at the keyboard (active ${Math.round(idle)}s ago)`;

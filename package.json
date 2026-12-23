@@ -85,7 +85,6 @@
     "tray.mjs",
     "remind.mjs",
     "popup.mjs",
-    "answers.mjs",
     "report.mjs",
     "say.mjs",
     "server.mjs",

@@ -230,15 +230,14 @@ async function main() {
   // 2. Helper
   if (process.platform === "darwin") {
     if (has("swiftc")) {
-      act("build the call detector", () => {
+      for (const [source, output, label] of [
+        ["media-in-use.swift", HELPER, "call detector"],
+        ["headsup-tray.swift", join(DATA, "bin", "headsup-tray"), "Mac popup and menu bar"],
+      ]) if (existsSync(join(ROOT, "tools", source))) act(`build the ${label}`, () => {
         mkdirSync(join(DATA, "bin"), { recursive: true });
-        execFileSync("swiftc", ["-O", join(ROOT, "tools", "media-in-use.swift"), "-o", HELPER], { stdio: "pipe" });
-      });
-      if (existsSync(join(ROOT, "tools", "headsup-tray.swift"))) act("build the Mac popup and menu bar", () => {
-        const output = join(DATA, "bin", "headsup-tray");
         const temp = `${output}.${process.pid}.tmp`;
         try {
-          execFileSync("swiftc", ["-O", join(ROOT, "tools", "headsup-tray.swift"), "-o", temp], { stdio: "pipe" });
+          execFileSync("swiftc", ["-O", join(ROOT, "tools", source), "-o", temp], { stdio: "pipe" });
           renameSync(temp, output);
         } finally { rmSync(temp, { force: true }); }
       });

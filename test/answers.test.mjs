@@ -33,9 +33,18 @@ const question = { hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", 
 ] } };
 const timestamp = () => new Date().toISOString();
 const entry = (id, name, input) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } }) + "\n";
+const response = (type, fields) => JSON.stringify({ type: "response_item", payload: { type, ...fields } }) + "\n";
+const patch = "*** Begin Patch\n*** Add File: sample.txt\n+example\n*** End Patch";
+function transcriptEntry(app, id, input) {
+  if (app !== "codex") return entry(id, input.tool_name, input.tool_input);
+  if (input.tool_name === "apply_patch") return response("custom_tool_call", { call_id: id, name: "apply_patch", input: input.tool_input.command });
+  const shell = input.tool_name === "Bash";
+  return response("function_call", { call_id: id, name: shell ? "exec_command" : input.tool_name,
+    arguments: JSON.stringify(shell ? { cmd: input.tool_input.command, workdir: DATA } : input.tool_input) });
+}
 const hook = (event, reply, app = "claude-code") => {
-  const input = { ...permission, ...event, transcript_path: join(DATA, "transcript.jsonl") };
-  writeFileSync(input.transcript_path, entry("call", input.tool_name, input.tool_input));
+  const input = { ...permission, transcript_path: join(DATA, "transcript.jsonl"), ...event };
+  if (input.transcript_path) writeFileSync(input.transcript_path, transcriptEntry(app, "call", input));
   const p = spawnSync(process.execPath, argv("popup-hook.mjs", app), {
     env: env(reply), encoding: "utf8", input: JSON.stringify(input), timeout: 9000,
   });
@@ -70,6 +79,15 @@ test("permissions accept once, decline, or return the user's change for both app
   assert.equal(cards()[0].accept, true);
 });
 
+test("Codex accepts real hook inputs for commands and patches, even without transcript evidence", () => {
+  config();
+  writeFileSync(keyFile, "approved-v1");
+  for (const data of [{}, { tool_name: "apply_patch", tool_input: { command: patch } }, { transcript_path: null }]) {
+    assert.deepEqual(hook({ turn_id: "turn", cwd: DATA, ...data }, { decision: "accept" }, "codex")
+      .hookSpecificOutput.decision, { behavior: "allow" });
+  }
+});
+
 test("question choices and replies use the agent's own response shape", () => {
   config();
   const choice = { decision: "choose", choices: ["Blue"] };
@@ -84,6 +102,9 @@ test("question choices and replies use the agent's own response shape", () => {
   assert.equal(hook({ ...question, tool_input: pair }, { decision: "change", text: "a".repeat(4_000) }), null);
   assert.equal(hook(question, { decision: "change", text: "Teal" }).hookSpecificOutput.updatedInput.answers["Which color?"], "Teal");
   assert.equal(hook(question, { decision: "choose", choices: ["Purple"] }), null);
+  const split = { question: "First\u2028second?", options: [{ label: "Blue\u2029shade" }] };
+  hook({ ...question, tool_input: { questions: [split] } }, { decision: "dismiss" });
+  assert.doesNotMatch(JSON.stringify(cards().at(-1)), /[\u2028\u2029]/u);
   const q = { ...question.tool_input.questions[0], multiSelect: true };
   assert.deepEqual(hook({ ...question, tool_input: { questions: [q] } }, { decision: "choose", choices: ["Green", "Blue"] })
     .hookSpecificOutput.updatedInput.answers, { "Which color?": "Green, Blue" });
@@ -95,7 +116,12 @@ test("plans need their complete text, Codex plans never show, and Stop continues
   const planFilePath = join(DATA, "plan.md");
   writeFileSync(planFilePath, "Check the sample.");
   const plan = { hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", tool_input: { plan: "Check the sample.", planFilePath } };
-  assert.equal(hook(plan, { decision: "accept" }).hookSpecificOutput.decision.behavior, "allow");
+  assert.deepEqual(hook(plan, { decision: "accept" }).hookSpecificOutput.decision,
+    { behavior: "allow", updatedInput: plan.tool_input });
+  assert.equal(hook({ ...plan, tool_input: { ...plan.tool_input, planFilePath: DATA } }, { decision: "accept" }), null);
+  const fifo = join(DATA, "plan.fifo");
+  if (process.platform !== "win32" && spawnSync("mkfifo", [fifo]).status === 0)
+    assert.equal(hook({ ...plan, tool_input: { ...plan.tool_input, planFilePath: fifo } }, { decision: "accept" }), null);
   writeFileSync(planFilePath, "Revised sample.");
   assert.equal(hook(plan, { decision: "accept" }), null);
   writeFileSync(planFilePath, "Check the sample.");
@@ -148,11 +174,11 @@ test("unconfirmed, oversized, malformed, second line, wrong id and crash cannot 
   assert.equal(cards().length, n);
 });
 
-function startHook(id, reply, fields = {}) {
+function startHook(id, reply, fields = {}, app = "claude-code") {
   const transcript_path = join(DATA, "parallel.jsonl");
-  const input = { ...permission, tool_input: { command: `printf ${id}` }, ...fields, session_id: "parallel", transcript_path };
-  appendFileSync(transcript_path, entry(id, input.tool_name, input.tool_input));
-  const child = spawn(process.execPath, argv("popup-hook.mjs", "claude-code"), {
+  const input = { ...permission, tool_input: { command: `printf ${id}` }, tool_use_id: id, ...fields, session_id: "parallel", transcript_path };
+  appendFileSync(transcript_path, transcriptEntry(app, id, input));
+  const child = spawn(process.execPath, argv("popup-hook.mjs", app), {
     env: env(reply), stdio: ["pipe", "pipe", "ignore"],
   });
   let out = "";
@@ -175,8 +201,25 @@ test("parallel cards receive separate slots, then close when answered elsewhere 
     assert.equal(await a.closed, "");
     b.child.kill("SIGTERM");
     assert.equal(await b.closed, "");
-    assert.equal(existsSync(join(DATA, "popup-slot-1")), false);
+    if (process.platform !== "win32") assert.equal(existsSync(join(DATA, "popup-slot-1")), false);
   } finally { a.child.kill(); b.child.kill(); }
+});
+
+test("Codex cancellation uses its output event or appended abort, and stops on a broken output pipe", async () => {
+  config();
+  const a = startHook("a", { mode: "hang" }, {}, "codex");
+  const b = startHook("b", { mode: "hang" }, { tool_use_id: undefined, tool_name: "apply_patch", tool_input: { command: patch } }, "codex");
+  await until(() => cards().length === 2);
+  appendFileSync(join(DATA, "parallel.jsonl"), response("function_call_output", { call_id: "a", output: "done" }));
+  assert.equal(await a.closed, "");
+  appendFileSync(join(DATA, "parallel.jsonl"), JSON.stringify({ type: "event_msg", payload: { type: "turn_aborted" } }) + "\n");
+  assert.equal(await b.closed, "");
+  if (process.platform !== "win32") {
+    const c = startHook("c", { mode: "hang" }, {}, "codex");
+    await until(() => cards().length === 3);
+    c.child.stdout.destroy();
+    assert.equal(await Promise.race([c.closed, sleep(1500, "still open")]), "");
+  }
 });
 
 test("timeout rejects even a valid-looking first line while the helper stays open", async () => {

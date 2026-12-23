@@ -35,9 +35,9 @@ if (process.argv[1] === script && process.argv[2] === "--worker") {
   let unlock;
   try { unlock = takeFileLock(lock, 40); } catch {}
   if (unlock) {
-    const { alert, loadConfig } = await import("./core.mjs");
     let wake, watcher, retry;
     try {
+      const { alert, loadConfig } = await import("./core.mjs");
       watcher = watch(join(DATA, "requests"), () => wake?.());
       for (;;) {
         const c = loadConfig();

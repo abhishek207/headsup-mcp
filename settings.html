@@ -261,16 +261,20 @@
   .recent :is(.skipped, .stopped) .what::before { background: var(--ink-3); }
   .recent .why { grid-column: 2; color: var(--ink-3); margin-top: -2px; }
   .empty { color: var(--ink-3); font-size: 13px; margin: 0; }
-  .credits { margin: 8px 0 24px; color: var(--ink-2); font-size: 12px; }
-  .credits a, .link-btn { color: var(--accent-a); font-weight: 600; text-decoration: none; border: 0; background: none; padding: 0; cursor: pointer; }
-  .credits a:hover, .link-btn:hover { text-decoration: underline; }
+  .credits { margin: 16px 4px 24px; color: var(--ink-2); font-size: 12px; }
+  .credits a { color: var(--accent-a); font-weight: 600; text-decoration: none; }
+  .credits a:hover { text-decoration: underline; }
   a.btn { text-decoration: none; }
-  .banner { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; border-radius: 22px; }
+  .banner { grid-column: 1 / -1; min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px; border-radius: 22px; }
   .banner[hidden] { display: none; }
   .banner-body { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
+  .banner-body .text { min-width: 0; flex: 1; }
   .banner .lamp { margin-top: 5px; background: var(--amber); box-shadow: 0 0 0 5px var(--amber-soft), var(--amber-glow); }
   .banner .title { font-weight: 600; letter-spacing: -0.01em; }
-  .banner .desc { color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+  .banner .desc { color: var(--ink-2); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .banner-list { list-style: none; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--divider); display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+  .banner-list li { min-width: 0; overflow-wrap: anywhere; line-height: 1.65; }
+  .banner-list code { background: var(--field); color: var(--ink); padding: 1px 6px; border-radius: 6px; margin-right: 6px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
   .banner code, .dialog .mono { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
   .banner code { overflow-wrap: anywhere; }
   dialog.dialog { margin: auto; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 24px; border-radius: 26px; color: var(--ink); background: var(--glass-strong); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow); -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%); }
@@ -470,7 +474,7 @@
 <div class="backdrop" aria-hidden="true"></div>
 <div class="app">
   <div class="banner glass" id="configBanner" role="status" hidden>
-    <div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text"><div class="title">Your settings file has a mistake</div><div class="desc" id="configBannerDesc"></div></div></div>
+    <div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text"><div class="title">Your settings file has a mistake</div><div class="desc" id="configBannerDesc"></div><ul class="banner-list" id="configBannerList" hidden></ul></div></div>
     <button type="button" class="btn small" id="checkConfigBtn">Check again</button>
   </div>
   <aside class="panel" id="panel" data-tone="signal" aria-live="polite">
@@ -805,7 +809,13 @@
       <p class="lede">Needed to record with ElevenLabs or Sarvam: project names, your own wording, added voices and Claude's own lines. The built-in alerts and the local voice work without a key. Keys go into your <span data-word="keyStoreFull">macOS Keychain</span> and are never shown again.</p>
       <div class="group" id="keyList"></div>
     </section>
-    <footer class="credits">Heads-up · Built and maintained by <a href="https://brandbakery.tech" target="_blank" rel="noopener">Brand Bakery</a> · Voices by ElevenLabs (elevenlabs.io) and Sarvam · Local voice: Kokoro, run with sherpa-onnx · <a href="https://github.com/abhishek207/headsup-mcp" target="_blank" rel="noopener">Star on GitHub</a> · <button type="button" class="link-btn" id="reportOpen">Report a problem</button></footer>
+    <div class="group">
+      <div class="row">
+        <div class="text"><div class="title">Something not working?</div><div class="desc">Prefills a GitHub issue with basic setup details. Nothing is sent on its own.</div></div>
+        <div class="controls"><button type="button" class="btn small" id="reportOpen">Report a problem</button></div>
+      </div>
+    </div>
+    <footer class="credits">Heads-up · Built and maintained by <a href="https://brandbakery.tech" target="_blank" rel="noopener">Brand Bakery</a> · Voices by ElevenLabs (elevenlabs.io) and Sarvam · Local voice: Kokoro, run with sherpa-onnx · <a href="https://github.com/abhishek207/headsup-mcp" target="_blank" rel="noopener">Star on GitHub</a></footer>
   </main>
 </div>
 <dialog class="dialog" id="reportDialog" aria-labelledby="reportTitle">
@@ -908,10 +918,10 @@ function writeConfig(patch) {
   savePromise = request.catch(() => {});
   return request;
 }
-function save(patch) {
-  return writeConfig(patch).then(() => toast("Saved"), (e) => { render(true); toast("Couldn't save: " + e.message); });
+function save(patch, el) {
+  return writeConfig(patch).then(() => toast("Saved"), (e) => { render(el); toast("Couldn't save: " + e.message); });
 }
-const edit = (path, value) => save(path.split(".").reduceRight((v, k) => ({ [k]: v }), value));
+const edit = (path, value, el) => save(path.split(".").reduceRight((v, k) => ({ [k]: v }), value), el);
 
 /* Waveform of the real clip, decoded in the browser (nothing plays here). */
 async function loadWave(voice, id) {
@@ -1022,11 +1032,19 @@ function keepFocus(fn) {
 function renderBanner() {
   const p = S.config_problem, el = $("#configBanner"), hadFocus = !p && el.contains(document.activeElement);
   el.hidden = !p;
-  if (p) $("#configBannerDesc").innerHTML = esc(p.message) + (p.kept?.length ? ` Kept: <code>${esc(p.kept.join(", "))}</code>` : "");
-  if (hadFocus) $("#stateTitle").focus();
+  if (!p) return hadFocus && $("#stateTitle").focus();
+  const list = $("#configBannerList");
+  list.hidden = !p.problems?.length;
+  $("#configBannerDesc").innerHTML = p.problems?.length
+    ? "Review these settings in <code>config.json</code>."
+    : esc(p.message) + (p.kept?.length ? ` Kept: <code>${esc(p.kept.join(", "))}</code>` : "");
+  list.innerHTML = p.problems?.length
+    ? p.problems.map((x) => `<li><code>${esc(x.name)}</code><span>${esc(x.message)}</span></li>`).join("")
+      + (p.more ? `<li>And ${p.more} more ${p.more === 1 ? "problem" : "problems"}.</li>` : "")
+    : "";
 }
 
-function render(revert = false) { keepFocus(() => {
+function render(revertEl = null) { keepFocus(() => {
   renderBanner();
   syncTheme();
   // What this OS calls things ("Mac" or "computer", "Focus" or "Do Not Disturb").
@@ -1068,7 +1086,7 @@ function render(revert = false) { keepFocus(() => {
   document.querySelectorAll("[data-k]").forEach((el) => {
     const v = get(c, el.dataset.k);
     if (el.type === "checkbox") el.checked = !!v;
-    else if (revert || document.activeElement !== el) el.value = el.dataset.scale ? Math.round(v / el.dataset.scale) : v;
+    else if (el === revertEl || document.activeElement !== el) el.value = el.dataset.scale ? Math.round(v / el.dataset.scale) : v;
   });
 
   renderRadios();
@@ -1164,7 +1182,7 @@ function render(revert = false) { keepFocus(() => {
     : S.keys[provider] ? "New names are recorded with your " + providerName + " key, about 20 characters each."
     : S.local?.ready ? "Pick a local voice under Voice to say names for free, or add a " + providerName + " key below."
     : "Add a " + providerName + " key below to record names in this voice. Until then, alerts just say “Hello.”";
-  $("#projectList").innerHTML = S.projects.length
+  if (!document.activeElement?.closest("#projectList") || revertEl?.closest?.("#projectList")) $("#projectList").innerHTML = S.projects.length
     ? S.projects.map((p) => `
       <div class="row ${p.muted ? "off" : ""}">
         <div class="text"><div class="title">${esc(p.name)}</div><div class="desc">“Hello from ${esc(p.spoken)}.” ${p.recorded ? "Recorded" : "Records on its next alert"}</div></div>
@@ -1349,10 +1367,12 @@ function renderSayExample() {
   noteEl.textContent = note;
 }
 
+const pendingChoice = {};
 function selectRadio(btn) {
   const k = btn.dataset.radioK, v = btn.dataset.radioV;
-  if (!S || get(S.config, k) === v) return;
-  edit(k, v);
+  if (!S || (pendingChoice[k] ?? get(S.config, k)) === v) return;
+  pendingChoice[k] = v;
+  edit(k, v).finally(() => { if (pendingChoice[k] === v) delete pendingChoice[k]; });
 }
 
 /* Instructions for agents: a draft in the box until Save; agents read the saved text at session start. */
@@ -1412,25 +1432,23 @@ function fill(el) {
   el.style.setProperty("--fill", ((el.value - el.min) / (el.max - el.min)) * 100 + "%");
 }
 
-for (const id of ["popupApproval", "trayEnabled", "trayLogin"]) {
-  $("#" + id).addEventListener("change", async (e) => {
-    e.target.disabled = true;
+document.addEventListener("change", async (e) => {
+  const el = e.target;
+  if (["popupApproval", "trayEnabled", "trayLogin"].includes(el.id)) {
+    el.disabled = true;
     try {
       await savePromise;
-      S = id === "popupApproval" ? await api("/api/popup-approval", { enabled: e.target.checked })
+      S = el.id === "popupApproval" ? await api("/api/popup-approval", { enabled: el.checked })
         : await api("/api/tray", { enabled: $("#trayEnabled").checked, start_at_login: $("#trayLogin").checked });
     } catch (e) { toast(e.message); }
-    finally { render(); }
-  });
-}
-document.addEventListener("change", (e) => {
-  const el = e.target;
-  if (el.name === "voice") return save({ voice: el.value });
-  if (el.dataset.alias !== undefined) return save({ projects: { [el.dataset.alias]: { spoken_name: el.value.trim() } } });
-  if (el.dataset.projectOn !== undefined) return save({ projects: { [el.dataset.projectOn]: { say_name: el.checked } } });
+    return render();
+  }
+  if (el.name === "voice") return save({ voice: el.value }, el);
+  if (el.dataset.alias !== undefined) return save({ projects: { [el.dataset.alias]: { spoken_name: el.value.trim() } } }, el);
+  if (el.dataset.projectOn !== undefined) return save({ projects: { [el.dataset.projectOn]: { say_name: el.checked } } }, el);
   if (!el.dataset.k) return;
   const num = el.valueAsNumber * (Number(el.dataset.scale) || 1);
-  edit(el.dataset.k, el.type === "checkbox" ? el.checked : el.type === "number" || el.type === "range" ? num : el.value);
+  edit(el.dataset.k, el.type === "checkbox" ? el.checked : el.type === "number" || el.type === "range" ? num : el.value, el);
 });
 document.addEventListener("input", (e) => {
   if (e.target.type === "range") { fill(e.target); e.target.nextElementSibling.textContent = e.target.dataset.k === "local.speed" ? speedLabel(e.target.value) : e.target.value + "%"; }
@@ -1492,8 +1510,10 @@ function syncTheme() {
   applyTheme(S.config.theme);
 }
 function setTheme(theme) { if (S) { applyTheme(theme, false); save({ theme }); } }
+let stateEpoch = 0;
 window.addEventListener("storage", (e) => {
   if (e.key !== "theme" || !THEMES.includes(e.newValue)) return;
+  stateEpoch++;
   if (S) S.config.theme = e.newValue;
   applyTheme(e.newValue, false);
 });
@@ -1502,24 +1522,29 @@ applyTheme(store("theme") ?? "auto");
 const REPORT_URL = "https://github.com/abhishek207/headsup-mcp/issues/new";
 let reportState = null, reportSeq = 0;
 function syncReportLink(opening = false) {
-  const mine = ++reportSeq, link = $("#reportSubmit");
-  reportState = null; link.removeAttribute("href"); link.setAttribute("aria-disabled", "true"); $("#reportHint").hidden = true;
+  const mine = ++reportSeq, link = $("#reportSubmit"), hint = $("#reportHint");
+  reportState = null; link.removeAttribute("href"); link.setAttribute("aria-disabled", "true"); hint.hidden = true;
   return api("/api/report/preview", { title: $("#reportSubject").value, summary: $("#reportHappened").value, details: opening ? undefined : $("#reportDetails").value }).then((r) => {
     if (mine !== reportSeq) return null;
     const url = new URL(r.url);
     if (url.origin + url.pathname !== REPORT_URL) throw new Error("Invalid report address");
     if (opening) $("#reportDetails").value = r.details;
     reportState = r; link.href = r.url; link.removeAttribute("aria-disabled");
-    $("#reportHint").hidden = !r.truncated;
-    if (r.truncated) $("#reportHint").textContent = "Too long for a link. Opening GitHub will copy the details so you can paste them there.";
+    hint.hidden = !r.truncated;
+    if (r.truncated) hint.textContent = "Too long for a link. Opening GitHub will try to copy the details so you can paste them there.";
     return r;
+  }).catch((err) => {
+    if (mine === reportSeq && !opening) { hint.hidden = false; hint.textContent = "Couldn't update the GitHub link: " + err.message + "."; }
+    throw err;
   });
 }
 async function copyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
-  const ta = Object.assign(document.createElement("textarea"), { value: text });
-  ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
-  const ok = document.execCommand("copy"); ta.remove();
+  const prev = document.activeElement, host = $("#reportDialog").open ? $("#reportDialog") : document.body;
+  const ta = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
+  ta.style.cssText = "position:fixed;opacity:0"; host.appendChild(ta); ta.focus({ preventScroll: true }); ta.select();
+  const ok = (!text || (document.activeElement === ta && ta.selectionEnd === ta.value.length)) && document.execCommand("copy");
+  ta.remove(); prev?.focus?.({ preventScroll: true });
   if (!ok) throw new Error("copy failed");
 }
 $("#reportDialog").addEventListener("click", (e) => { if (e.target === $("#reportDialog")) $("#reportDialog").close(); });
@@ -1544,9 +1569,7 @@ document.addEventListener("click", (e) => {
     if (b.ariaBusy === "true") return;
     b.ariaBusy = "true";
     return refresh().then((done) => {
-      if (!done) return;
-      toast(S?.config_problem ? "Still seeing a mistake in the settings file" : "Settings file looks good");
-      if (S?.config_problem) b.focus(); else $("#stateTitle").focus();
+      if (done) toast(S?.config_problem ? "Still seeing a mistake in the settings file" : "Settings file looks good");
     }).finally(() => { b.ariaBusy = "false"; });
   }
   if (b.id === "reportOpen") {
@@ -1740,11 +1763,11 @@ document.addEventListener("click", (e) => {
 });
 
 async function refresh() {
-  const pending = savePromise;
+  const pending = savePromise, epoch = stateEpoch;
   try {
     await pending;
     const state = await api("/api/state");
-    if (pending !== savePromise) return;
+    if (pending !== savePromise || epoch !== stateEpoch) return;
     S = state;
     render();
     requestAnimationFrame(() => document.body.classList.add("ready"));
