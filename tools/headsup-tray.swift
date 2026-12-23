@@ -543,13 +543,13 @@ func linesBelow(_ lm: NSLayoutManager, _ tc: NSTextContainer, _ bottom: CGFloat)
 
 final class EndScrollView: NSScrollView {
     var box: CGFloat = 0; var onScroll: ((Int) -> Void)?
-    override func reflectScrolledClipView(_ clip: NSClipView) {
-        super.reflectScrolledClipView(clip)
+    // Every way of scrolling moves the clip view's bounds.
+    @objc func moved() {
         // Only the box at its real size says anything about what has been on screen.
-        guard window != nil, abs(clip.bounds.height - box) <= 1, clip.bounds.width > kCardW - 80,
+        guard window != nil, abs(contentView.bounds.height - box) <= 1, contentView.bounds.width > kCardW - 80,
               let tv = documentView as? NSTextView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         lm.ensureLayout(for: tc)
-        let below = linesBelow(lm, tc, clip.bounds.maxY)
+        let below = linesBelow(lm, tc, contentView.bounds.maxY)
         DispatchQueue.main.async { self.onScroll?(below) }
     }
 }
@@ -564,7 +564,10 @@ struct DetailTextView: NSViewRepresentable {
         tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
         tv.textContainerInset = .zero; tv.textContainer?.lineFragmentPadding = 0; tv.textContainer?.widthTracksTextView = true
         tv.layoutManager?.delegate = NoHyphenLayoutDelegate.shared; tv.setAccessibilityLabel(a11y)
-        tv.textStorage?.setAttributedString(attributed); sv.documentView = tv; return sv
+        tv.textStorage?.setAttributedString(attributed); sv.documentView = tv
+        sv.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(sv, selector: #selector(EndScrollView.moved), name: NSView.boundsDidChangeNotification, object: sv.contentView)
+        return sv
     }
     func updateNSView(_ sv: NSScrollView, context: Context) {
         if let tv = sv.documentView as? NSTextView, tv.attributedString() != attributed { tv.textStorage?.setAttributedString(attributed) }
@@ -801,7 +804,10 @@ class CardController: NSObject, ObservableObject {
                 func find(_ v: NSView) -> EndScrollView? { (v as? EndScrollView) ?? v.subviews.lazy.compactMap(find).first }
                 let window = NSWindow(contentRect: hv.frame, styleMask: .borderless, backing: .buffered, defer: false)
                 window.contentView = hv; hv.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-                if let text = find(hv)?.documentView { text.scroll(NSPoint(x: 0, y: text.frame.height)) }
+                if let sv = find(hv), let text = sv.documentView {
+                    text.scroll(NSPoint(x: 0, y: text.frame.height))
+                    meta["end"] = [sv.box, sv.contentView.bounds.minY, sv.contentView.bounds.height, sv.contentView.bounds.width, text.frame.height]
+                }
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
                 meta["onAtEnd"] = acceptOn
             }

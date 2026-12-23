@@ -212,7 +212,7 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     };
     const long = await inspect("long", "permission", Array.from({ length: 60 }, (_, i) => `step ${i}`).join("\n"));
     assert.ok(long.moreLines > 20 && long.moreLines < 60, `moreLines ${long.moreLines}`);
-    assert.deepEqual([long.acceptOn, long.hint, long.onAtEnd], [false, "Scroll to the end to accept", true]);
+    assert.deepEqual([long.acceptOn, long.hint, long.onAtEnd], [false, "Scroll to the end to accept", true], JSON.stringify(long));
     const short = await inspect("short", "permission", "echo \u05d0\u05d1 123 && rm x");
     assert.deepEqual([short.moreLines, short.acceptOn, short.hint, short.leftToRight], [0, true, "", true]);
     // A reply is a sentence, so it keeps its own direction.
