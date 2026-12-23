@@ -150,9 +150,12 @@ static class HeadsUpWin {
 
     static bool PlayerAlive(string path) {
         try {
-            var match = Regex.Match(File.ReadAllText(path), @"""pid""\s*:\s*(\d+)");
-            using (var player = Process.GetProcessById(int.Parse(match.Groups[1].Value)))
-                return !player.HasExited && player.ProcessName.StartsWith("node", StringComparison.OrdinalIgnoreCase);
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var text = new StreamReader(file)) {
+                var match = Regex.Match(text.ReadToEnd(), @"""pid""\s*:\s*(\d+)");
+                using (var player = Process.GetProcessById(int.Parse(match.Groups[1].Value)))
+                    return !player.HasExited && player.ProcessName.StartsWith("node", StringComparison.OrdinalIgnoreCase);
+            }
         } catch { return false; }
     }
 

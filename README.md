@@ -23,11 +23,12 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
 - **Polite by default**
   - Away detection (off by default): silent if you used the keyboard or mouse in the last 60 seconds. It's off because with several sessions open you're usually typing in another one when this one needs you; switch it on in settings.
   - Calls and Focus: silent while a microphone or camera is in use, or while a macOS Focus or your desktop's Do Not Disturb is on. If the mic or camera comes on while an alert is speaking (dictation, a call), it stops at once.
-  - Stop: `headsup stop`, or the Stop button on the settings page, ends the alert mid-sentence (and drops any waiting behind it). Press Command+Option+. on Mac or Ctrl+Alt+. on Windows while an alert plays or within 10 seconds after it ends. Change the shortcut or turn it off in settings.
+  - Stop: `headsup stop`, or the Stop button on the settings page, ends the alert mid-sentence (and drops any waiting behind it). Press Command+Option+. on Mac or Ctrl+Alt+. on Windows while an alert plays or within 10 seconds after it ends. The Mac menu bar keeps the shortcut available. Change it or turn it off in settings. Press Stop twice within 10 seconds for a quiet break.
   - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
   - Quiet hours, a gap between alerts, and an hourly limit.
 - **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
-- Linux needs a desktop shortcut for `headsup stop`.
+- Run `headsup install` once after upgrading to update the shortcut helper. On Windows, shortcut changes take effect after the current run of alerts and its 10-second window.
+- Linux has no built-in Heads-up shortcut. Bind `headsup stop` in your desktop settings.
   - GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.
   - KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.
 - **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only.

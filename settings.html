@@ -587,7 +587,7 @@
       <h2>Stop shortcut</h2>
       <div class="group" id="stopKeys"><div class="row"><div class="text"><div class="title" id="stopKeysDefault"></div><div class="desc">Type auto, off, or a shortcut like ctrl+alt+s.</div></div>
         <div class="controls"><input class="field" size="14" maxlength="32" data-k="stop.shortcut" aria-label="Stop shortcut"><button class="btn" id="stopKeysOff">Off</button></div></div></div>
-      <p class="lede" id="stopKeysLinux" hidden>Linux needs a desktop shortcut for <code>headsup stop</code>.<br>GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.<br>KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.</p>
+      <p class="lede" id="stopKeysLinux" hidden>Linux has no built-in Heads-up shortcut. Bind <code>headsup stop</code> in your desktop settings.<br>GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.<br>KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.</p>
     </section>
 
     <section id="popup">
@@ -1120,6 +1120,7 @@ function render() { keepFocus(() => {
   const c = S.config;
   $("#stopKeysLinux").hidden = S.words.os !== "Linux";
   $("#stopKeys").hidden = !$("#stopKeysLinux").hidden;
+  $("#stopKeysOff").disabled = c.stop.shortcut === "off";
   $("#stopKeysDefault").textContent = S.popup.mac ? "Automatic: Command+Option+." : "Automatic: Ctrl+Alt+.";
   $("#popupMac").hidden = !S.popup.mac;
   $("#popupPlatform").textContent = !S.popup.mac ? "Popup and menu bar are Mac only for now." : S.popup.warning ?? (S.popup.ready ? "" : "Install the Mac helper to use the popup and menu bar.");

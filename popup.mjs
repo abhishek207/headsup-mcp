@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
-import { DATA } from "./paths.mjs";
+import { DATA, ROOT } from "./paths.mjs";
 import { takeFileLock } from "./storage.mjs";
 import { screenLocked, secretDelete, secretRead, secretSave } from "./platform/index.mjs";
 
@@ -74,7 +74,7 @@ export async function showCard(card, waiting = () => true, deadline = Date.now()
   const cancel = () => { abort(); setImmediate(() => process.exit(0)); };
   let child, reply, timer, check;
   try {
-    child = spawn(trayProgram, ["card"], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
+    child = spawn(trayProgram, ["card", "--node", process.execPath, "--cli", join(ROOT, "cli.mjs")], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
     const chunks = [];
     let bytes = 0;
     for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, cancel);

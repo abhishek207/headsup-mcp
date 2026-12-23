@@ -14,4 +14,4 @@ Hand edit only as a fallback. Update both names in each affected pair, then run 
 
 Built-in voices are `american-male`, `american-female`, `australian-male`, `british-male`, `british-female`, `indian-male`, and `indian-female`. Volume is per output device and applies to all alerts and projects. Live speech and project greetings need a local voice or provider key. Keep keys out of the config file.
 
-Set `stop.shortcut` to `auto` (Command+Option+. on Mac, Ctrl+Alt+. on Windows), `off`, or a combination such as `ctrl+alt+s`. Use a letter, digit, or period with Ctrl, Alt, Shift, or Cmd (Mac only). On Linux, bind `headsup stop` in your desktop settings.
+Set `stop.shortcut` to `auto` (Command+Option+. on Mac, Ctrl+Alt+. on Windows), `off`, or a combination such as `ctrl+alt+s`. Use a letter, digit, or period with Ctrl, Alt, or Cmd (Mac only). You can add Shift. On Linux, bind `headsup stop` in your desktop settings.
