@@ -264,9 +264,12 @@
   .credits { margin: 16px 4px 24px; color: var(--ink-2); font-size: 12px; }
   .credits a { color: var(--accent-a); font-weight: 600; text-decoration: none; }
   .credits a:hover { text-decoration: underline; }
+  [hidden] { display: none !important; }
   a.btn { text-decoration: none; }
   .banner { grid-column: 1 / -1; min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px; border-radius: 22px; }
-  .banner[hidden] { display: none; }
+  .stop-bar { align-items: center; }
+  .stop-bar[data-mode="speaking"] .lamp { background: var(--accent); box-shadow: 0 0 0 5px var(--accent-soft), var(--lamp-glow); }
+  .banner-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
   .banner-body { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
   .banner-body .text { min-width: 0; flex: 1; }
   .banner .lamp { margin-top: 5px; background: var(--amber); box-shadow: 0 0 0 5px var(--amber-soft), var(--amber-glow); }
@@ -458,6 +461,8 @@
     .segmented button[role="radio"] { padding: 0 6px; }
     .example-box { flex-direction: column; align-items: flex-start; }
     .banner { flex-direction: column; align-items: flex-start; }
+    .stop-bar { align-items: stretch; }
+    .stop-bar .banner-actions .btn { flex: 1; }
     dialog.dialog { padding: 18px; }
     .dialog-actions .btn { flex: 1; }
     h1 { font-size: 34px; }
@@ -476,6 +481,10 @@
   <div class="banner glass" id="configBanner" role="status" hidden>
     <div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text"><div class="title">Your settings file has a mistake</div><div class="desc" id="configBannerDesc"></div><ul class="banner-list" id="configBannerList" hidden></ul></div></div>
     <button type="button" class="btn small" id="checkConfigBtn">Check again</button>
+  </div>
+  <div class="banner glass stop-bar" id="stopBar" role="region" aria-label="Playback controls" data-mode="speaking" hidden>
+    <div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text" aria-live="polite" aria-atomic="true"><div class="title" id="stopTitle"></div><div class="desc" id="stopDesc"></div></div></div>
+    <div class="banner-actions"><button type="button" class="btn primary" id="stopBtn"><svg viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" rx="2" fill="currentColor"/></svg>Stop</button><button type="button" class="btn" id="stopQuietBtn"></button><button type="button" class="btn" id="resumeBtn" hidden>Resume</button></div>
   </div>
   <aside class="panel" id="panel" data-tone="signal" aria-live="polite">
     <div class="panel-top">
@@ -725,6 +734,10 @@
           </div>
         </div>
         <div class="row">
+          <div class="text"><div class="title">Quiet time after a second Stop</div><div class="desc">Pressing Stop twice within 10 seconds pauses alerts for this long. Set 0 to turn off.</div></div>
+          <div class="controls"><input class="field" type="number" min="0" max="240" value="10" data-k="stop.quiet_minutes" aria-label="Quiet time after a second Stop, in minutes"><span class="unit">minutes</span></div>
+        </div>
+        <div class="row">
           <div class="text"><div class="title">Gap between alerts</div><div class="desc">If two alerts come close together, the second is skipped.</div></div>
           <div class="controls"><input class="field" type="number" min="0" max="3600" data-k="cooldown_seconds" aria-label="Gap in seconds"><span class="unit">seconds</span></div>
         </div>
@@ -895,15 +908,30 @@ let saveSeq = 0;
 function writeConfig(patch) {
   const mine = ++saveSeq;
   const request = savePromise.then(async () => {
-    S = await api("/api/config", typeof patch === "function" ? patch() : patch);
-    if (mine === saveSeq) S = await api("/api/state").catch(() => S);
-    render();
+    const epoch = stateEpoch, next = await api("/api/config", typeof patch === "function" ? patch() : patch);
+    const fresh = mine === saveSeq ? await api("/api/state").catch(() => next) : next;
+    if (epoch !== stateEpoch && S) fresh.config.theme = S.config.theme;
+    S = fresh; render();
   });
   savePromise = request.catch(() => {});
   return request;
 }
+function revertControl(el) {
+  const c = S?.config, k = el?.dataset?.k;
+  if (!c || !el) return;
+  if (el.dataset.themeSet) applyTheme(c.theme, false);
+  else if (el.dataset.radioK) renderRadios();
+  else if (el.name === "voice") document.querySelectorAll('input[name="voice"]').forEach((r) => { r.checked = r.value === c.voice; r.closest(".voice")?.classList.toggle("sel", r.checked); });
+  else if (el.dataset.alias !== undefined) { delete el.dataset.draft; el.value = c.project_names.aliases[el.dataset.alias] ?? ""; }
+  else if (el.dataset.projectOn !== undefined) el.checked = !c.project_names.muted.includes(el.dataset.projectOn);
+  else if (k && get(c, k) !== undefined) {
+    const v = get(c, k);
+    if (el.type === "checkbox") el.checked = !!v;
+    else { el.value = el.dataset.scale ? Math.round(v / el.dataset.scale) : v; if (el.type === "range") { fill(el); el.nextElementSibling.textContent = k === "local.speed" ? speedLabel(v) : v + "%"; } }
+  }
+}
 function save(patch, el) {
-  return writeConfig(patch).then(() => toast("Saved"), (e) => { render(el); toast("Couldn't save: " + e.message); });
+  return writeConfig(patch).then(() => (toast("Saved"), true), (e) => (revertControl(el), toast("Couldn't save: " + e.message), false));
 }
 const edit = (path, value, el) => save(path.split(".").reduceRight((v, k) => ({ [k]: v }), value), el);
 
@@ -962,21 +990,44 @@ const PLAY_ICON = '<svg viewBox="0 0 10 12" aria-hidden="true"><path d="M0 0l10 
 const STOP_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" rx="2" fill="currentColor"/></svg>';
 function showPlaying(on) {
   S.playing = on;
-  const b = $("#testBtn");
+  const b = $("#testBtn"), bar = $("#stopBar"), waiting = S.waiting || 0, active = Boolean(on || waiting > 0);
   b.innerHTML = (on ? STOP_ICON : PLAY_ICON) + (on ? "Stop" : "Play test");
   b.setAttribute("aria-label", on ? "Stop the alert that's speaking" : "Play a test alert");
+  const until = S.quietUntil ?? S.config.muted_until, quiet = Boolean(until && new Date(until) > new Date());
+  const prev = bar.contains(document.activeElement) ? document.activeElement : null;
+  bar.hidden = !active && !quiet;
+  if (bar.hidden) return prev && $("#stateTitle").focus();
+  const mins = S.config.stop?.quiet_minutes ?? 10;
+  bar.dataset.mode = active ? "speaking" : "quiet";
+  const title = active ? (on ? (waiting ? `Speaking now, ${waiting} waiting` : "Speaking now") : `${waiting} ${waiting === 1 ? "alert" : "alerts"} waiting`) : `Quiet until ${clock(until)}`;
+  const desc = active ? (waiting ? "Stop ends what is speaking and drops the rest." : mins ? `Stop ends this alert, or stay quiet for ${mins} min.` : "Stop ends this alert.") : "Alerts are paused. Play test on this page still works.";
+  if ($("#stopTitle").textContent !== title) $("#stopTitle").textContent = title;
+  if ($("#stopDesc").textContent !== desc) $("#stopDesc").textContent = desc;
+  $("#stopBtn").hidden = !active;
+  $("#stopBtn").setAttribute("aria-label", waiting ? `Stop speaking and drop ${waiting} waiting ${waiting === 1 ? "alert" : "alerts"}` : "Stop speaking");
+  $("#stopQuietBtn").hidden = !active || !mins;
+  $("#stopQuietBtn").textContent = `Stop and stay quiet (${mins} min)`;
+  $("#resumeBtn").hidden = active;
+  if (prev?.hidden) (active ? $("#stopBtn") : $("#resumeBtn")).focus();
 }
-async function stopNow() {
+async function stopNow(quiet = false) {
   try {
-    await api("/api/stop", {});
+    const r = await api("/api/stop", quiet ? { quiet: true } : {});
+    S.waiting = 0;
+    if (r.quietUntil) { S.quietUntil = r.quietUntil; S.config.muted_until = r.quietUntil; }
     showPlaying(false);
+    toast(r.message || (r.quietUntil ? "Quiet until " + clock(r.quietUntil) : r.stopped ? "Stopped" : "Nothing was speaking"));
     setTimeout(refresh, 400);
   } catch (e) { toast("Couldn't stop: " + e.message); }
 }
 async function pollPlaying() {
   try {
-    const r = await api("/api/playing");
-    if (r.playing !== S.playing) showPlaying(r.playing);
+    const r = await api("/api/playing"), waiting = r.waiting || 0;
+    const quietChanged = Object.hasOwn(r, "quietUntil") && r.quietUntil !== (S.quietUntil ?? null);
+    if (r.playing === S.playing && waiting === (S.waiting || 0) && !quietChanged) return;
+    S.waiting = waiting;
+    if (quietChanged) { S.quietUntil = r.quietUntil; S.config.muted_until = r.quietUntil; refresh(); }
+    showPlaying(Boolean(r.playing));
   } catch {}
 }
 
@@ -1024,11 +1075,10 @@ function renderBanner() {
     : esc(p.message) + (p.kept?.length ? ` Kept: <code>${esc(p.kept.join(", "))}</code>` : "");
   list.innerHTML = p.problems?.length
     ? p.problems.map((x) => `<li><code>${esc(x.name)}</code><span>${esc(x.message)}</span></li>`).join("")
-      + (p.more ? `<li>And ${p.more} more ${p.more === 1 ? "problem" : "problems"}.</li>` : "")
     : "";
 }
 
-function render(revertEl = null) { keepFocus(() => {
+function render() { keepFocus(() => {
   renderBanner();
   syncTheme();
   // What this OS calls things ("Mac" or "computer", "Focus" or "Do Not Disturb").
@@ -1061,8 +1111,9 @@ function render(revertEl = null) { keepFocus(() => {
 
   document.querySelectorAll("[data-k]").forEach((el) => {
     const v = get(c, el.dataset.k);
+    if (v === undefined) return;
     if (el.type === "checkbox") el.checked = !!v;
-    else if (el === revertEl || document.activeElement !== el) el.value = el.dataset.scale ? Math.round(v / el.dataset.scale) : v;
+    else if (document.activeElement !== el) el.value = el.dataset.scale ? Math.round(v / el.dataset.scale) : v;
   });
 
   renderRadios();
@@ -1115,7 +1166,8 @@ function render(revertEl = null) { keepFocus(() => {
     </div>`).join("");
   wordingCount();
 
-  $("#hereRow").innerHTML = net
+  const locEl = $("#locName"), keepLoc = net && !S.here.location && locEl && $("[data-addloc]")?.dataset.addloc === net.mac && (document.activeElement === locEl || locEl.value);
+  if (!keepLoc) $("#hereRow").innerHTML = net
     ? (S.here.location
         ? `<div class="text"><div class="title">You're at ${esc(S.here.location)}</div><div class="desc">Router ${esc(net.mac)}</div></div>`
         : `<div class="text"><div class="title">This network isn't saved</div><div class="desc">Router ${esc(net.mac)}</div></div>
@@ -1138,7 +1190,7 @@ function render(revertEl = null) { keepFocus(() => {
         <div class="controls"><input type="range" min="0" max="${S.hardCap[dev]}" value="${c.volume[dev][f]}" data-k="volume.${dev}.${f}" aria-label="${aria}"><span class="val">${c.volume[dev][f]}%</span></div>
       </div>`).join("")}
     </div>`;
-  $("#volGroups").innerHTML = vol("speakers", S.words.speakers) + vol("headphones", S.words.headphones);
+  if (!document.activeElement?.closest("#volGroups")) $("#volGroups").innerHTML = vol("speakers", S.words.speakers) + vol("headphones", S.words.headphones);
   document.querySelectorAll("input[type=range]").forEach(fill);
 
   const m = S.media;
@@ -1158,7 +1210,17 @@ function render(revertEl = null) { keepFocus(() => {
     : S.keys[provider] ? "New names are recorded with your " + providerName + " key, about 20 characters each."
     : S.local?.ready ? "Pick a local voice under Voice to say names for free, or add a " + providerName + " key below."
     : "Add a " + providerName + " key below to record names in this voice. Until then, alerts just say “Hello.”";
-  if (!document.activeElement?.closest("#projectList") || revertEl?.closest?.("#projectList")) $("#projectList").innerHTML = S.projects.length
+  const plist = $("#projectList");
+  if (S.projects.length && [...plist.querySelectorAll("[data-alias]")].map((e) => e.dataset.alias).join("\n") === S.projects.map((p) => p.name).join("\n")) {
+    S.projects.forEach((p, i) => {
+      const row = plist.children[i], inp = row.querySelector("[data-alias]");
+      row.classList.toggle("off", p.muted);
+      row.querySelector(".desc").textContent = `“Hello from ${p.spoken}.” ${p.recorded ? "Recorded" : "Records on its next alert"}`;
+      inp.placeholder = p.spoken;
+      if (document.activeElement !== inp && !inp.dataset.draft) inp.value = p.alias;
+      row.querySelector("[data-project-on]").checked = !p.muted;
+    });
+  } else plist.innerHTML = S.projects.length
     ? S.projects.map((p) => `
       <div class="row ${p.muted ? "off" : ""}">
         <div class="text"><div class="title">${esc(p.name)}</div><div class="desc">“Hello from ${esc(p.spoken)}.” ${p.recorded ? "Recorded" : "Records on its next alert"}</div></div>
@@ -1348,7 +1410,7 @@ function selectRadio(btn) {
   const k = btn.dataset.radioK, v = btn.dataset.radioV;
   if (!S || (pendingChoice[k] ?? get(S.config, k)) === v) return;
   pendingChoice[k] = v;
-  edit(k, v).finally(() => { if (pendingChoice[k] === v) delete pendingChoice[k]; });
+  edit(k, v, btn).finally(() => { if (pendingChoice[k] === v) delete pendingChoice[k]; });
 }
 
 /* Instructions for agents: a draft in the box until Save; agents read the saved text at session start. */
@@ -1411,7 +1473,10 @@ function fill(el) {
 document.addEventListener("change", (e) => {
   const el = e.target;
   if (el.name === "voice") return save({ voice: el.value }, el);
-  if (el.dataset.alias !== undefined) return save({ projects: { [el.dataset.alias]: { spoken_name: el.value.trim() } } }, el);
+  if (el.dataset.alias !== undefined) {
+    const val = el.value.trim();
+    return save({ projects: { [el.dataset.alias]: { spoken_name: val } } }, el).then((ok) => { if (ok && el.value.trim() === val) delete el.dataset.draft; });
+  }
   if (el.dataset.projectOn !== undefined) return save({ projects: { [el.dataset.projectOn]: { say_name: el.checked } } }, el);
   if (!el.dataset.k) return;
   const num = el.valueAsNumber * (Number(el.dataset.scale) || 1);
@@ -1421,6 +1486,7 @@ document.addEventListener("input", (e) => {
   if (e.target.type === "range") { fill(e.target); e.target.nextElementSibling.textContent = e.target.dataset.k === "local.speed" ? speedLabel(e.target.value) : e.target.value + "%"; }
   if (e.target.id === "libSearch") renderLibrary();
   if (e.target.id === "wordingText") wordingCount();
+  if (e.target.dataset.alias !== undefined) e.target.dataset.draft = "1";
   if (e.target.id === "agentText") { e.target.dataset.draft = "1"; agentStatus(); }
   if (e.target.id === "sayText") $("#sayCount").textContent = e.target.value.trim() ? e.target.value.trim().length + " characters" : "";
   if (e.target.closest("#reportDialog")) syncReportLink().catch(() => {});
@@ -1447,6 +1513,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.id === "sayText") $("#sayBtn").click();
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target.id === "agentText" && agentDirty()) saveAgents();
   if (e.key === "Escape" && e.target.id === "wordingText") { editing = null; render(); }
+  else if (e.key === "Escape" && !$("#reportDialog").open && !e.target.matches?.("input, textarea") && (S?.playing || S?.waiting > 0)) stopNow();
 });
 const THEMES = ["auto", "light", "dark"];
 let themeMigrated = false, migratingTheme = null;
@@ -1476,7 +1543,7 @@ function syncTheme() {
   store("theme_synced", "1");
   applyTheme(S.config.theme);
 }
-function setTheme(theme) { if (S) { applyTheme(theme, false); save({ theme }); } }
+function setTheme(theme, btn) { if (S) { applyTheme(theme, false); save({ theme }, btn); } }
 let stateEpoch = 0;
 window.addEventListener("storage", (e) => {
   if (e.key !== "theme" || !THEMES.includes(e.newValue)) return;
@@ -1551,7 +1618,7 @@ document.addEventListener("click", (e) => {
   if (b.id === "reportCopy") return syncReportLink().then(async (r) => {
     if (r) { await copyText(r.body); toast("Copied to clipboard"); }
   }).catch(() => toast("Couldn't copy text"));
-  if (b.dataset.themeSet) return setTheme(b.dataset.themeSet);
+  if (b.dataset.themeSet) return setTheme(b.dataset.themeSet, b);
   if (b.dataset.radioK) return selectRadio(b);
   if (b.id === "sayExampleBtn") {
     b.disabled = true;
@@ -1592,6 +1659,9 @@ document.addEventListener("click", (e) => {
       .finally(() => { b.disabled = false; });
     return;
   }
+  if (b.id === "stopBtn") return stopNow();
+  if (b.id === "stopQuietBtn") return stopNow(true);
+  if (b.id === "resumeBtn") return save({ muted_until: null });
   if (b.id === "testBtn") return S.playing ? stopNow() : play(wave.id);
   if (b.id === "powerBtn") return save(() => ({ enabled: !S.config.enabled }));
   if (b.dataset.mute !== undefined) {

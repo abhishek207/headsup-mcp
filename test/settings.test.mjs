@@ -401,9 +401,7 @@ test("settings API: wrong setting values trigger the config banner via config.mj
     const checked = spawnSync(process.execPath, [cli, "config", "check", "--json"], { encoding: "utf8" });
     assert.equal(checked.status, 1);
     const problems = JSON.parse(checked.stdout).problems;
-    assert.equal(state.config_problem.problems.length, 3);
-    assert.equal(state.config_problem.more, problems.length - 3);
-    assert.deepEqual(state.config_problem.problems[0], problems[0]);
+    assert.deepEqual(state.config_problem.problems, problems);
     const report = JSON.parse((await post("/api/report/preview", {})).body).details;
     assert.match(report, /^Recent notes: config(?:,|$)/m);
   } finally { writeFileSync(config, good); }
@@ -415,6 +413,9 @@ test("settings page: report link starts disabled, banner stays mounted, and them
   assert.match(html, /id="reportSubmit"[^>]*aria-disabled="true"/);
   assert.doesNotMatch(html, /id="reportSubmit"[^>]*href="/);
   assert.match(html, /id="configBanner"[\s\S]*id="configBannerList"[\s\S]*id="checkConfigBtn"/);
+  assert.match(html, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(html, /id="stopBar"[^>]*role="region"[\s\S]*aria-live="polite"[\s\S]*id="stopBtn"[\s\S]*id="stopQuietBtn"[\s\S]*id="resumeBtn"/);
+  assert.match(html, /Quiet time after a second Stop[\s\S]*min="0"[^>]*max="240"[^>]*data-k="stop\.quiet_minutes"/);
   assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
   assert.match(html, /addEventListener\("storage"/);
   assert.doesNotMatch(html, /<footer class="credits">[\s\S]*id="reportOpen"/, "Report a problem sits apart from credits");

@@ -36,9 +36,7 @@ async function elevenAccount(fresh = false) {
 
 function bannerFor({ recovery, problems }) {
   if (recovery || !problems.length) return recovery;
-  const shown = problems.slice(0, 3);
-  const message = shown.map((p) => `${p.name}: ${p.message}`).join(" ") + (problems.length > 3 ? ` (+${problems.length - 3} more)` : "");
-  return { message, problems: shown, more: Math.max(0, problems.length - 3), using: null, kept: [] };
+  return { message: problems.map((p) => `${p.name}: ${p.message}`).join(" "), problems, using: null, kept: [] };
 }
 
 async function state() {
