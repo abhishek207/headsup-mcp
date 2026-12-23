@@ -190,11 +190,13 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
 
   test("tray exits cleanly when tray.enabled becomes false, stays under 25 MB, and allows only one instance", async () => {
     const dataDir = join(workDir, "tray-data");
+    const playLock = join(workDir, "tray-runtime", "playing.lock");
     mkdirSync(join(dataDir, "requests"), { recursive: true });
+    mkdirSync(join(workDir, "tray-runtime"), { recursive: true });
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "off" } }));
     writeFileSync(join(dataDir, "state.json"), JSON.stringify({ history: [] }));
 
-    const first = spawn(bin, ["tray", "--data", dataDir, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: "ignore" });
+    const first = spawn(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: "ignore" });
     await new Promise((r) => setTimeout(r, 350));
 
     const ps = spawnSync("ps", ["-o", "rss=", "-p", String(first.pid)], { encoding: "utf8" });
@@ -202,7 +204,7 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     assert.ok(rssMb > 0 && rssMb < 25, `expected tray RSS < 25 MB, got ${rssMb.toFixed(1)} MB`);
 
     const dupCode = await new Promise((resolve) => {
-      const dup = spawn(bin, ["tray", "--data", dataDir, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: "ignore" });
+      const dup = spawn(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: "ignore" });
       dup.on("close", resolve);
     });
     assert.equal(dupCode, 0);
@@ -214,30 +216,39 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     assert.equal(code, 0, "tray should exit when tray.enabled becomes false");
   });
 
-  test("keys mode handles off, invalid shortcut, single-holder lock, and exits cleanly after stdin closes", async () => {
+  test("keys mode handles off, invalid shortcut, shared runtime lock across HEADS_UP_HOME, and --playing hold", async () => {
     const dataDir = join(workDir, "keys-data");
+    const otherHome = join(workDir, "keys-other-home");
+    const runtimeDir = join(workDir, "keys-runtime");
+    const playLock = join(runtimeDir, "playing.lock");
     mkdirSync(dataDir, { recursive: true });
+    mkdirSync(otherHome, { recursive: true });
+    mkdirSync(runtimeDir, { recursive: true });
 
     // "off" exits immediately with no stderr.
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: "off" } }));
-    const offRes = spawnSync(bin, ["keys", "--data", dataDir, "--node", "/bin/sh", "--cli", "/usr/bin/true"], { input: "", encoding: "utf8" });
+    const offRes = spawnSync(bin, ["keys", "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true"], {
+      env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8",
+    });
     assert.equal(offRes.status, 0);
     assert.equal(offRes.stderr, "");
 
     // Invalid and duplicate-modifier shortcuts print once to stderr and exit 0 cleanly.
     for (const bad of ["not-a-valid-key", "ctrl+ctrl+s", "s"]) {
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: bad } }));
-      const badRes = spawnSync(bin, ["keys", "--data", dataDir, "--node", "/bin/sh", "--cli", "/usr/bin/true"], { input: "", encoding: "utf8" });
+      const badRes = spawnSync(bin, ["keys", "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true"], {
+        env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8",
+      });
       assert.equal(badRes.status, 0, bad);
       const badLines = badRes.stderr.trim().split("\n").filter(Boolean);
       assert.equal(badLines.length, 1, `${bad}: expected one stderr warning, got: ${badRes.stderr}`);
       assert.match(badLines[0], /shortcut/i);
     }
 
-    // Valid shortcut: if the runner allows Carbon hotkeys, verify linger, --playing hold/reset, and single-owner lock;
+    // Valid shortcut: if the runner allows Carbon hotkeys, verify linger, --playing hold/reset, and shared runtime lock;
     // if the headless runner refuses Carbon hotkeys, verify clean exit 0 with one stderr line.
-    const playLock = join(dataDir, "playing.lock");
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: "ctrl+alt+f19" } }));
+    writeFileSync(join(otherHome, "config.json"), JSON.stringify({ stop: { shortcut: "ctrl+alt+f18" } }));
     writeFileSync(playLock, JSON.stringify({ pid: process.pid }));
     const child = spawn(bin, ["keys", "--node", "/bin/sh", "--cli", "/usr/bin/true", "--playing", playLock, "--linger", "0.35"], {
       env: { ...process.env, HEADS_UP_HOME: dataDir },
@@ -254,9 +265,9 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
       assert.equal(exitedEarly, 0);
       assert.equal(stderr.trim().split("\n").filter(Boolean).length, 1);
     } else {
-      // Second keys process exits immediately because keys.lock is already held.
+      // A second keys process with a different HEADS_UP_HOME exits immediately because keys.lock lives in the shared runtime dir.
       const dup = spawnSync(bin, ["keys", "--node", "/bin/sh", "--cli", "/usr/bin/true", "--playing", playLock], {
-        env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8", timeout: 2000,
+        env: { ...process.env, HEADS_UP_HOME: otherHome }, input: "", encoding: "utf8", timeout: 2000,
       });
       assert.equal(dup.status, 0);
       assert.equal(dup.stderr, "");

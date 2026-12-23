@@ -61,10 +61,11 @@ jobs:
 
           // Measure closed tray RSS (idle for 2s).
           const mDir = join(dataRoot, "measure");
+          const mPlay = join(mDir, "playing.lock");
           mkdirSync(join(mDir, "requests"), { recursive: true });
           writeFileSync(join(mDir, "config.json"), JSON.stringify({ tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "auto" } }));
           writeFileSync(join(mDir, "state.json"), JSON.stringify({ history: [] }));
-          const trayProc = spawn(bin, ["tray", "--data", mDir, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: ["ignore", "ignore", "pipe"] });
+          const trayProc = spawn(bin, ["tray", "--data", mDir, "--playing", mPlay, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: ["ignore", "ignore", "pipe"] });
           let trayErr = "";
           trayProc.stderr.on("data", (d) => (trayErr += d.toString()));
           await new Promise((r) => setTimeout(r, 2000));
@@ -221,7 +222,7 @@ jobs:
             st.waiting.forEach((w, i) => writeFileSync(join(dir, "requests", `req-${i}.json`), JSON.stringify(w)));
             for (const theme of ["light", "dark"]) {
               const out = join(outDir, `${name}-${theme}.png`);
-              const r = spawnSync(bin, ["tray", "--data", dir, "--theme", theme, "--render", out], { encoding: "utf8" });
+              const r = spawnSync(bin, ["tray", "--data", dir, "--playing", join(dir, "playing.lock"), "--theme", theme, "--render", out], { encoding: "utf8" });
               if (r.status !== 0) throw new Error(`render ${name}-${theme} failed: ${r.stderr}`);
             }
           }

@@ -132,13 +132,10 @@ let kISOPlain = ISO8601DateFormatter()
 let kClockFmt: DateFormatter = { let f = DateFormatter(); f.dateStyle = .none; f.timeStyle = .short; return f }()
 
 func parseISO(_ s: String?) -> Date? { s.flatMap { kISOFrac.date(from: $0) ?? kISOPlain.date(from: $0) } }
-
 func relTime(_ iso: String?, now: Date = Date()) -> String {
     guard let d = parseISO(iso) else { return "" }
     let s = max(0, Int(now.timeIntervalSince(d)))
-    if s < 45 { return "Just now" }
-    if s < 3600 { return "\(max(1, s / 60))m ago" }
-    return s < 86400 ? "\(s / 3600)h ago" : "\(s / 86400)d ago"
+    return s < 45 ? "Just now" : s < 3600 ? "\(max(1, s / 60))m ago" : s < 86400 ? "\(s / 3600)h ago" : "\(s / 86400)d ago"
 }
 
 func defaultDataDir() -> String {
@@ -146,16 +143,20 @@ func defaultDataDir() -> String {
     return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/heads-up").path
 }
 
+func defaultPlaybackDir() -> String { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".headsup-playback").path }
+
+func resolvePlaybackPaths(_ playingArg: String?) -> (playLock: String, keysLock: String) {
+    let play = trim(playingArg).isEmpty ? (defaultPlaybackDir() as NSString).appendingPathComponent("playing.lock") : trim(playingArg)
+    return (play, ((play as NSString).deletingLastPathComponent as NSString).appendingPathComponent("keys.lock"))
+}
+
 func readConfig(dataDir: String) -> TrayConfig {
-    let u = URL(fileURLWithPath: dataDir).appendingPathComponent("config.json")
-    return (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(TrayConfig.self, from: $0) }
-        ?? TrayConfig(muted_until: nil, tray: nil, stop: nil)
+    (try? Data(contentsOf: URL(fileURLWithPath: dataDir).appendingPathComponent("config.json")))
+        .flatMap { try? JSONDecoder().decode(TrayConfig.self, from: $0) } ?? TrayConfig(muted_until: nil, tray: nil, stop: nil)
 }
 
 func playingPid(lockPath: String) -> Int32? {
-    guard let d = try? Data(contentsOf: URL(fileURLWithPath: lockPath)),
-          let lock = try? JSONDecoder().decode(PlayLock.self, from: d),
-          let pid = lock.pid, pid > 0 else { return nil }
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: lockPath)), let pid = (try? JSONDecoder().decode(PlayLock.self, from: d))?.pid, pid > 0 else { return nil }
     return (kill(pid, 0) == 0 || errno == EPERM) ? pid : nil
 }
 
@@ -246,9 +247,7 @@ func safeAttributed(_ raw: String, pal: Palette, font: NSFont, ink: NSColor) -> 
 }
 
 func fnvHex(_ s: String) -> String {
-    var h: UInt64 = 14695981039346656037
-    for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
-    return String(format: "%016llx", h)
+    String(format: "%016llx", s.utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 })
 }
 
 func acquireLock(_ path: String) -> Int32? {
@@ -755,7 +754,7 @@ struct CardContentView: View {
     private var confirmHeaderRow: some View {
         HStack(spacing: 10) {
             ZStack { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(pal.accentGrad); Image(nsImage: pingIcon(state: .idle, template: false, tint: pal.onAcc)).frame(width: 16, height: 16) }
-                .frame(width: 28, height: 28).shadow(color: (pal.dark ? Color.black.opacity(0.35) : pal.accA.withAlphaComponent(0.28)).su, radius: 5, x: 0, y: 2).accessibilityHidden(true)
+                .frame(width: 28, height: 28).shadow(color: pal.dark ? Color.black.opacity(0.35) : pal.accA.withAlphaComponent(0.28).su, radius: 5, x: 0, y: 2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Heads-up").font(pal.uiFont(13.5, .semibold)).foregroundColor(pal.ink.su)
                 Text("Settings confirmation").font(pal.uiFont(11.5, .medium)).foregroundColor(pal.ink3.su)
@@ -1055,19 +1054,24 @@ struct TrayContentView: View {
 }
 
 class TrayController: NSObject {
-    let dataDir: String; let cli: CLIRunner; let theme: String?
+    let dataDir, playLockPath, keysLockPath: String; let explicitPlay: Bool; let cli: CLIRunner; let theme: String?
     var lockFd: Int32 = -1; var item: NSStatusItem?; var panel: FloatingPanel?
     private var hotKey: HotKeyManager!; private var playWatcher: PlayingWatcher?
     private var watchers: [String: DispatchSourceFileSystemObject] = [:]
     private var muteTimer, keyRetryTimer: DispatchSourceTimer?; private var sigSrc: DispatchSourceSignal?
     private var monitor: Any?; private var reloadJob: DispatchWorkItem?; private var lastIconState: TrayIconState = .idle
 
-    init(_ dataDir: String, _ cli: CLIRunner, _ theme: String?) {
-        self.dataDir = dataDir; self.cli = cli; self.theme = theme; super.init()
+    init(_ dataDir: String, _ playingArg: String?, _ cli: CLIRunner, _ theme: String?) {
+        let paths = resolvePlaybackPaths(playingArg)
+        self.dataDir = dataDir; self.playLockPath = paths.playLock; self.keysLockPath = paths.keysLock
+        self.explicitPlay = !trim(playingArg).isEmpty; self.cli = cli; self.theme = theme; super.init()
         self.hotKey = HotKeyManager { [weak self] in self?.cli.run(["stop"]) }
     }
 
-    var playLockPath: String { (dataDir as NSString).appendingPathComponent("playing.lock") }
+    private func currentPlayingPid() -> Int32? {
+        if let p = playingPid(lockPath: playLockPath) { return p }
+        return explicitPlay ? nil : playingPid(lockPath: (dataDir as NSString).appendingPathComponent("playing.lock"))
+    }
 
     func loadSnap(forRender: Bool = false) -> TraySnap {
         let base = URL(fileURLWithPath: dataDir), cfg = readConfig(dataDir: dataDir)
@@ -1080,7 +1084,7 @@ class TrayController: NSObject {
             }
         }
         wait.sort { (parseISO($0.t) ?? .distantPast) > (parseISO($1.t) ?? .distantPast) }
-        return TraySnap(cfg: cfg, speaking: playingPid(lockPath: playLockPath) != nil, waiting: wait, history: hist,
+        return TraySnap(cfg: cfg, speaking: currentPlayingPid() != nil, waiting: wait, history: hist,
                         shortcutDisplay: forRender ? parseShortcut(cfg.shortcut).displayText : hotKey.display)
     }
 
@@ -1095,7 +1099,7 @@ class TrayController: NSObject {
 
     private func syncHotKey(_ cfg: TrayConfig) {
         keyRetryTimer?.cancel(); keyRetryTimer = nil
-        if case .lockedByOther = hotKey.apply(rawShortcut: cfg.shortcut, lockPath: (dataDir as NSString).appendingPathComponent("keys.lock")) {
+        if case .lockedByOther = hotKey.apply(rawShortcut: cfg.shortcut, lockPath: keysLockPath) {
             keyRetryTimer = scheduleTimer(after: kKeysLingerSec + 1.0) { [weak self] in guard let self else { return }; self.syncHotKey(readConfig(dataDir: self.dataDir)) }
         }
     }
@@ -1142,11 +1146,7 @@ class TrayController: NSObject {
     }
 
     private func attachWatchers() {
-        let targets = [
-            ("req", (dataDir as NSString).appendingPathComponent("requests")),
-            ("cfg", (dataDir as NSString).appendingPathComponent("config.json")),
-            ("st", (dataDir as NSString).appendingPathComponent("state.json"))
-        ]
+        let targets = [("dir", dataDir), ("req", (dataDir as NSString).appendingPathComponent("requests")), ("cfg", (dataDir as NSString).appendingPathComponent("config.json")), ("st", (dataDir as NSString).appendingPathComponent("state.json"))]
         for (key, path) in targets where watchers[key] == nil && FileManager.default.fileExists(atPath: path) {
             let fd = open(path, O_EVTONLY); guard fd >= 0 else { continue }
             let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete, .extend], queue: .main)
@@ -1241,7 +1241,6 @@ func readStdinLine() -> Data? {
     }
     return bytes.isEmpty ? nil : Data(bytes)
 }
-
 func argVal(_ args: [String], _ flag: String) -> String? { args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -1264,7 +1263,7 @@ if mode == "card" {
     ctrl.lockFd = fd; ctrl.start(showWindow: !headless, inspectUI: headless && inspectUI); app.run()
 } else if mode == "tray" {
     guard argVal(args, "--data") != nil else { fputs("Missing --data\n", stderr); exit(2) }
-    let ctrl = TrayController(dataDir, cliRunner, themeArg)
+    let ctrl = TrayController(dataDir, argVal(args, "--playing"), cliRunner, themeArg)
     if let out = renderOut {
         let snap = ctrl.loadSnap(forRender: true), pal = Palette.resolve(themeArg)
         let view = TrayContentView(snap: snap, pal: pal, offscreen: true) { _, _ in }
@@ -1275,9 +1274,9 @@ if mode == "card" {
 } else if mode == "keys" {
     let linger = max(0.05, argVal(args, "--linger").flatMap(Double.init) ?? kKeysLingerSec)
     let raw = argVal(args, "--shortcut") ?? readConfig(dataDir: dataDir).shortcut
-    let playPath = argVal(args, "--playing") ?? (dataDir as NSString).appendingPathComponent("playing.lock")
+    let paths = resolvePlaybackPaths(argVal(args, "--playing"))
     let hk = HotKeyManager { cliRunner.run(["stop"]) }
-    guard case .registered = hk.apply(rawShortcut: raw, lockPath: (dataDir as NSString).appendingPathComponent("keys.lock")) else { hk.stop(); exit(0) }
+    guard case .registered = hk.apply(rawShortcut: raw, lockPath: paths.keysLock) else { hk.stop(); exit(0) }
     var stdinClosed = false, lingerTimer: DispatchSourceTimer?
     var pw: PlayingWatcher!
     func syncLinger(_ pid: Int32?) {
@@ -1286,7 +1285,7 @@ if mode == "card" {
         if pid != nil { lingerTimer?.cancel(); lingerTimer = nil }
         else if lingerTimer == nil { lingerTimer = scheduleTimer(after: linger) { pw.stop(); hk.stop(); exit(0) } }
     }
-    pw = PlayingWatcher(lockPath: playPath) { pid in syncLinger(pid) }
+    pw = PlayingWatcher(lockPath: paths.playLock) { pid in syncLinger(pid) }
     let sigSrc = watchSigTerm { pw.stop(); hk.stop(); exit(0) }
     withExtendedLifetime((hk, pw, sigSrc)) {
         watchStdinEOF { stdinClosed = true; syncLinger(pw.syncPid()) }
