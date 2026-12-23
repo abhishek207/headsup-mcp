@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "heads-up",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "Spoken notifications on Mac, Linux and Windows (early) when your coding agent finishes a task or needs you.",
   "author": { "name": "Brand Bakery", "url": "https://brandbakery.tech" },
   "repository": "https://github.com/abhishek207/headsup-mcp",

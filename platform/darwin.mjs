@@ -71,6 +71,11 @@ export function playStream(signal, filter = null) {
   };
 }
 // A Mac always has an output device; afplay plays even with no one logged in at the screen.
+export function screenLocked() {
+  const { stdout, status } = spawnSync("/usr/sbin/ioreg", ["-n", "Root", "-d", "1"], { encoding: "utf8", timeout: 500 });
+  return status !== 0 || !/"kCGSSessionOnConsoleKey"\s*=\s*Yes/.test(stdout) || /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(stdout);
+}
+
 export const audioReady = () => true;
 
 const osa = async (script) => (await run("osascript", ["-e", script])).stdout.trim();

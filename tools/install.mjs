@@ -1,24 +1,7 @@
 #!/usr/bin/env node
-// One-command setup for heads-up on this computer (macOS, Linux or Windows). Safe to run
-// again after an update.
-//   headsup install              install or update
-//   headsup install --dry-run    show what would change, change nothing
-//   headsup uninstall            take it all out again (keeps your settings and recordings)
-//   npx headsup-mcp install      the same, without a checkout
-//
-// Heads-up ships as a plugin for Claude Code and Codex (MCP server, skill and hooks in one).
-// This script:
-//   1. checks Node and ffmpeg (ffmpeg is only needed to record new lines), and on Linux the
-//      sound, call and keyring tools heads-up uses
-//   2. builds the helper into DATA/bin: the call detector on macOS (Xcode command line tools),
-//      the Windows helper with the C# compiler Windows ships with; Linux needs none
-//   3. Claude Code: adds the heads-up marketplace and installs the plugin, allows its
-//      notify_user tool, and removes the pre-plugin setup (MCP entry, hooks, CLAUDE.md section)
-//   4. Codex: adds the marketplace and installs the plugin; its hooks still need trusting in /hooks
-//   5. writes the headsup command to ~/.local/bin (headsup.cmd on Windows)
-// Anything it can't do is printed with the command to do it by hand.
-//
-// Where the plugin comes from: --source <path|owner/repo>, else this checkout, else GitHub.
+// Installs or updates Heads-up, its helpers, plugins, and CLI shim.
+// --dry-run shows the changes. --uninstall keeps settings and recordings.
+// --source accepts a local checkout or an owner/repo.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -213,10 +196,12 @@ async function main() {
   if (uninstall) {
     if (process.platform === "darwin") {
       const { setTray } = await import("../tray.mjs");
+      const { revokePopup } = await import("../popup.mjs");
       const { updateConfig } = await import("../config.mjs");
       act("stop the menu bar and remove its login item", () => {
+        revokePopup();
         setTray(false);
-        updateConfig((c) => { c.tray.enabled = false; c.tray.start_at_login = false; });
+        updateConfig((c) => { c.answer.popup = false; });
       });
     }
     if (claude) {
@@ -291,7 +276,7 @@ async function main() {
   if (codex) {
     step("add the heads-up marketplace to Codex", "codex", ["plugin", "marketplace", "add", source], already);
     step("install the heads-up plugin in Codex", "codex", ["plugin", "add", PLUGIN], already);
-    say("!", "In Codex, open /hooks once and trust heads-up's three hooks (Codex asks before running any plugin hook).");
+    say("!", "In Codex, open /hooks once and trust the Heads-up hooks (Codex asks before running any plugin hook).");
   }
 
   // 5. Command

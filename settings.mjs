@@ -265,17 +265,13 @@ const server = createServer(async (req, res) => {
       if (!mac() || typeof body.enabled !== "boolean" || typeof body.start_at_login !== "boolean")
         return json(400, { error: "Menu bar controls are available on Mac only." });
       setTray(body.enabled, body.start_at_login);
-      updateConfig((c) => { Object.assign(c.tray, {
-        enabled: body.enabled, start_at_login: body.enabled && body.start_at_login,
-      }); });
       return json(200, await state());
     }
     if (req.method === "POST" && url.pathname === "/api/popup-approval") {
       const { enabled } = await readBody(req);
       if (typeof enabled !== "boolean") return json(400, { error: "Choose whether to allow popup approval." });
       approvalPrompt?.abort();
-      const ctrl = new AbortController();
-      approvalPrompt = ctrl;
+      const ctrl = approvalPrompt = new AbortController();
       res.once("close", () => ctrl.abort());
       try {
         if (enabled && !await confirmPopup(loadConfig().theme, ctrl.signal))

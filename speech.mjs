@@ -8,7 +8,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { dirname, join } from "node:path";
-import { DATA } from "./paths.mjs";
+import { DATA, writeJson } from "./paths.mjs";
 import { PAUSE_MS, PROVIDERS, PROVIDER_NAMES, VOICES, cachedSegment, concatClips, extractGreeting, extractMessage, hasKey, joinClips, joinClipsAsync, levelClip, localParts, pcmOf, pcmSeconds, segKey, synth } from "./tts.mjs";
 
 const SEGMENTS = join(DATA, "segments");
@@ -36,6 +36,7 @@ function plainWord(word) {
 
 // A key, token or hash: a long run of word characters with a part that mixes letters and digits.
 function looksLikeKey(core) {
+  if (/[$=]/.test(core) || (core.includes(":") && !/^\d{1,2}:\d{2}(?::\d{2})?$/.test(core))) return true;
   const mixed = (part) => part.length >= 6 && /\d/.test(part) && /[A-Za-z]/.test(part);
   return core.length >= 20 && /^[\w+/=.-]+$/.test(core) && core.split(/[-_.]/).some(mixed);
 }
@@ -54,6 +55,7 @@ export function cleanMessage(text, max = 160) {
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/https?:\/\/\S+/g, "a link")
+    .replace(/\b(?:sudo\s+|(?:curl|wget|npx|bash|sh|chmod|rm)\s+-|git\s+(?:push|pull|clone|checkout|status)\b|npm\s+(?:run|test|install)\b|export\s+\w+[=])[^.?!;]*/gi, "a command")
     .replace(/\S+/g, plainWord)
     .replace(/[*#>~|[\]{}<>\\^=]/g, " ")
     .replace(/(^|\s)_+|_+(\s|$)/g, " ")
@@ -87,9 +89,7 @@ export function spend(provider, chars, kind = "other") {
   d.by[kind] = (d.by[kind] ?? 0) + chars;
   const keep = Object.keys(u.days).sort().slice(-62);
   u.days = Object.fromEntries(keep.map((k) => [k, u.days[k]]));
-  const tmp = `${USAGE}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(u, null, 2) + "\n");
-  renameSync(tmp, USAGE);
+  writeJson(USAGE, u);
 }
 
 export const spentToday = (provider) => readUsage().days[day()]?.[provider] ?? 0;

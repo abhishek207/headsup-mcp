@@ -23,6 +23,8 @@ const spawnSync = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
   const key = path.join(data, "mock-keychain");
   const job = path.join(data, "mock-launchd");
+  if (command === "/usr/sbin/ioreg") return { status: 0, stdout: '"kCGSSessionOnConsoleKey"=Yes ' +
+    (fs.existsSync(path.join(data, "mock-locked")) ? '"CGSSessionScreenIsLocked"=Yes' : "") };
   if (command === "/bin/launchctl") {
     if (args[0] === "print") return fs.existsSync(job) ? { status: 0, stdout: "\tstate = running\n" } : { status: 1 };
     if (args[0] === "bootstrap") fs.writeFileSync(job, fs.readFileSync(args[2]));

@@ -101,9 +101,9 @@ Check the manifests with `npm run validate`.
 | Codex | Permissions and questions. Use Codex for plan approval. |
 | Antigravity (agy) | No permission hook is available. Voice alerts through MCP still work. |
 
-Open **Popup and menu bar** in Heads-up settings to turn on cards. The card shows the full tool input when it fits. The Accept button requires separate confirmation on your Mac and applies to one request. The system key store records that confirmation. This is a guard: programs running as you can also reach the key store. Dismissing a card or letting it time out leaves the agent's own prompt available.
+Open **Popup and menu bar** in Heads-up settings to turn on cards. Popups work with voice alerts turned off. The card shows the full tool input when it fits. The Accept button requires separate confirmation on your Mac and applies to one request. The system key store records that confirmation. The popup guards against accidents and websites. A program already running as you on this computer could get round it. Dismissing a card or letting it time out leaves the agent's own prompt available.
 
-Use `headsup tray on`, `headsup tray off`, or `headsup tray status` for the Mac menu bar icon. A waiting request can repeat once after five minutes by default. Existing values for `hooks.idle_reminder` carry over to `remind.enabled`.
+Use `headsup tray on`, `headsup tray off`, or `headsup tray status` for the Mac menu bar icon. On a new install, an unanswered alert can repeat once after five minutes. Existing settings with no reminder preference keep reminders off. Existing values for `hooks.idle_reminder` carry over to `remind.enabled`.
 
 Any MCP client can run the server on its own over stdio:
 

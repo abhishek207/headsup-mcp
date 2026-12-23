@@ -102,19 +102,23 @@ test("hook: Codex's approval request alerts approval and leaves the decision to 
 
 test("hook: Claude's registered permission hook stores words and Notification uses them once", async () => {
   const registration = JSON.parse(readFileSync(new URL("../hooks/hooks.json", import.meta.url))).hooks.PermissionRequest[0].hooks[0];
-  assert.notEqual(registration.async, true);
-  assert.ok(registration.timeout > 120);
+  assert.equal(registration.async, true);
+  assert.equal(registration.timeout, 15);
   assert.equal(registration.command, 'node "${CLAUDE_PLUGIN_ROOT}/hook.mjs" claude-code --stash-permission');
   config();
   const before = historyLength();
-  const r = hook({ ...permission, args: ["claude-code", "--stash-permission"] });
+  const r = hook({ ...permission, session_title: "Fix error: missing file at 10:30 with auth:fixture", tool_use_id: "auth:fixture", args: ["claude-code", "--stash-permission"] });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, "");
   const pending = read("pending/test-session.json", {});
   assert.equal(pending.tool, "Bash");
+  const [request] = listWaiting();
+  assert.match(request.title, /error: missing file at 10:30/);
+  assert.doesNotMatch(request.title, /auth:fixture/);
+  assert.equal(request.callId, null);
   assert.doesNotMatch(JSON.stringify(pending), /npm test/);
   assert.equal(historyLength(), before);
-  hook({ ...prompt, args: ["claude-code"] });
+  hook({ ...prompt, message: "Claude needs your permission to use Bash.", args: ["claude-code"] });
   const a = await nextAlert(before);
   assert.equal(a.source, "hook:Notification");
   assert.equal(a.app, "claude-code");
@@ -149,7 +153,7 @@ test("both registered apps open and close requests, including prototype names", 
     }
 
     await event("PermissionRequest", { tool_name: "ExitPlanMode" });
-    assert.deepEqual(listWaiting().map((r) => r.kind), ["plan"]);
+    assert.deepEqual(listWaiting().map((r) => r.kind).sort(), ["permission", "plan"]);
     assert.notEqual(listWaiting()[0].id, row.id);
     await event("Stop", { last_assistant_message: "Should I stage the change?" });
     assert.deepEqual(listWaiting().map((r) => [r.kind, r.need]), [["text", "Should I stage the change?"]]);
@@ -242,7 +246,7 @@ test("hook: saved permission words are dropped when stale, about another tool, o
 
   save(file, "Edit", "Another tool.");
   before = historyLength();
-  hook({ ...prompt, message: "Claude needs your permission to use Bash" });
+  hook({ ...prompt, message: "Claude needs your permission to use Bash." });
   assert.equal((await nextAlert(before)).message, undefined);
 
   save(file, "Bash", "Answered.");
@@ -325,4 +329,16 @@ test("hook: a finished turn still alerts when only another session has called no
   startTurn(600);
   hook(stop, env);
   assert.equal((await nextAlert(1)).source, "hook:Stop");
+});
+
+test("concurrent prompt hooks keep each session's start time private", async () => {
+  await Promise.all(Array.from({ length: 10 }, (_, i) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [HOOK], { stdio: ["pipe", "ignore", "ignore"],
+      env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" } });
+    child.on("error", reject);
+    child.on("close", (code) => code ? reject(new Error(`hook exited ${code}`)) : resolve());
+    child.stdin.end(JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: `turn-${i}` }));
+  })));
+  assert.equal(Object.keys(read("turns.json", {})).length, 10);
+  if (process.platform !== "win32") assert.equal(statSync(join(DATA, "turns.json")).mode & 0o077, 0);
 });

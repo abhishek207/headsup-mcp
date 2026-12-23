@@ -1,52 +1,46 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { DATA, ROOT } from "./paths.mjs";
+import { DATA } from "./paths.mjs";
 import { mac, trayProgram, trayReady } from "./popup.mjs";
 import { atomicWrite } from "./storage.mjs";
+import { updateConfig } from "./config.mjs";
 
-const label = "app.heads-up.tray." + createHash("sha256").update(DATA).digest("hex").slice(0, 12);
-const job = () => `gui/${process.getuid()}`;
-const plist = join(DATA, `${label}.plist`);
-const loginPlist = () => join(homedir(), "Library", "LaunchAgents", `${label}.plist`);
+const data = resolve(DATA);
+const label = "app.heads-up.tray." + createHash("sha256").update(data).digest("hex").slice(0, 12);
+const plist = join(data, `${label}.plist`);
 const launch = (...args) => spawnSync("/bin/launchctl", args, { encoding: "utf8" });
+const domain = () => `gui/${process.getuid()}`;
+const job = () => `${domain()}/${label}`;
+const running = (state) => /^\s*state = running$/m.test(state.stdout ?? "");
 const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-const jobState = () => launch("print", `${job()}/${label}`);
-export const trayRunning = () => mac() && /^\s*state = running$/m.test(jobState().stdout ?? "");
+export const trayRunning = () => mac() && running(launch("print", job()));
 export function setTray(on, login = false) {
-  if (!mac()) { if (on) throw new Error("Mac only for now."); return; }
-  if (!on) {
-    if (jobState().status === 0 && launch("bootout", `${job()}/${label}`).status !== 0 && jobState().status === 0) throw new Error("Could not stop the menu bar icon.");
-    rmSync(loginPlist(), { force: true });
-    rmSync(plist, { force: true });
-    return;
+  if (!mac()) throw new Error("Mac only for now.");
+  const home = homedir();
+  const loginPlist = join(home, "Library", "LaunchAgents", `${label}.plist`);
+  const state = launch("print", job());
+  if (!on || !running(state)) {
+    if (on && !trayReady()) throw new Error("The Mac menu bar program is not installed.");
+    if (state.status === 0 && launch("bootout", job()).status !== 0) throw new Error("Could not stop the menu bar icon.");
   }
-  if (!trayReady()) throw new Error("The Mac menu bar program is not installed.");
-  const args = [trayProgram, "tray", "--data", DATA, "--node", process.execPath, "--cli", join(ROOT, "cli.mjs")];
-  const body = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>Label</key><string>${label}</string>
-<key>RunAtLoad</key><true/><key>ProgramArguments</key><array>${args.map((a) => `<string>${xml(a)}</string>`).join("")}</array>
-</dict></plist>
-`;
-  const running = trayRunning();
-  const write = (file) => {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    atomicWrite(file, body);
-  };
-  if (!running) {
-    write(plist);
-    const result = jobState().status === 0 ? launch("kickstart", `${job()}/${label}`) : launch("bootstrap", job(), plist);
-    if (result.status !== 0 && !trayRunning()) throw new Error("Could not start the menu bar icon from this Mac login.");
-  }
-  try {
-    if (login) write(loginPlist());
-    else rmSync(loginPlist(), { force: true });
-  } catch (e) {
-    if (!running) launch("bootout", `${job()}/${label}`);
-    throw e;
-  }
+  if (on) {
+    const args = [trayProgram, "tray", "--data", data, "--node", "/bin/sh", "--cli", join(home, ".local", "bin", "headsup")];
+    const body = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+<key>Label</key><string>${label}</string><key>RunAtLoad</key><true/>
+<key>EnvironmentVariables</key><dict><key>HEADS_UP_HOME</key><string>${xml(data)}</string></dict>
+<key>ProgramArguments</key><array>${args.map((a) => `<string>${xml(a)}</string>`).join("")}</array>
+</dict></plist>\n`;
+    atomicWrite(plist, body);
+    if (!running(state) && launch("bootstrap", domain(), plist).status !== 0) throw new Error("Could not start the menu bar icon from this Mac login.");
+    if (login) {
+      mkdirSync(dirname(loginPlist), { recursive: true, mode: 0o700 });
+      try { atomicWrite(loginPlist, body); } catch (e) { if (!running(state)) launch("bootout", job()); throw e; }
+    }
+  } else rmSync(plist, { force: true });
+  if (!on || !login) rmSync(loginPlist, { force: true });
+  updateConfig((c) => { c.tray.enabled = on; c.tray.start_at_login = on && login; });
 }

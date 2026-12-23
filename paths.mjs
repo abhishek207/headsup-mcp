@@ -28,7 +28,9 @@ export function claudeAppData(platform = process.platform, env = process.env, ho
   if (platform === "win32") return join(env.APPDATA || join(home, "AppData", "Roaming"), "Claude");
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), "Claude");
 }
-mkdirSync(DATA, { recursive: true, mode: 0o700 }); // private: alert log, Claude's lines, settings
+try { mkdirSync(DATA, { recursive: true, mode: 0o700 }); } catch { /* Readers report inaccessible data. */ }
+
+export { writeJson } from "./storage.mjs";
 
 const HELPER_NAME = { darwin: "media-in-use", win32: "headsup-win.exe" }[process.platform] ?? null;
 export const HELPER = HELPER_NAME
@@ -46,5 +48,7 @@ export function rememberRoot(root = ROOT) {
   }
 }
 const ROOT_FILE = join(DATA, "root");
-const recorded = existsSync(ROOT_FILE) ? readFileSync(ROOT_FILE, "utf8") : null;
-if (/[\\/]plugins[\\/]cache[\\/]/.test(ROOT) && recorded !== ROOT) rememberRoot();
+if (/[\\/]plugins[\\/]cache[\\/]/.test(ROOT)) {
+  try { if (readFileSync(ROOT_FILE, "utf8") !== ROOT) rememberRoot(); }
+  catch { rememberRoot(); }
+}

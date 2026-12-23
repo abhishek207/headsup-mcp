@@ -176,7 +176,7 @@ async function handle(msg) {
       return {
         protocolVersion: msg.params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "heads-up", version: "1.7.1" },
+        serverInfo: { name: "heads-up", version: "1.8.0" },
         // Claude Code puts server instructions in the agent's system prompt.
         ...(USER_NOTE && { instructions: USER_NOTE }),
       };

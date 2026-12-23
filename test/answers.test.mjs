@@ -1,13 +1,13 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "node:test";
-import { closeRequest, listWaiting, openRequest } from "../requests.mjs";
+import { closeRequest, listWaiting, openRequest, reminderMark } from "../requests.mjs";
 import { remindDue } from "../remind.mjs";
 import { loadConfig } from "../config.mjs";
 
@@ -30,9 +30,13 @@ const permission = { hook_event_name: "PermissionRequest", session_id: "sample",
 const question = { hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_input: { questions: [
   { question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }] },
 ] } };
-const hook = (event, reply, app = "claude-code", ...args) => {
-  const p = spawnSync(process.execPath, argv("hook.mjs", app, ...args), {
-    env: env(reply), encoding: "utf8", input: JSON.stringify({ ...permission, ...event }), timeout: 9000,
+const timestamp = () => new Date().toISOString();
+const entry = (id, name, input) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } }) + "\n";
+const hook = (event, reply, app = "claude-code") => {
+  const input = { ...permission, ...event, transcript_path: join(DATA, "transcript.jsonl") };
+  writeFileSync(input.transcript_path, entry("call", input.tool_name, input.tool_input));
+  const p = spawnSync(process.execPath, argv("popup-hook.mjs", app), {
+    env: env(reply), encoding: "utf8", input: JSON.stringify(input), timeout: 9000,
   });
   assert.equal(p.status, 0, p.stderr || p.error?.message);
   return p.stdout ? JSON.parse(p.stdout) : null;
@@ -56,7 +60,7 @@ test("permissions accept once, decline, or return the user's change for both app
   config();
   writeFileSync(keyFile, "approved-v1");
   for (const app of ["claude-code", "codex"]) {
-    const ask = (decision, text) => hook({}, { decision, text }, app, ...(app === "claude-code" ? ["--stash-permission"] : [])).hookSpecificOutput.decision;
+    const ask = (decision, text) => hook({}, { decision, text }, app).hookSpecificOutput.decision;
     assert.deepEqual(ask("accept"), { behavior: "allow" });
     assert.deepEqual(ask("decline"), { behavior: "deny", message: "The user declined this." });
     assert.deepEqual(ask("change", "Please use the other file."), { behavior: "deny", message: "The user answered: Please use the other file." });
@@ -85,8 +89,12 @@ test("question choices and replies use the agent's own response shape", () => {
 test("plans need their complete text, Codex plans never show, and Stop continues once", () => {
   config();
   writeFileSync(keyFile, "approved-v1");
-  const plan = { ...question, tool_name: "ExitPlanMode", tool_input: { plan: "Check the sample." } };
-  assert.equal(hook(plan, { decision: "accept" }).hookSpecificOutput.permissionDecision, "allow");
+  const planFilePath = join(DATA, "plan.md");
+  writeFileSync(planFilePath, "Check the sample.");
+  const plan = { hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", tool_input: { plan: "Check the sample.", planFilePath } };
+  assert.equal(hook(plan, { decision: "accept" }).hookSpecificOutput.decision.behavior, "allow");
+  writeFileSync(planFilePath, "Revised sample.");
+  assert.equal(hook(plan, { decision: "accept" }), null);
   assert.equal(hook({ ...plan, tool_input: {} }, { decision: "accept" }), null);
   const before = cards().length;
   assert.equal(hook({ ...plan, hook_event_name: "PermissionRequest" }, { decision: "accept" }, "codex"), null);
@@ -96,6 +104,8 @@ test("plans need their complete text, Codex plans never show, and Stop continues
     { decision: "block", reason: "The user answered: Yes, stage it." });
   assert.equal(hook({ ...stop, stop_hook_active: true }, { decision: "change", text: "Once is enough." }), null);
   assert.equal(cards().filter((c) => c.kind === "text").length, 1);
+  hook({ ...stop, last_assistant_message: "Should I run `printf sample`?" }, { decision: "dismiss" });
+  assert.match(cards().at(-1).detail, /printf sample/);
   assert.deepEqual(hook(stop, { decision: "decline" }), { decision: "block", reason: "The user declined this." });
 });
 
@@ -106,7 +116,11 @@ test("unconfirmed, oversized, malformed, second line, wrong id and crash cannot 
   writeFileSync(keyFile, "approved-v1");
   assert.equal(hook({ tool_input: { command: "x".repeat(20_001) } }, { decision: "accept" }), null);
   assert.equal(cards().at(-1).accept, false);
+  assert.equal(hook({ tool_input: null }, { decision: "accept" }), null);
+  assert.equal(cards().at(-1).ask, "Allow Bash?");
   for (const reply of [
+    { decision: "accept", text: "unexpected" }, { decision: "accept", mode: "bytes" },
+    { decision: "change", text: "\u0000\u200b" }, { decision: "change", text: "invalid\ud800" },
     { decision: "dismiss" }, { decision: "timeout" }, { decision: "unknown" }, { id: "another-card", decision: "accept" },
     ...["bad", "blank", "double", "crash"].map((mode) => ({ mode, decision: "accept" })),
   ]) assert.equal(hook({}, reply), null);
@@ -119,13 +133,16 @@ test("unconfirmed, oversized, malformed, second line, wrong id and crash cannot 
 });
 
 function startHook(id, reply) {
-  const child = spawn(process.execPath, argv("hook.mjs", "claude-code", "--stash-permission"), {
+  const transcript_path = join(DATA, "parallel.jsonl");
+  const tool_input = { command: `printf ${id}` };
+  appendFileSync(transcript_path, entry(id, permission.tool_name, tool_input));
+  const child = spawn(process.execPath, argv("popup-hook.mjs", "claude-code"), {
     env: env(reply), stdio: ["pipe", "pipe", "ignore"],
   });
   let out = "";
   child.stdout.on("data", (chunk) => { out += chunk; });
   const closed = new Promise((ok) => child.on("close", () => ok(out)));
-  child.stdin.end(JSON.stringify({ ...permission, session_id: id }));
+  child.stdin.end(JSON.stringify({ ...permission, session_id: "parallel", transcript_path, tool_input }));
   return { child, closed };
 }
 
@@ -136,11 +153,12 @@ test("parallel cards receive separate slots, then close when answered elsewhere 
   try {
     await until(() => cards().length === 2);
     assert.deepEqual(new Set(cards().map((c) => c.slot)), new Set([0, 1]));
-    closeRequest("a");
+    appendFileSync(join(DATA, "parallel.jsonl"), JSON.stringify({ type: "user", timestamp: timestamp(),
+      message: { content: [{ type: "tool_result", tool_use_id: "a" }] } }) + "\n");
     assert.equal(await a.closed, "");
-    b.child.kill("SIGKILL");
+    b.child.kill("SIGTERM");
     assert.equal(await b.closed, "");
-    await until(() => cards().some((c) => c.eof));
+    assert.equal(existsSync(join(DATA, "popup-slot-1")), false);
   } finally { a.child.kill(); b.child.kill(); }
 });
 
@@ -208,12 +226,14 @@ test("the old reminder setting migrates, and a request is attempted only once", 
   writeFileSync(join(DATA, "config.json"), JSON.stringify({ hooks: { idle_reminder: false } }));
   assert.equal(loadConfig().remind.enabled, false);
   writeFileSync(join(DATA, "config.json"), JSON.stringify({ hooks: { idle_reminder: true }, remind: { enabled: false } }));
-  assert.equal(loadConfig().hooks.idle_reminder, false);
+  assert.equal(loadConfig().remind.enabled, false);
   writeFileSync(join(DATA, "config.json"), "{}");
   const c = loadConfig();
-  assert.equal(c.remind.enabled, true);
+  assert.equal(c.remind.enabled, false);
+  c.remind.enabled = true;
   const row = openRequest({ app: "codex", session: "remind", kind: "permission", need: "May I run the checks?" });
   writeFileSync(join(DATA, "requests", `${row.id}.json`), JSON.stringify({ ...row, t: new Date(Date.now() - 6 * 60_000).toISOString() }));
+  assert.equal(reminderMark(row.id, "due"), true);
   const alerts = [];
   const play = (status, opts) => { alerts.push([status, opts]); return {}; };
   await remindDue(c, play);

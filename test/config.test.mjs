@@ -1,7 +1,7 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -28,9 +28,9 @@ test("1.8 config with Windows line endings loads unchanged and saves 1.8-compati
     project_names: { enabled: true, aliases: { app: "The App" }, muted: ["quiet-app"] },
     local: { speed: 1.2 }, cooldown_seconds: 10,
   };
-  writeFileSync(CONFIG_PATH, JSON.stringify(old, null, 2).replaceAll("\n", "\r\n"));
+  writeFileSync(CONFIG_PATH, "\uFEFF" + JSON.stringify(old, null, 2).replaceAll("\n", "\r\n"));
   const c = loadConfig();
-  assert.deepEqual(c, normalize(old));
+  assert.deepEqual(c, normalize({ ...old, remind: { enabled: false } }));
   assert.equal(c.theme, "auto");
   assert.equal(c.statuses.review, false);
   assert.equal(c.wording.review, "Please take a look.");
@@ -95,7 +95,7 @@ test("canonical names win and extra data survives at every depth", () => {
 
 test("CLI lists, gets, sets and resets with tracking, validation and legacy names", () => {
   write({});
-  assert.deepEqual(json().settings, []);
+  assert.deepEqual(json().settings.map(({ name, value }) => [name, value]), [["remind.enabled", false]]);
   const listed = new Set(json("list").settings.map((r) => r.name));
   const leaves = (value, path = "") => {
     if (value === null || typeof value !== "object" || Array.isArray(value) || !Object.keys(value).length) return [path];
@@ -112,7 +112,7 @@ test("CLI lists, gets, sets and resets with tracking, validation and legacy name
   assert.ok(listed.has("local.model"));
   assert.deepEqual(json("get", "theme"), { code: 0, name: "theme", value: "auto" });
   assert.deepEqual(json("set", "theme", "dark"), { code: 0, name: "theme", old: "auto", value: "dark" });
-  assert.equal(json().settings[0].name, "theme");
+  assert.ok(json().settings.some((row) => row.name === "theme"));
   assert.equal(json("reset", "theme").value, "auto");
   assert.match(json("set", "cooldown_seconds", "5000").error, /0 to 3600/);
   assert.match(json("set", "cooldown_second", "1").error, /Did you mean cooldown_seconds/);
@@ -124,7 +124,7 @@ test("CLI lists, gets, sets and resets with tracking, validation and legacy name
   assert.match(json("set", "wording.review", "Read the report.").note, /next session/);
   assert.match(json("set", "say.detail", "short").note, /next session/);
   assert.match(json("set", "agent_instructions", "Keep it short.").note, /next session/);
-  assert.equal(json("set", "project_names.enabled", "true").value, true);
+  assert.match(json("set", "project_names.enabled", "true").error, /local voice or add a provider key/);
   assert.deepEqual(json("set", "project_names.aliases", '{"one.two":"One Two"}').value, { "one.two": "One Two" });
   assert.equal(json("get", "projects.one.two.spoken_name").value, "One Two");
   assert.deepEqual(json("set", "project_names.muted", '["one.two"]').value, ["one.two"]);
@@ -162,6 +162,8 @@ test("check names malformed fields, conflicting volume limits and reserved names
   assert.equal(json("get", "local.model").value, "full");
   assert.equal(json("set", "theme", "dark").code, 0);
   assert.equal(disk().local.model, undefined);
+  assert.equal(json("set", "live.enabled", "true").value, true);
+  rmSync(local, { recursive: true, force: true });
 });
 
 test("a broken file preserves off and mute, falls back safely, and keeps three originals", () => {
@@ -221,7 +223,12 @@ test("concurrent processes merge their changes and take over a stale lock", asyn
   assert.equal(disk().enabled, false);
   assert.ok(disk().muted_until);
   assert.equal(disk().theme, "dark");
+  const child = spawnSync(process.execPath, ["-e", ""]);
+  mkdirSync(join(lock, `${child.pid}-dead`), { recursive: true });
   updateConfig((c) => { c.theme = "light"; });
+  writeFileSync(lock, "old lock");
+  utimesSync(lock, then, then);
+  assert.equal(json("set", "enabled", "true").code, 0);
   assert.equal(disk().theme, "light");
 });
 
@@ -236,7 +243,67 @@ test("read-only folders still allow reads and refuse saves without changing conf
     assert.equal(r.status, 1);
     assert.match(r.stderr, /Could not save settings/);
     assert.equal(disk().enabled, false);
+    chmodSync(DATA, 0);
+    assert.equal(loadConfig().enabled, false);
+    assert.match(configProblem().message, /could not be read/);
+    chmodSync(DATA, 0o700);
+    write({ enabled: true });
+    assert.equal(loadConfig().enabled, true);
+    chmodSync(DATA, 0o100);
+    assert.equal(loadConfig().enabled, false);
+    assert.match(configProblem().message, /Settings folder could not be read/);
   } finally {
     chmodSync(DATA, 0o700);
   }
+});
+
+
+test("config check compares both project maps and treats stock words like an absent override", () => {
+  const { text } = TEMPLATES.find((t) => t.id === "review");
+  write({ wording: {}, alerts: { review: { words: text } }, projects: {}, project_names: { muted: ["ghost"] } });
+  assert.deepEqual(json("check").problems.map((p) => p.name), ["projects.ghost.say_name"]);
+});
+
+test("config rejects unusable dates and text and shows harmless cleanup", () => {
+  write({});
+  assert.match(json("set", "muted_until", "6").error, /ISO 8601/);
+  assert.match(json("set", "muted_until", "2001-01-01T10:00:00Z").error, /future/);
+  assert.match(json("set", "alerts.review.words", "!!!").error, /speakable text/);
+  assert.match(json("set", "projects.app.spoken_name", "🚀").error, /speakable text/);
+  assert.equal(json("set", "projects.app.spoken_name", "App/2").value, "App2");
+  assert.match(json("set", "live.enabled", "true").error, /local voice or add a provider key/);
+  assert.equal(cli("mute", "-5").status, 1);
+  assert.match(cli("config", "set", "alerts.review.words", "Use", "--json", "here").stdout, /Use --json here/);
+  const list = json("list").settings;
+  assert.match(list.find((s) => s.name === "voice").allowed, /british-female/);
+  assert.ok(list.some((s) => s.name === "projects.<name>.spoken_name"));
+});
+
+test("config rejects malformed alias maps and project names over the limit", () => {
+  const name = "x".repeat(81);
+  write({ alerts: {}, project_names: { aliases: "bad" }, projects: { [name]: { say_name: false } } });
+  assert.deepEqual(loadConfig().project_names.aliases, {});
+  assert.ok(json("check").problems.some((p) => p.message.includes("80 characters")));
+  assert.match(json("set", `projects.${name}.spoken_name`, "Alias").error, /80 characters/);
+});
+
+test("config follows a working symlink and refuses a dangling one", (t) => {
+  const source = join(DATA, "linked-settings.json");
+  rmSync(CONFIG_PATH);
+  try { symlinkSync(source, CONFIG_PATH, "file"); }
+  catch (e) {
+    if (process.platform !== "win32" || !["EPERM", "EACCES"].includes(e.code)) throw e;
+    write({});
+    return t.skip("Symlink creation needs Windows Developer Mode");
+  }
+  try {
+    assert.equal(loadConfig().enabled, false);
+    assert.match(configProblem().message, /could not be read/);
+    assert.equal(json("set", "theme", "dark").code, 1);
+    writeFileSync(source, "{");
+    assert.equal(json("set", "theme", "dark").code, 0);
+    assert.equal(lstatSync(CONFIG_PATH).isSymbolicLink(), true);
+    assert.equal(JSON.parse(readFileSync(source, "utf8")).theme, "dark");
+    assert.ok(readdirSync(DATA).some((n) => n.startsWith("config.broken-") && readFileSync(join(DATA, n), "utf8") === "{"));
+  } finally { rmSync(CONFIG_PATH); write({}); }
 });

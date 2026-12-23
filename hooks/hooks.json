@@ -5,22 +5,22 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 15 }] }
     ],
     "PermissionRequest": [
-      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code --stash-permission", "timeout": 135 }] }
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code --stash-permission", "async": true, "timeout": 15 }] },
+      { "hooks": [{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/popup-hook.mjs","claude-code"],"timeout":135,"onFailure":"continue"}] }
     ],
     "Notification": [
       {
-        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input",
+        "matcher": "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input",
         "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 15 }]
       }
     ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 3 }] }
     ],
-    "PreToolUse": [
-      { "matcher": "^(AskUserQuestion|ExitPlanMode)$", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "timeout": 135 }] }
-    ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "timeout": 135 }] }
-    ]
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 15 }] },
+      { "hooks": [{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/popup-hook.mjs","claude-code"],"timeout":135,"onFailure":"continue"}] }
+    ],
+    "PreToolUse": [{ "matcher": "^AskUserQuestion$", "hooks": [{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/popup-hook.mjs","claude-code"],"timeout":135,"onFailure":"continue"}] }]
   }
 }

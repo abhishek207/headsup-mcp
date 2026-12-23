@@ -24,6 +24,7 @@ export const {
   play,
   playStream,
   audioReady,
+  screenLocked,
   getVolume,
   setVolume,
   outputDevice,

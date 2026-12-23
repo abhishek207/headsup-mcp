@@ -570,32 +570,20 @@
       <h2>Popup and menu bar</h2>
       <p class="lede" id="popupPlatform"></p>
       <div class="group" id="popupMac">
-        <div class="row">
-          <div class="title">Show a popup when an agent needs an answer</div>
+        <div class="row"><div class="title">Show a popup when an agent needs an answer</div>
           <div class="controls"><input class="field" type="number" min="5" max="120" data-k="popup.seconds" aria-label="Popup seconds"><span class="unit">seconds</span>
-            <label class="switch"><input type="checkbox" data-k="popup.enabled" aria-label="Show a popup"><span></span></label></div>
-        </div>
-        <div class="row">
-          <div class="text"><div class="title">Approve actions from popups</div><div class="desc" id="approvalWarning"></div></div>
-          <label class="switch"><input type="checkbox" id="popupApproval" aria-label="Approve actions from popups"><span></span></label>
-        </div>
-        <div class="row">
-          <div class="title">Menu bar icon</div>
+            <label class="switch"><input type="checkbox" data-k="popup.enabled" aria-label="Show a popup"><span></span></label></div></div>
+        <div class="row"><div class="text"><div class="title">Approve actions from popups</div><div class="desc" id="approvalWarning"></div></div>
+          <label class="switch"><input type="checkbox" id="popupApproval" aria-label="Approve actions from popups"><span></span></label></div>
+        <div class="row"><div class="title">Menu bar icon</div>
           <div class="controls"><input class="field" type="number" min="1" max="50" data-k="tray.count" aria-label="Recent alerts"><span class="unit">alerts</span>
-            <label class="switch"><input type="checkbox" id="trayEnabled" aria-label="Menu bar icon"><span></span></label></div>
-        </div>
-        <div class="row">
-          <div class="title">Start the menu bar icon at login</div>
-          <label class="switch"><input type="checkbox" id="trayLogin" aria-label="Start at login"><span></span></label>
-        </div>
+            <label class="switch"><input type="checkbox" id="trayEnabled" aria-label="Menu bar icon"><span></span></label></div></div>
+        <div class="row"><div class="title">Start the menu bar icon at login</div>
+          <label class="switch"><input type="checkbox" id="trayLogin" aria-label="Start at login"><span></span></label></div>
       </div>
-      <div class="group">
-        <div class="row">
-          <div class="title">Repeat unanswered alerts once</div>
-          <div class="controls"><input class="field" type="number" min="1" max="60" data-k="remind.after_minutes" aria-label="Reminder minutes"><span class="unit">minutes</span>
-            <label class="switch"><input type="checkbox" data-k="remind.enabled" aria-label="Repeat unanswered alerts once"><span></span></label></div>
-        </div>
-      </div>
+      <div class="group"><div class="row"><div class="title">Repeat unanswered alerts once</div>
+        <div class="controls"><input class="field" type="number" min="1" max="60" data-k="remind.after_minutes" aria-label="Reminder minutes"><span class="unit">minutes</span>
+          <label class="switch"><input type="checkbox" data-k="remind.enabled" aria-label="Repeat unanswered alerts once"><span></span></label></div></div></div>
     </section>
 
     <section id="words">
@@ -1418,11 +1406,10 @@ function fill(el) {
 
 for (const id of ["popupApproval", "trayEnabled", "trayLogin"]) {
   $("#" + id).addEventListener("change", async (e) => {
-    const control = e.target;
-    control.disabled = true;
+    e.target.disabled = true;
     try {
       await savePromise;
-      S = id === "popupApproval" ? await api("/api/popup-approval", { enabled: control.checked })
+      S = id === "popupApproval" ? await api("/api/popup-approval", { enabled: e.target.checked })
         : await api("/api/tray", { enabled: $("#trayEnabled").checked, start_at_login: $("#trayLogin").checked });
     } catch (e) { toast(e.message); }
     finally { render(); }

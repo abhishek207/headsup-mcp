@@ -14,7 +14,7 @@ import { DATA, ROOT, claudeAppData } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
 import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo } from "./speech.mjs";
 import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
-import { SAY_LEVELS, sayLine } from "./say.mjs";
+import { cleanTitle, SAY_LEVELS, sayLine } from "./say.mjs";
 import { withFileLock, writeJson } from "./storage.mjs";
 import { cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
 
@@ -94,7 +94,9 @@ export function detectorProblems(c = loadConfig(), probe = probeDetectors()) {
 export const focusReason = (name) => (name === platform.words.focus ? `${name} is on` : `${platform.words.focus} is on (${name})`);
 
 export function popupBlocked(c, now = new Date()) {
-  return (c.muted_until && Date.parse(c.muted_until) > now.getTime())
+  const media = c.calls.mic || c.calls.camera ? mediaInUse() : null;
+  return platform.screenLocked?.() || c.calls.mic && media?.mic || c.calls.camera && media?.camera
+    || (c.muted_until && Date.parse(c.muted_until) > now.getTime())
     || (c.quiet_hours.enabled && inQuietHours(c.quiet_hours, now))
     || (c.location_lock && !currentLocation(c).location)
     || (c.calls.focus && Boolean(activeFocus(now)));
@@ -515,7 +517,7 @@ export function projectFor(cwd) {
 }
 
 // False for names that aren't worth announcing (temp, scratch, generic, hash-like or dated folders).
-export const isProjectName = (name) => Boolean(name) && !GENERIC_DIRS.test(name) && !/^[0-9a-f-]{16,}$/i.test(name) && !/^\d{4}-\d{2}(-\d{2})?\b/.test(name);
+export const isProjectName = (name) => Boolean(name) && !/[:$=]/.test(name) && !GENERIC_DIRS.test(name) && !/^[0-9a-f-]{16,}$/i.test(name) && !/^\d{4}-\d{2}(-\d{2})?\b/.test(name);
 
 // How a project's name is spoken: the user's alias, else "brand-bakery-hub" -> "Brand Bakery Hub".
 export function spokenName(project, c = loadConfig()) {
@@ -648,7 +650,7 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
   const c = loadConfig();
   const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
   if (!clipFor(voiceInfo(useVoice, c)?.fallback ?? useVoice, status)) return { ok: false, error: `Voice "${useVoice}" has no clip for "${status}".` };
-  const thread = typeof title === "string" ? cleanMessage(title, 81) : "";
+  const thread = cleanTitle(title);
   const free = voiceInfo(useVoice, c)?.provider === "local";
   const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
   const namedGreeting = namesProject(project, c);
@@ -666,7 +668,7 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
   const reason = force ? null : blockedReason(status, c);
   // Record before synthesis so Stop can see that notify_user already alerted.
   const id = reason ? undefined : randomUUID();
-  const row = { status, source, app, voice: useVoice, ...(project && { project }), ...(thread && { thread: title.trim() }), ...meta, detail: level };
+  const row = { status, source, app, voice: useVoice, ...(project && { project }), ...(thread && { thread }), ...meta, detail: level };
   record({ ...row, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
   if (reason) return { ok: true, played: false, reason };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
