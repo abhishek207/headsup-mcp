@@ -1,9 +1,10 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 const { withHeadsUp, withoutHeadsUp, withoutSection, shim, pluginPath, quote, TOOL_RULE, OLD_TOOL_RULE, PLUGIN } = await import("../tools/install.mjs");
 
@@ -85,4 +86,55 @@ test("installer: the star line needs a terminal", { skip: process.platform === "
   const r = spawnSync(process.execPath, [join(import.meta.dirname, "..", "tools", "install.mjs")], { encoding: "utf8", env });
   assert.equal(r.status, 0);
   assert.doesNotMatch(r.stdout, /Star it on GitHub/);
+});
+
+test("installer: refreshes the Codex marketplace before the plugin; a local folder is no failure", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
+  const bin = join(DATA, "codex-bin"), log = join(DATA, "codex.log"), home = join(DATA, "codex-home");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "codex"), `#!/bin/sh
+echo "$*" >> "$LOG"
+if [ "$3" = upgrade ] && [ -n "$UPGRADE_ERROR" ]; then echo "$UPGRADE_ERROR" >&2; exit 1; fi
+`);
+  chmodSync(join(bin, "codex"), 0o755);
+  // PATH holds only the stand-in, so no real claude or codex can be reached.
+  const install = (error) => {
+    rmSync(log, { force: true });
+    const env = { ...process.env, HOME: home, HEADS_UP_HOME: join(home, "data"), CLAUDE_CONFIG_DIR: join(home, ".claude"), PATH: bin, LOG: log, UPGRADE_ERROR: error };
+    return spawnSync(process.execPath, [join(import.meta.dirname, "..", "tools", "install.mjs"), "--source", "abhishek207/headsup-mcp"], { encoding: "utf8", env }).stdout;
+  };
+  const ran = /✓ Refresh the heads-up marketplace in Codex/;
+  assert.match(install(""), ran);
+  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+    "plugin marketplace add abhishek207/headsup-mcp",
+    "plugin marketplace upgrade heads-up",
+    "plugin add heads-up@heads-up",
+  ]);
+  assert.match(install("Error: marketplace `heads-up` is not configured as a Git marketplace"), ran);
+  assert.match(install("Error: could not reach github.com"), /✗ Couldn't refresh[^\n]*could not reach github\.com\n\s+Run it yourself: codex plugin marketplace upgrade heads-up/);
+});
+
+test("paths: a plugin copy takes the headsup command only from a missing or no newer copy", () => {
+  const home = join(DATA, "root-home");
+  const copy = (version) => {
+    const dir = join(DATA, "plugins", "cache", "heads-up", "heads-up", version);
+    mkdirSync(dir, { recursive: true });
+    for (const file of ["paths.mjs", "storage.mjs"]) copyFileSync(join(import.meta.dirname, "..", file), join(dir, file));
+    writeFileSync(join(dir, "cli.mjs"), "");
+    return realpathSync(dir);
+  };
+  // What DATA/root holds after a hook or server of that copy starts.
+  const start = (dir) => {
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(join(dir, "paths.mjs")).href)})`],
+      { encoding: "utf8", env: { ...process.env, HEADS_UP_HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    return readFileSync(join(home, "root"), "utf8");
+  };
+  const old = copy("1.9.0"), next = copy("1.10.0");
+  assert.equal(start(old), old, "nothing recorded yet");
+  assert.equal(start(next), next, "1.10 is newer than 1.9");
+  assert.equal(start(old), next, "an app still on 1.9 leaves it alone");
+  rmSync(next, { recursive: true });
+  assert.equal(start(old), old, "the recorded copy is gone");
+  writeFileSync(join(home, "root"), join(DATA, "some-checkout"));
+  assert.equal(start(old), old);
 });

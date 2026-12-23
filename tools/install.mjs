@@ -274,6 +274,8 @@ async function main() {
   // 4. Codex
   if (codex) {
     step("add the heads-up marketplace to Codex", "codex", ["plugin", "marketplace", "add", source], already);
+    // Without this an installed plugin stays on its old version. A local folder has nothing to fetch.
+    step("refresh the heads-up marketplace in Codex", "codex", ["plugin", "marketplace", "upgrade", MARKETPLACE], (r) => /not configured as a Git marketplace/i.test(`${r.stdout}${r.stderr}`));
     step("install the heads-up plugin in Codex", "codex", ["plugin", "add", PLUGIN], already);
     say("!", "In Codex, open /hooks once and trust the Heads-up hooks (Codex asks before running any plugin hook).");
   }

@@ -9,7 +9,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -39,7 +39,7 @@ export const HELPER = HELPER_NAME
 
 // The headsup command (~/.local/bin/headsup) runs the code in DATA/root. The installer
 // writes it; an installed plugin copy (under .../plugins/cache/...) keeps it current after
-// an update moves the code. Checkouts and test copies never take it over.
+// an update moves the code, unless a newer copy has it. Checkouts and test copies never take it over.
 export function rememberRoot(root = ROOT) {
   try {
     writeFileSync(join(DATA, "root"), root);
@@ -48,7 +48,12 @@ export function rememberRoot(root = ROOT) {
   }
 }
 const ROOT_FILE = join(DATA, "root");
+// A plugin copy's version is its folder name (.../heads-up/1.10.0), else "".
+const version = (dir) => /^\d+\.\d+\.\d+$/.exec(basename(dir))?.[0] ?? "";
 if (/[\\/]plugins[\\/]cache[\\/]/.test(ROOT)) {
-  try { if (readFileSync(ROOT_FILE, "utf8") !== ROOT) rememberRoot(); }
-  catch { rememberRoot(); }
+  try {
+    const other = readFileSync(ROOT_FILE, "utf8");
+    // An app still open on an older copy must not take the command back.
+    if (other !== ROOT && !(existsSync(join(other, "cli.mjs")) && version(other).localeCompare(version(ROOT), "en", { numeric: true }) > 0)) rememberRoot();
+  } catch { rememberRoot(); }
 }

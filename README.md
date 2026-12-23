@@ -261,7 +261,7 @@ Yes. The terminal installer adds the Heads-up plugin if Codex is installed. Open
 
 ### Do I need to write a Claude Code notification hook myself?
 
-No. The Heads-up plugin ships three Claude Code hooks. `UserPromptSubmit` marks the start of a turn, `Notification` handles prompts for permission or input, and `Stop` checks how long the turn ran so it can announce the end of a long turn. The hooks run automatically in interactive sessions.
+No. The Heads-up plugin ships its own Claude Code hooks. Among them, `UserPromptSubmit` marks the start of a turn, `Notification` handles prompts for permission or input, and `Stop` checks how long the turn ran so it can announce the end of a long turn. The hooks run automatically in interactive sessions.
 
 ### Does it work on Windows and Linux?
 
