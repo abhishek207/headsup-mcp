@@ -262,7 +262,7 @@ test("playback: tunes only on headphones, works with volume.auto off, and detect
     r = alert("review", { force: true, source: "test" });
     await r.done;
     rmSync(userVol);
-    assert.equal(readFileSync(devVolFile, "utf8").trim(), String(end), `started at ${start}, turned up to ${picked}`);
+    assert.equal(parseInt(readFileSync(devVolFile, "utf8"), 10), end, `started at ${start}, turned up to ${picked}`);
   }
 });
 
