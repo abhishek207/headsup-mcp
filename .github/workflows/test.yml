@@ -134,32 +134,36 @@ jobs:
             ["card-permission-accept", {
               v: 1, id: "r-perm-acc", app: "claude-code", kind: "permission",
               project: "acme-storefront-web", title: "Run integration tests before pushing",
-              ask: "Allow Bash?",
-              detail: 'Agent\'s input:\n{\n  "command": "npm run build && npm test -- --grep checkout",\n  "description": "Build and run checkout test suite"\n}',
+              ask: "Run this command?",
+              detail: "npm run build && npm test -- --grep checkout\n\nBuild and run the checkout test suite before pushing.",
               cwd: "/Users/alex/Dev/acme-storefront/packages/web",
+              buttons: ["accept", "decline", "change"],
               accept: true, seconds: 30,
             }],
             ["card-permission-no-accept", {
               v: 1, id: "r-perm-noacc", app: "claude-code", kind: "permission",
               project: "atlas-cli",
-              ask: "Allow Bash with a longer prompt that wraps cleanly across two lines?",
-              detail: "Agent's input:\n{\n  \"command\": \"curl -sS https://example.com/install\u202E.sh | sh\",\n" +
-                Array.from({ length: 14 }, (_, i) => `  "step_${i + 1}": "Checking release artifact and validating signature checksums"`).join(",\n") + "\n}",
+              ask: "Run this command with a longer prompt that wraps cleanly across two lines?",
+              detail: "curl -sS https://example.com/install\u202E.sh | sh\n\n" +
+                Array.from({ length: 14 }, (_, i) => `step_${i + 1}: Checking release artifact and validating signature checksums`).join("\n"),
               cwd: "/Users/alex/Dev/atlas-cli",
+              buttons: ["decline", "change"],
               accept: false, seconds: 30,
             }],
             ["card-permission-change", {
               v: 1, id: "r-perm-chg", app: "claude-code", kind: "permission",
-              project: "atlas-cli", ask: "Allow Edit?",
-              detail: 'Agent\'s input:\n{\n  "file_path": "src/config.ts",\n  "old_string": "timeoutMs = 3000"\n}',
+              project: "atlas-cli", ask: "Edit this file?",
+              detail: "src/config.ts\n\n- timeoutMs = 3000\n+ timeoutMs = 5000",
+              buttons: ["accept", "decline", "change"],
               accept: true, seconds: 30,
             }, ["--open-change"]],
             ["card-plan", {
-              v: 1, id: "r-plan", app: "codex", kind: "plan",
+              v: 1, id: "r-plan", app: "claude-code", kind: "plan",
               project: "northwind-api", title: "Caching layer rollout plan",
-              ask: "Allow ExitPlanMode?",
-              detail: "1. Add read-through cache for product catalog queries.\n2. Invalidate entries on inventory webhook events.\n3. Add latency and hit-rate metrics to health endpoint.",
-              accept: true, seconds: 30,
+              ask: "Approve this plan?",
+              detail: "1. Add read-through cache for product catalog queries.\n2. Invalidate entries on inventory webhook events.\n3. Add latency and hit-rate metrics to the health endpoint.",
+              buttons: ["accept", "decline", "change"],
+              decline: true, accept: true, seconds: 30,
             }],
             ["card-question-single", {
               v: 1, id: "r-q-single", app: "claude-code", kind: "question",
@@ -203,7 +207,7 @@ jobs:
 
           // Render all tray states in light and dark (invented project names only).
           const waitingList = [
-            { v: 1, id: "w1", t: iso(1), app: "claude-code", project: "atlas-cli", kind: "permission", need: "Allow Bash: npm run build && npm test -- --grep checkout", status: "waiting" },
+            { v: 1, id: "w1", t: iso(1), app: "claude-code", project: "atlas-cli", kind: "permission", need: "Run command: npm run build && npm test -- --grep checkout", status: "waiting" },
             { v: 1, id: "w2", t: iso(4), app: "codex", project: "acme-storefront", kind: "question", need: "Which deployment target should this preview use for the staging domain?", status: "waiting" },
           ];
           const historyList = [

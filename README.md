@@ -111,7 +111,7 @@ On Linux, bind `headsup stop` yourself.
 - GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.
 - KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.
 
-[Mac popup cards in light and dark](docs/images/mac-cards.png) · [Mac menu bar panel in light and dark](docs/images/mac-tray.png)
+[Mac popup cards](docs/images/mac-card-permission.png) · [Mac plans](docs/images/mac-card-plan.png) · [Menu bar in light mode](docs/images/mac-tray-waiting-light.png) · [Menu bar in dark mode](docs/images/mac-tray-waiting-dark.png)
 
 On a new install, an unanswered question can repeat once after five minutes. Existing values for `hooks.idle_reminder` carry over to `remind.enabled`. Existing settings without a reminder preference keep reminders off.
 

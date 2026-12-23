@@ -180,6 +180,21 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     assert.equal(confirmCard.stopControl, false);
     assert.deepEqual(confirmCard.buttons, ["Allow", "Not now"]);
 
+    const planWithDecline = await inspect({
+      v: 1, id: "plan-decline", app: "claude-code", kind: "plan",
+      ask: "Approve this plan?", detail: "1. Add cache\n2. Add metrics",
+      buttons: ["accept", "decline", "change"], accept: true, seconds: 30,
+    });
+    assert.deepEqual(planWithDecline.buttons, ["Accept", "Decline", "Change"]);
+
+    const planNoAccept = await inspect({
+      v: 1, id: "plan-noacc", app: "claude-code", kind: "plan",
+      ask: "Approve this plan?", detail: "1. Add cache",
+      buttons: ["accept", "decline", "change"], accept: false, seconds: 30,
+    });
+    assert.equal(planNoAccept.acceptShown, false);
+    assert.deepEqual(planNoAccept.buttons, ["Decline", "Change"]);
+
     const hugeDetail = "echo " + "x".repeat(20_000);
     const oversized = await inspect({ v: 1, id: "acc-huge", app: "claude-code", kind: "permission", ask: "Run?", detail: hugeDetail, accept: true });
     assert.equal(oversized.detailWhole, false);
@@ -198,7 +213,9 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "off" } }));
     writeFileSync(join(dataDir, "state.json"), JSON.stringify({ history: [] }));
 
-    const first = spawn(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: "ignore" });
+    const first = spawn(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless", "--inspect-ui"], { stdio: ["ignore", "ignore", "pipe"] });
+    let trayErr = "";
+    first.stderr.on("data", (d) => (trayErr += d.toString()));
     try {
       await new Promise((r) => setTimeout(r, 350));
 
@@ -214,6 +231,18 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
 
       const dup = spawnSync(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { timeout: 3000 });
       assert.equal(dup.status, 0);
+
+      // Creating playing.lock without speaking -> waiting, rewriting it in place with speaking:true -> speaking, removing -> idle.
+      writeFileSync(playLock, JSON.stringify({ pid: process.pid, id: `${process.pid}_initial_1.pending` }));
+      await new Promise((r) => setTimeout(r, 300));
+      writeFileSync(playLock, JSON.stringify({ pid: process.pid, id: `${process.pid}_initial_1.pending`, speaking: true }));
+      await new Promise((r) => setTimeout(r, 300));
+      rmSync(playLock, { force: true });
+      await new Promise((r) => setTimeout(r, 300));
+      const states = trayErr.trim().split("\n").filter((l) => l.startsWith("icon:"));
+      assert.ok(states.includes("icon:waiting"), `expected icon:waiting transition, got: ${states.join(", ")}`);
+      assert.ok(states.includes("icon:speaking"), `expected icon:speaking transition on in-place rewrite, got: ${states.join(", ")}`);
+      assert.equal(states.at(-1), "icon:idle", `expected final icon:idle, got: ${states.join(", ")}`);
 
       const exited = new Promise((resolve) => first.on("close", resolve));
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ tray: { enabled: false, count: 10 }, stop: { quiet_minutes: 10, shortcut: "off" } }));
@@ -259,8 +288,8 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     assert.equal(offRes.status, 0);
     assert.equal(offRes.stderr, "");
 
-    // Invalid and duplicate-modifier shortcuts print once to stderr and exit 0 cleanly.
-    for (const bad of ["not-a-valid-key", "ctrl+ctrl+s", "s"]) {
+    // Invalid, Shift-only, and duplicate-modifier shortcuts print once to stderr and exit 0 cleanly.
+    for (const bad of ["not-a-valid-key", "ctrl+ctrl+s", "s", "shift+s"]) {
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: bad } }));
       const badRes = spawnSync(bin, ["keys", "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true"], {
         env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8", timeout: 3000,
