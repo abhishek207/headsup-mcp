@@ -1,6 +1,6 @@
 ---
 name: heads-up
-description: When and how to call the heads-up notify_user tool, which speaks a short alert on the user's computer so they come back to the computer. Use at the end of any turn where the user has to act (review, input, approval, an answer), when a long task finishes or fails, and when starting work they can walk away from. Also use when the user asks to see or change Heads-up settings.
+description: Use notify_user for spoken alerts when the user needs to act or long work starts, finishes or fails. Also use when the user asks about Heads-up settings.
 ---
 
 # Heads-up voice alerts
@@ -26,7 +26,4 @@ Keep code, paths, links, IDs, personal names and secrets out of the spoken field
 
 If the tool says the alert was skipped or used its built-in line, carry on without retrying.
 
-## Settings
-
-Read [SETTINGS.md](SETTINGS.md) when the user asks about settings such as voice, volume, quiet hours or mute.
-Change settings only at the user's own request in this conversation.
+If the user asks to stop the alerts, run `headsup stop`. To stop and stay quiet for an hour, run `headsup stop --quiet 60`. For settings and more Stop options, see [SETTINGS.md](SETTINGS.md).

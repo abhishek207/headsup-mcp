@@ -44,6 +44,26 @@ test("MCP server: initialize, list, call", () => {
   assert.deepEqual(out[6].result, {});
 });
 
+test("MCP initialize identifies the client in detached alert history", () => {
+  for (const [name, entrypoint, app] of [
+    ["claude-code", "cli", "claude-code"], ["codex-mcp-client", "cli", "codex"],
+    ["Antigravity", "cli", "antigravity"], ["claude-code", "t3-code", "t3"],
+    ["a different client", "cli", "other"],
+  ]) {
+    const input = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name } } },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "notify_user", arguments: { status: "completed" } } },
+    ].map((row) => JSON.stringify(row)).join("\n");
+    const result = spawnSync(process.execPath, [SERVER], {
+      input, encoding: "utf8", env: { ...process.env, HEADS_UP_DISABLED: "1", CLAUDE_CODE_ENTRYPOINT: entrypoint },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const [row] = JSON.parse(readFileSync(join(DATA, "state.json"), "utf8")).history;
+    assert.equal(row.app, app);
+    assert.equal(row.voice, "american-male");
+  }
+});
+
 test("MCP server: structured and legacy requests both respect the configured level", () => {
   writeFileSync(join(DATA, "config.json"), JSON.stringify({ say: { detail: "short" } }));
   const call = (args) => {
@@ -105,6 +125,12 @@ test("Plugin manifests: portable installs keep the Codex hooks and the same Anti
   const { type, ...server } = json("mcp.json").mcpServers["heads-up"];
   assert.equal(type, "stdio");
   assert.deepEqual(server, json("mcp_config.json").mcpServers["heads-up"]);
+  for (const manifest of [json(".claude-plugin/plugin.json"), codex, json("plugin.json")]) {
+    const skills = manifest.skills ?? "./skills/";
+    const skill = new URL(`../${skills}/heads-up/`, import.meta.url);
+    assert.match(readFileSync(new URL("SKILL.md", skill), "utf8"), /\[SETTINGS.md\]\(SETTINGS.md\)/);
+    assert.match(readFileSync(new URL("SETTINGS.md", skill), "utf8"), /headsup config/);
+  }
 });
 
 test("MCP server: bad JSON gets a parse error, not a crash", () => {

@@ -87,16 +87,18 @@ export function stopWords(message) {
 }
 
 const phrase = (value, limit = 160) => cleanMessage(prose(value), limit).replace(/[.!?]+$/, "");
+export const cleanTitle = (value) => phrase(value, 81);
 const approval = (action) => ({ need: `I need your approval to ${action}.` });
 
 export function permissionWords(tool, input) {
   if (typeof tool !== "string") return null;
   if (/^(Bash|exec_command)$/i.test(tool)) {
-    const command = input?.command ?? input?.cmd;
-    const description = typeof command === "string" && command.trim() && typeof input?.description === "string"
-      ? input.description.split(command.trim()).join("")
-      : input?.description;
-    const desc = phrase(description, 240);
+    const words = (value) => new Set(typeof value === "string" ? value.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) : null);
+    const description = typeof input?.description === "string" ? input.description : "";
+    const command = words(input?.command ?? input?.cmd), proseWords = words(description);
+    const overlap = [...command].filter((word) => proseWords.has(word)).length;
+    const shell = /(?:^|\s)(?:--?\w|\w+=\S|[|<>]{1,2}(?=\s|$)|(?:[.~]?[\\/]|[A-Za-z]:\\)\S)|\S\|\S|\b[\w.-]+[/\\][\w.-]+\.\w+\b/;
+    const desc = shell.test(description) || overlap >= Math.max(2, Math.floor(command.size / 2) + 1) ? "" : phrase(description, 240);
     return approval(desc ? `run a command: ${desc}` : "run a command");
   }
   if (/^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/i.test(tool)) return approval("edit a file");

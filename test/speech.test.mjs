@@ -25,6 +25,20 @@ const noKeys = () => {
 };
 const spent = () => usageSummary().today.elevenlabs;
 
+test("ordinary speech and instructions keep the words that 1.8 spoke", () => {
+  for (const sentence of [
+    "It costs $50 per month.", "Meet at 10:30am tomorrow.", "Call at 6:00pm.",
+    "The aspect ratio is 16:9.", "Use node:test for this suite.", "npm test and all 150 checks passed.",
+    "Should I run git push to deploy the fix?", "Report error: missing file.", "Step 2: tests.",
+    "We will use 1/2 the budget.", "The ratio was 3:1.", "Never spend more than $5 on paid voices.",
+  ]) {
+    assert.equal(cleanMessage(sentence, 360), sentence);
+    assert.equal(speech.withoutKeys(sentence), sentence);
+  }
+  assert.equal(cleanMessage("Check 2+2=4 in math."), "Check 2+2=4 in math.");
+  assert.equal(speech.withoutKeys("Check 2+2=4 in math."), "Check 2+2=4 in math.");
+});
+
 test("messages are cleaned before they're spoken", () => {
   assert.equal(cleanMessage("The `migrate` step ran; see https://example.com/x for **details**"), "The migrate step ran; see a link for details.");
   assert.equal(cleanMessage("```js\nrm -rf /\n```"), "");

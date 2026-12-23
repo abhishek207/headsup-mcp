@@ -2,6 +2,16 @@
 
 Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC).
 
+## 1.9.0 (2026-12-23)
+
+- Stop ends the alert that is playing and every alert waiting behind it, across all your sessions. Press it twice within 10 seconds, or use `headsup stop --quiet`, to stay quiet for 10 minutes. `stop.quiet_minutes` changes that time.
+- One settings file with one name per setting. Use `headsup config` to list, read, change and check settings, or ask your agent to do it. A broken file falls back to the last good settings, and the settings page keeps changes made elsewhere.
+- Report a problem on the settings page shows the exact text of a report before anything opens on GitHub.
+- Heads-up records which sessions wait for a permission decision or an answer, until the session moves on.
+- The recent list no longer loses alerts when several agents speak at the same moment.
+- Fixed: on Windows, replacing the free local voice could fail while its files were still open.
+- If an older Heads-up is still running, restart that app after you update: Stop from 1.9 ends a 1.8 alert in the same settings folder, but a 1.8 session that saves settings resets the ones it doesn't know.
+
 ## 1.8.0 (2026-12-23)
 
 - Alerts say where they come from (thread, channel, project or folder), what you need to do, and why. Pick Short, Brief or Detailed on the settings page (`say.detail`), and whether the place is spoken (`say.place`).

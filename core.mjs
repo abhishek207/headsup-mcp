@@ -5,210 +5,26 @@
 // detectors, locations) comes from platform/, so these rules are the same on
 // macOS, Linux and Windows.
 
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { accessSync, constants, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { DATA, ROOT, claudeAppData, writeJson } from "./paths.mjs";
+import { DATA, ROOT, claudeAppData } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
-import { MAC } from "./platform/common.mjs";
-import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo, withoutKeys } from "./speech.mjs";
-import { LOCAL_VOICES } from "./local.mjs";
+import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo } from "./speech.mjs";
 import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
-import { SAY_LEVELS, sayLine } from "./say.mjs";
-import { VOICE_PROVIDERS, cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
+import { cleanTitle, SAY_LEVELS, sayLine } from "./say.mjs";
+import { withFileLock, writeJson } from "./storage.mjs";
+import { cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
+
+import { ConfigValueError, FALLBACK_VOICE, GREETING, STATUSES, TEMPLATES, builtinVoices, loadConfig } from "./config.mjs";
 
 export { DATA, ROOT, HEADPHONE_TUNINGS, SAY_LEVELS };
+export { AGENT_INSTRUCTIONS_MAX, HARD_CAP, DEFAULTS, GREETING, STATUSES, TEMPLATES, builtinVoices, configProblem, libraryVoiceId, loadConfig, normalize, saveConfig, updateConfig } from "./config.mjs";
 export const { words: PLATFORM_WORDS, getVolume, outputDevice, currentNetworks, idleSeconds, mediaInUse, focusReadable, activeFocus } = platform;
-const CONFIG = join(DATA, "config.json");
 const STATE = join(DATA, "state.json");
 const VOICES = join(ROOT, "voices");
 const chime = () => platform.chimes.find(existsSync) ?? null;
-const FALLBACK_VOICE = "american-male";
-
-const { greeting, templates } = JSON.parse(readFileSync(join(ROOT, "templates.json"), "utf8"));
-export const TEMPLATES = templates;
-export const GREETING = greeting;
-export const STATUSES = Object.fromEntries(templates.map((t) => [t.id, `${greeting} ${t.text}`]));
-
-// Ceilings no config value can exceed (ear safety, AirPods especially).
-export const HARD_CAP = { speakers: 90, headphones: 50 };
-
-export const DEFAULTS = {
-  enabled: true,
-  voice: FALLBACK_VOICE,
-  muted_until: null,
-  location_lock: false,
-  locations: [],
-  statuses: Object.fromEntries(Object.keys(STATUSES).map((s) => [s, true])),
-  quiet_hours: { enabled: false, start: "23:00", end: "08:00" },
-  cooldown_seconds: 20,
-  max_per_hour: 20,
-  chime: true,
-  // Speak only after this long without keyboard or mouse input. Off by default: with several
-  // sessions open you're usually typing in another one when this one needs you.
-  away: { enabled: false, idle_seconds: 60 },
-  // Stay silent while a mic or camera is in use (calls) or a Focus is on.
-  calls: { mic: true, camera: true, focus: true },
-  // "Hello from <project>." instead of "Hello." Opt-in: needs the user's own TTS key or the local voice.
-  project_names: { enabled: false, aliases: {}, muted: [] },
-  // Claude Code hooks (hook.mjs): alerts that don't depend on Claude remembering.
-  hooks: { permission: true, long_turn: true, long_turn_seconds: 120, idle_reminder: false },
-  volume: {
-    auto: true,
-    speakers: { floor: 50, target: 65, cap: 80 },
-    headphones: { floor: 15, target: 25, cap: 35 },
-  },
-  // Playback-time tone softening for earphones/headphones ("off" | "light" | "soft" | "softest").
-  sound: { headphones: "soft" },
-  // The user's own wording for an alert ({ review: "Your review is needed." }), recorded with their key.
-  wording: {},
-  // Voices added from the user's ElevenLabs account, Sarvam's speakers or the local voice (see normalize for the shape).
-  custom_voices: [],
-  // Claude's own lines (notify_user's message), spoken with the user's key or the local voice. Opt-in, like project names.
-  // daily_chars caps everything recorded automatically per paid provider per day (0 = nothing new).
-  live: { enabled: false, max_chars: 160, daily_chars: 1000, fast: false },
-  // How much a spoken line says (say.mjs), and whether it opens with the thread, channel, project or folder.
-  say: { detail: "brief", place: true },
-  // The local voice: speaking speed (1 = normal), and the longest line Claude may say with it.
-  // It's free, so the limit is only a guard against runaway text; live.max_chars is for paid voices.
-  local: { speed: 1, max_chars: 1000 },
-  // The user's own words on how agents should use the alerts (when to call, what to say).
-  // The MCP server hands them to every agent at session start; no agent files are written.
-  agent_instructions: "",
-};
-
-const LIMITS = { wording_chars: 120, custom_voices: 30, agent_instructions: 1500 };
-export const AGENT_INSTRUCTIONS_MAX = LIMITS.agent_instructions;
-const label = (s, n) => String(s ?? "").replace(/[^\p{L}\p{M}\p{N} .,'&()-]/gu, "").trim().slice(0, n);
-
-// The id a library voice gets in config and in DATA folders: "el-<voice id>", "sarvam-<speaker>",
-// "local-<Kokoro voice>".
-export const libraryVoiceId = (v) => `${{ sarvam: "sarvam", local: "local" }[v.provider] ?? "el"}-${v.provider_id}`;
-
-// Library voices: { id, provider, provider_id, name, accent, gender, fallback }. id is derived,
-// fallback is the built-in voice to use when this one can't be recorded (no key, budget).
-function cleanCustomVoices(list) {
-  const builtin = builtinVoices();
-  return (Array.isArray(list) ? list : [])
-    .filter((v) => VOICE_PROVIDERS.includes(v?.provider) && /^[A-Za-z0-9_-]{1,64}$/.test(v.provider_id ?? ""))
-    .filter((v) => v.provider !== "local" || LOCAL_VOICES.some((l) => l.id === v.provider_id))
-    .map((v) => ({
-      id: libraryVoiceId(v),
-      provider: v.provider,
-      provider_id: v.provider_id,
-      name: label(v.name, 40) || v.provider_id,
-      accent: label(v.accent, 30),
-      gender: label(v.gender, 20),
-      fallback: builtin.includes(v.fallback) ? v.fallback : FALLBACK_VOICE,
-    }))
-    .filter((v, i, all) => all.findIndex((x) => x.id === v.id) === i)
-    .slice(0, LIMITS.custom_voices);
-}
-
-const clamp = (n, lo, hi, fallback) => (Number.isFinite(Number(n)) ? Math.min(hi, Math.max(lo, Math.round(Number(n)))) : fallback);
-const isTime = (s) => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
-
-function cleanLimits(v = {}, d, hard) {
-  const cap = clamp(v.cap, 0, hard, d.cap);
-  const target = clamp(v.target, 0, cap, Math.min(d.target, cap));
-  const floor = clamp(v.floor, 0, target, Math.min(d.floor, target));
-  return { floor, target, cap };
-}
-
-// Merge anything (file contents, a form post) onto defaults and enforce limits.
-export function normalize(c = {}) {
-  const d = DEFAULTS;
-  const custom_voices = cleanCustomVoices(c.custom_voices);
-  const voices = [...builtinVoices(), ...custom_voices.map((v) => v.id)];
-  return {
-    enabled: c.enabled !== false,
-    voice: voices.includes(c.voice) ? c.voice : voices.includes(d.voice) ? d.voice : voices[0],
-    muted_until: c.muted_until && !Number.isNaN(Date.parse(c.muted_until)) ? new Date(c.muted_until).toISOString() : null,
-    location_lock: c.location_lock === true,
-    locations: (Array.isArray(c.locations) ? c.locations : [])
-      .filter((l) => MAC.test(l?.mac ?? ""))
-      .map((l) => ({ name: String(l.name || "Unnamed").slice(0, 40), mac: l.mac.toLowerCase() }))
-      .filter((l, i, all) => all.findIndex((x) => x.mac === l.mac) === i),
-    statuses: Object.fromEntries(Object.keys(STATUSES).map((s) => [s, c.statuses?.[s] !== false])),
-    quiet_hours: {
-      enabled: c.quiet_hours?.enabled === true,
-      start: isTime(c.quiet_hours?.start) ? c.quiet_hours.start : d.quiet_hours.start,
-      end: isTime(c.quiet_hours?.end) ? c.quiet_hours.end : d.quiet_hours.end,
-    },
-    cooldown_seconds: clamp(c.cooldown_seconds, 0, 3600, d.cooldown_seconds),
-    max_per_hour: clamp(c.max_per_hour, 1, 120, d.max_per_hour),
-    chime: c.chime !== false,
-    away: {
-      enabled: c.away?.enabled === true,
-      idle_seconds: clamp(c.away?.idle_seconds, 10, 3600, d.away.idle_seconds),
-    },
-    calls: {
-      mic: c.calls?.mic !== false,
-      camera: c.calls?.camera !== false,
-      focus: c.calls?.focus !== false,
-    },
-    project_names: {
-      enabled: c.project_names?.enabled === true,
-      aliases: Object.fromEntries(
-        Object.entries(c.project_names?.aliases ?? {})
-          .map(([k, v]) => [String(k).slice(0, 80), String(v).replace(/[^\p{L}\p{M}\p{N} .'&-]/gu, "").trim().slice(0, 40)])
-          .filter(([, v]) => v),
-      ),
-      muted: [...new Set((Array.isArray(c.project_names?.muted) ? c.project_names.muted : []).map((s) => String(s).slice(0, 80)))],
-    },
-    hooks: {
-      permission: c.hooks?.permission !== false,
-      long_turn: c.hooks?.long_turn !== false,
-      long_turn_seconds: clamp(c.hooks?.long_turn_seconds, 30, 7200, d.hooks.long_turn_seconds),
-      idle_reminder: c.hooks?.idle_reminder === true,
-    },
-    volume: {
-      auto: c.volume?.auto !== false,
-      speakers: cleanLimits(c.volume?.speakers, d.volume.speakers, HARD_CAP.speakers),
-      headphones: cleanLimits(c.volume?.headphones, d.volume.headphones, HARD_CAP.headphones),
-    },
-    sound: {
-      headphones: HEADPHONE_TUNINGS.includes(c.sound?.headphones) ? c.sound.headphones : d.sound.headphones,
-    },
-    wording: Object.fromEntries(
-      Object.entries(c.wording ?? {})
-        .filter(([id]) => Object.hasOwn(STATUSES, id))
-        .map(([id, t]) => [id, cleanMessage(t, LIMITS.wording_chars)])
-        .filter(([id, t]) => t && t !== TEMPLATES.find((x) => x.id === id).text),
-    ),
-    custom_voices,
-    live: {
-      enabled: c.live?.enabled === true,
-      max_chars: clamp(c.live?.max_chars, 40, 400, d.live.max_chars),
-      daily_chars: clamp(c.live?.daily_chars, 0, 20000, d.live.daily_chars),
-      fast: c.live?.fast === true,
-    },
-    say: {
-      detail: SAY_LEVELS.includes(c.say?.detail) ? c.say.detail : d.say.detail,
-      place: typeof c.say?.place === "boolean" ? c.say.place : d.say.place,
-    },
-    local: {
-      // 0.7 to 1.5 in steps of 0.05
-      speed: Number.isFinite(c.local?.speed) ? Math.min(1.5, Math.max(0.7, Math.round(c.local.speed * 20) / 20)) : d.local.speed,
-      max_chars: clamp(c.local?.max_chars, 40, 2000, d.local.max_chars),
-    },
-    agent_instructions: cleanInstructions(c.agent_instructions),
-  };
-}
-
-// Plain text, at most a few short paragraphs, with control characters and anything key-like taken out.
-function cleanInstructions(s) {
-  if (typeof s !== "string") return DEFAULTS.agent_instructions;
-  return withoutKeys(s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ""))
-    .replace(/[ \t]+$/gm, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    .slice(0, LIMITS.agent_instructions)
-    .trim();
-}
-
 // What the MCP server adds to its instructions and the tool description, so every agent reads the
 // user's instructions when a session starts. Empty when there are none.
 export const agentInstructions = (c) =>
@@ -225,28 +41,8 @@ function readJson(path, fallback) {
   }
 }
 
-export function loadConfig() {
-  const c = normalize(readJson(CONFIG, {}));
-  if (!existsSync(CONFIG)) writeJson(CONFIG, c);
-  return c;
-}
-
-export function saveConfig(c) {
-  const clean = normalize(c);
-  writeJson(CONFIG, clean);
-  return clean;
-}
-
 // Every voice the user can pick: the built-in ones, then library voices they added.
 export const listVoices = (c = null) => [...builtinVoices(), ...(c?.custom_voices ?? []).map((v) => v.id)];
-
-export function builtinVoices() {
-  try {
-    return readdirSync(VOICES, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-  } catch {
-    return [];
-  }
-}
 
 export const findClip = (voice, status) =>
   ["mp3", "wav", "m4a", "aiff"].map((ext) => join(VOICES, voice, `${status}.${ext}`)).find(existsSync);
@@ -258,12 +54,24 @@ export function currentLocation(c = loadConfig(), nets = currentNetworks()) {
 }
 
 export function loadHistory() {
-  return readJson(STATE, { history: [] }).history ?? [];
+  const history = readJson(STATE, null)?.history;
+  return Array.isArray(history) ? history : [];
+}
+
+function updateHistory(change, until = Date.now() + 30_000) {
+  try { withFileLock(`${STATE}.lock`, () => writeJson(STATE, { history: change(loadHistory()) }), 0); }
+  catch (e) {
+    if (e.code === "EBUSY" && Date.now() < until) return sleep(35).then(() => updateHistory(change, until));
+  }
 }
 
 function record(entry) {
-  const history = [{ t: new Date().toISOString(), ...entry }, ...loadHistory()].slice(0, 100);
-  writeJson(STATE, { history });
+  const row = { t: new Date().toISOString(), ...entry };
+  return updateHistory((history) => {
+    const index = history.findIndex((h) => !h?.t || h.t <= row.t);
+    history.splice(index < 0 ? history.length : index, 0, row);
+    return history.slice(0, 100);
+  });
 }
 
 function inQuietHours({ start, end }, now = new Date()) {
@@ -296,7 +104,8 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
   if (process.env.HEADS_UP_DISABLED === "1") return "disabled by HEADS_UP_DISABLED=1";
   if (!c.enabled) return "voice alerts are switched off";
   if (process.env.HEADS_UP_ASSUME_AUDIO !== "1" && !platform.audioReady()) return "no sound output on this machine (a remote or headless session)";
-  if (c.muted_until && Date.parse(c.muted_until) > now) return `muted until ${hhmm(c.muted_until)}`;
+  const mutedUntil = Math.max(Date.parse(c.muted_until) || 0, Date.parse(quietEnd(now)) || 0);
+  if (mutedUntil > now) return `muted until ${hhmm(mutedUntil)}`;
   if (!c.statuses[status]) return `the "${status}" alert is switched off`;
   if (c.quiet_hours.enabled && inQuietHours(c.quiet_hours, new Date(now))) return `quiet hours (${c.quiet_hours.start}–${c.quiet_hours.end})`;
   if (c.location_lock) {
@@ -323,6 +132,7 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
 }
 
 // Only a number and a boolean ever reach the OS, even from a tampered lock file.
+const clamp = (n, lo, hi, fallback) => (Number.isFinite(Number(n)) ? Math.min(hi, Math.max(lo, Math.round(Number(n)))) : fallback);
 const setVolume = (vol, muted) => platform.setVolume(clamp(vol, 0, 100, 0), muted === undefined ? undefined : muted === true);
 
 // Returns the volume to use during the alert, or null to leave it alone.
@@ -333,12 +143,48 @@ export function alertVolume({ vol, muted }, limits, requested) {
   return null;
 }
 
-// One alert plays at a time across every Claude session, through a lock file in DATA.
-// The lock also holds the volume to restore, so if a process dies mid-alert the next
-// alert puts the volume back first instead of leaving the computer loud.
-const PLAY_LOCK = join(DATA, "playing.lock");
+// Shared per account (Mac helper uses ~/.headsup-playback, independent of HEADS_UP_HOME).
+// playing.lock is JSON {pid, id?, before?, speaking?}; stop.json is JSON {id, t: Unix ms, quietUntil: ISO string|null}.
+// <pid>_<stop id>_<uuid>.pending are empty files for queued/rendering alerts; id names the active one.
+const accountHome = (() => { try { return userInfo().homedir; } catch { return ""; } })();
+const RUNTIME = (() => {
+  const path = process.env.HEADS_UP_RUNTIME || (accountHome && join(accountHome, ".headsup-playback"));
+  try { return path && join(realpathSync(dirname(path)), basename(path)); } catch { return ""; }
+})();
+const stopFile = (dir) => join(dir, "stop.json");
+const playbackLock = (dir) => join(dir, "playing.lock");
+const owned = (s) => s.isDirectory() && (!process.getuid || (s.uid === process.getuid() &&
+  !(s.mode & 0o002) && (!(s.mode & 0o020) || platform.privateGroup?.(s.gid))));
+function trustedParent(path) {
+  if (!process.getuid) return true;
+  for (;;) {
+    const s = statSync(path), parent = dirname(path);
+    if (!owned(s) && !(s.uid === 0 && (!(s.mode & 0o022) || (s.mode & 0o1000)))) return false;
+    if (parent === path) return true;
+    path = parent;
+  }
+}
+function localDir() {
+  try {
+    const dir = realpathSync(DATA);
+    accessSync(dir, constants.W_OK | constants.X_OK);
+    return owned(statSync(dir)) ? dir : null;
+  } catch { return null; }
+}
+function playDir() {
+  try {
+    if (RUNTIME && trustedParent(dirname(RUNTIME))) {
+      if (!existsSync(RUNTIME)) try { mkdirSync(RUNTIME, { mode: 0o700 }); } catch (e) { if (e.code !== "EEXIST") throw e; }
+      const dir = lstatSync(RUNTIME);
+      accessSync(RUNTIME, constants.W_OK | constants.X_OK);
+      if (owned(dir) && (!process.getuid || (dir.mode & 0o777) === 0o700)) return RUNTIME;
+    }
+  } catch {}
+  return localDir();
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -347,84 +193,119 @@ const alive = (pid) => {
   }
 };
 
-async function takeOverStaleLock() {
-  // Rename first so only one process handles a given stale lock.
-  const mine = `${PLAY_LOCK}.${process.pid}.stale`;
-  try {
-    renameSync(PLAY_LOCK, mine);
-  } catch {
-    return; // someone else got it
-  }
-  const held = readJson(mine, null);
-  rmSync(mine, { force: true });
-  if (held?.before) await setVolume(held.before.vol, held.before.muted).catch(() => {});
-}
-
-export async function withPlayLock(fn, { waitMs = 180_000 } = {}) { // long enough to wait out a long local line
+export async function withPlayLock(fn, { waitMs = 180_000, cancelled, id, dir = playDir() } = {}) {
+  if (!dir) return fn(() => {});
+  const owner = { pid: process.pid, id }, lock = playbackLock(dir);
   const deadline = Date.now() + waitMs;
   for (;;) {
+    if (cancelled?.()) return "you pressed Stop";
     try {
-      writeFileSync(PLAY_LOCK, JSON.stringify({ pid: process.pid }), { flag: "wx" });
-      break;
+      const acquired = withFileLock(`${lock}.guard`, () => {
+        const stat = lstatSync(lock, { throwIfNoEntry: false });
+        const held = stat?.isFile() ? readJson(lock, null) : null;
+        if (held ? alive(held.pid) : stat && Date.now() - stat.mtimeMs < 2000) return false;
+        if (stat) rmSync(lock, { force: true });
+        writeJson(lock, owner, (tmp, dest) => {
+          try { linkSync(tmp, dest); }
+          catch (e) {
+            if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(e.code)) throw e;
+            writeFileSync(dest, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
+          }
+          rmSync(tmp);
+        });
+        return held?.before ?? true;
+      });
+      if (acquired) {
+        if (acquired !== true) await setVolume(acquired.vol, acquired.muted).catch(() => {});
+        break;
+      }
     } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-    }
-    const held = readJson(PLAY_LOCK, null);
-    const age = Date.now() - (statSync(PLAY_LOCK, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-    // Unreadable for a minute means it was never finished being written.
-    if (held ? !alive(held.pid) : age > 60_000) {
-      await takeOverStaleLock();
-      continue;
+      if (["EACCES", "ENOENT", "ENOTDIR", "ENOSPC", "EPERM", "EROFS"].includes(e.code)) return fn(() => {});
+      if (!["EEXIST", "EBUSY"].includes(e.code)) throw e;
     }
     if (Date.now() > deadline) throw new Error("another alert is still playing");
     await sleep(200);
   }
   try {
-    return await fn((before) => writeFileSync(PLAY_LOCK, JSON.stringify({ pid: process.pid, before })));
+    return await fn((before, speaking) => {
+      try { writeJson(lock, { ...owner, before, speaking }); } catch {}
+    });
   } finally {
-    rmSync(PLAY_LOCK, { force: true });
+    try { rmSync(lock, { force: true }); } catch {}
   }
 }
 
-// Stopping: `headsup stop`, the page's Stop button, or the mic opening mid-alert. The
-// player in whichever process holds the lock gets SIGUSR2, stops the player and restores the
-// volume; alerts that were already waiting when Stop was pressed are dropped too.
-const STOP = join(DATA, "stop.json");
 let stopCurrent = null;
-let listening = false;
 
-export function stopPlaying() {
-  writeJson(STOP, { t: Date.now() });
-  const held = readJson(PLAY_LOCK, null);
-  if (!held?.pid || !alive(held.pid) || (process.platform !== "win32" && !isNode(held.pid))) return { stopped: false };
-  if (held.pid === process.pid) stopCurrent?.("you pressed Stop");
-  else if (process.platform === "win32") return { stopped: true }; // the player polls stop.json
-  else {
-    try {
-      process.kill(held.pid, "SIGUSR2");
-    } catch {
-      return { stopped: false };
-    }
-  }
-  return { stopped: true };
+const stopState = (dir = playDir()) => dir ? readJson(stopFile(dir), null) : null;
+const stopId = (marker) => typeof marker?.id === "string" && /^[a-f0-9-]{36}$/.test(marker.id)
+  ? marker.id : Number.isFinite(marker?.t) ? String(marker.t) : "initial";
+const quietEnd = (now = Date.now(), stop = stopState()) => Date.parse(stop?.quietUntil) > now ? stop.quietUntil : null;
+const quietMessage = (until) => `Quiet until ${new Date(until).toLocaleString()}. Run headsup unmute to resume.`;
+export function resumePlayback() {
+  const dir = playDir();
+  if (dir) withFileLock(`${stopFile(dir)}.lock`, () => {
+    const last = stopState(dir);
+    if (last) writeJson(stopFile(dir), { ...last, pressed: null, quietUntil: null });
+  });
 }
 
-// A crashed alert can leave a lock whose pid now belongs to something else: only signal node.
-const isNode = (pid) => {
+export function stopPlaying({ quiet = false, minutes } = {}) {
+  const pressed = Date.now();
+  if (typeof quiet !== "boolean" || (minutes !== undefined && (!quiet || !Number.isInteger(minutes) || minutes < 1 || minutes > 240)))
+    throw new ConfigValueError("Stop with quiet needs a whole number from 1 to 240 minutes.");
+  const dir = playDir();
+  if (!dir) throw new Error("The playback folders are unavailable or aren't private.");
+  const { quietUntil, duration, player, stopped, dropped } = withFileLock(`${stopFile(dir)}.lock`, () => {
+    const last = stopState(dir), t = Date.now(), duration = loadConfig().stop.quiet_minutes;
+    const gap = last?.pressed == null ? Infinity : pressed - last.pressed;
+    let quietUntil = quietEnd(t, last);
+    if (!quiet && Math.abs(gap) < 1000 / 3) return { quietUntil, duration, stopped: false, dropped: 0 };
+    const amount = quiet || (gap >= 0 && gap <= 10_000) ? minutes ?? duration : 0;
+    if (amount > 0) quietUntil = new Date(Math.max(Date.parse(quietUntil) || 0, t + amount * 60_000)).toISOString();
+    const local = localDir(), player = activePlayer(dir), legacy = dir === local ? player : activePlayer(local);
+    const stopped = (player?.speaking && player.id?.split("_")[1] === stopId(last)) ||
+      (!legacy?.id && legacy?.started > (stopState(local)?.t ?? 0));
+    const dropped = waitingCount(dir, player, last);
+    writeJson(stopFile(dir), { id: randomUUID(), t, pressed, quietUntil });
+    if (local && dir !== local) try { writeJson(stopFile(local), { t }); } catch {}
+    return { quietUntil, duration, player, stopped: Boolean(stopped), dropped };
+  });
+  if (player?.pid === process.pid) stopCurrent?.();
+  const cleared = dropped ? `Dropped ${dropped} waiting or recording ${dropped === 1 ? "alert" : "alerts"}.` : "";
+  const action = [stopped ? "Stopped the alert." : "", cleared].filter(Boolean).join(" ") || "No alerts to stop.";
+  const next = duration ? `Press Stop again within 10 seconds to stay quiet for ${duration} ${duration === 1 ? "minute" : "minutes"}.` : "Quiet time after a second Stop is off.";
+  return { stopped, dropped, quietUntil, message: `${action} ${quietUntil ? quietMessage(quietUntil) : next}${dir === RUNTIME ? "" : " Stop reached this settings folder only."}` };
+}
+
+const activePlayer = (dir = playDir()) => {
   try {
-    return /node/i.test(execFileSync("ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8" }));
-  } catch {
-    return false;
-  }
+    const file = dir && playbackLock(dir), stat = file && lstatSync(file, { throwIfNoEntry: false });
+    const held = stat?.isFile() && readJson(file, null);
+    return alive(held?.pid) ? { ...held, started: stat.mtimeMs } : null;
+  } catch { return null; }
 };
+const speaks = (player) => Boolean(player && (player.speaking || !player.id));
+export const isPlaying = () => speaks(activePlayer()) || speaks(activePlayer(localDir()));
 
-// Whether an alert is speaking right now (in any session).
-export function isPlaying() {
-  const held = readJson(PLAY_LOCK, null);
-  return Boolean(held?.pid && alive(held.pid));
+function waitingCount(dir, player, stop) {
+  let waiting = 0;
+  const generation = stopId(stop);
+  try {
+    for (const { name } of dir ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()) : []) {
+      if (!name.endsWith(".pending") || (player?.speaking && name === player.id)) continue;
+      const [pid, marker] = name.split("_");
+      if (Number(pid) > 0 && alive(Number(pid))) waiting += Number(marker === generation);
+      else try { rmSync(join(dir, name), { force: true }); } catch {}
+    }
+  } catch { /* The shared folder can disappear. */ }
+  return waiting;
 }
 
-const stoppedSince = (t) => (readJson(STOP, null)?.t ?? 0) >= t;
+export function playbackState() {
+  const dir = playDir(), player = activePlayer(dir), stop = stopState(dir);
+  return { playing: speaks(player) || speaks(activePlayer(localDir())), waiting: waitingCount(dir, player, stop), quietUntil: quietEnd(Date.now(), stop) };
+}
 
 // The mic or camera opening while an alert speaks (dictation, a call): stop at once.
 function watchCalls(c, stop) {
@@ -451,27 +332,28 @@ function watchCalls(c, stop) {
 // when a long line is still being made. Resolves to null, or to why it was stopped.
 // tune ("headphones" | "speakers"): test-only tone override (only with force); volume caps
 // always follow the real output device.
-const play = (items, c, requested, { since = Date.now(), force = false, tune = null } = {}) =>
+const play = (items, c, requested, { cancelled, force = false, tune = null, id, dir }) =>
   withPlayLock(async (remember) => {
-    if (stoppedSince(since)) return "you pressed Stop";
+    if (cancelled()) return "you pressed Stop";
     let before = null;
     let child = null;
     let why = null;
     let wake = null;
+    let speaking = false;
+    const markSpeaking = () => {
+      if (speaking) return;
+      speaking = true;
+      remember(before, true);
+    };
     const stop = (reason) => {
       why ??= reason;
       child?.abort();
       wake?.();
     };
-    stopCurrent = stop;
-    // Windows has no SIGUSR2: there the player notices stop.json instead (checked below).
-    if (!listening && process.platform !== "win32") {
-      listening = true;
-      process.on("SIGUSR2", () => stopCurrent?.("you pressed Stop"));
-    }
+    stopCurrent = () => { if (!why && cancelled()) stop("you pressed Stop"); return why; };
     const unwatch = force ? () => {} : watchCalls(c, stop);
-    // Stop pressed in another process: SIGUSR2 is instant; this catches it on Windows, too.
-    const stopPoll = setInterval(() => stoppedSince(since) && stop("you pressed Stop"), 300);
+    // The marker works even when the player started from another plugin copy or settings folder.
+    const stopPoll = setInterval(stopCurrent, 300);
     try {
       // Detect the output device once per alert (needed for headphone tuning even when
       // volume.auto is off). Volume caps always follow the real device, never the override.
@@ -482,12 +364,15 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
         needVol ? getVolume().catch(() => null) : null,
         needDevice ? outputDevice().catch(() => ({ name: "unknown", headphones: true })) : null,
       ]);
+      if (stopCurrent()) return why;
       const realHeadphones = device ? device.headphones : true;
       if (current) {
         const vol = alertVolume(current, realHeadphones ? c.volume.headphones : c.volume.speakers, requested);
         if (vol !== null) {
-          before = { ...current, set: vol };
-          remember(before);
+          const restore = { ...current, set: vol };
+          remember(restore);
+          if (stopCurrent()) return why;
+          before = restore;
           await setVolume(vol, false);
         }
       }
@@ -497,7 +382,9 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       const playFile = async (file, opts) => {
         const target = tuning === "off" ? file : await tunedFile(file, tuning, { ...opts, signal: child.signal });
         for (const f of new Set([target, file])) {
-          if (why || !f) return;
+          if (stopCurrent() || !f) return;
+          markSpeaking();
+          if (stopCurrent()) return;
           if (await platform.play(f, child.signal).then(() => true, () => false)) return;
         }
       };
@@ -508,6 +395,7 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       // the platform has one, so there's no gap between sentences; else what's ready is
       // joined into one file, so a slow computer pays a player's start-up as rarely as it can.
       const playPieces = async (pieces) => {
+        if (stopCurrent()) return;
         const pi = pieces[Symbol.asyncIterator]();
         child = new AbortController();
         const out = platform.playStream(child.signal, headphoneFilter(tuning));
@@ -516,16 +404,18 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
         // If the next sentence is late, keep the player fed with silence: a player left
         // with nothing to play can drop what comes after.
         const keep = out && setInterval(() => {
-          if (began && written - (Date.now() - began) / 1000 < 0.35) (out.write(silence(200)), (written += 0.2));
+          if (!stopCurrent() && began && written - (Date.now() - began) / 1000 < 0.35) (out.write(silence(200)), (written += 0.2));
         }, 100);
         try {
           while (!why) {
             const next = await Promise.race([pi.next(), halted]);
-            if (why || !next || next.done) break;
+            if (stopCurrent() || !next || next.done) break;
             const batch = [next.value, ...pieces.drain()];
             const pcm = batch.map((x) => (typeof x === "number" ? silence(x) : pcmOf(readFileSync(x))));
             if (out && !out.failed && pcm.every(Boolean)) {
               const all = Buffer.concat(pcm);
+              markSpeaking();
+              if (stopCurrent()) break;
               out.write(all);
               began ||= Date.now();
               written += pcmSeconds(all);
@@ -538,7 +428,7 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
               rmSync(f, { force: true });
             } else for (const x of batch) await (typeof x === "number" ? Promise.race([sleep(x), halted]) : playFile(x));
           }
-          if (out && !why) await Promise.race([out.end(), halted]);
+          if (out && !stopCurrent()) await Promise.race([out.end(), halted]);
         } finally {
           clearInterval(keep);
           if (why) pi.return?.().catch(() => {});
@@ -548,7 +438,7 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       };
       while (!why) {
         const next = await Promise.race([it.next(), halted]);
-        if (why || !next || next.done) break;
+        if (stopCurrent() || !next || next.done) break;
         const item = next.value;
         if (typeof item === "number") await Promise.race([sleep(item), halted]);
         else if (item?.pieces) await playPieces(item.pieces);
@@ -573,7 +463,7 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
         if (!now || same || louder) await setVolume(before.vol, before.muted).catch(() => {});
       }
     }
-  });
+  }, { id, cancelled, dir });
 
 // What one alert plays: the chime, then the clip (or a long line's pieces as they're
 // made), repeated with 300 ms between.
@@ -708,7 +598,7 @@ export function projectFor(cwd) {
 }
 
 // False for names that aren't worth announcing (temp, scratch, generic, hash-like or dated folders).
-export const isProjectName = (name) => Boolean(name) && !GENERIC_DIRS.test(name) && !/^[0-9a-f-]{16,}$/i.test(name) && !/^\d{4}-\d{2}(-\d{2})?\b/.test(name);
+export const isProjectName = (name) => Boolean(name) && !/[:$=]/.test(name) && !GENERIC_DIRS.test(name) && !/^[0-9a-f-]{16,}$/i.test(name) && !/^\d{4}-\d{2}(-\d{2})?\b/.test(name);
 
 // How a project's name is spoken: the user's alias, else "brand-bakery-hub" -> "Brand Bakery Hub".
 export function spokenName(project, c = loadConfig()) {
@@ -742,7 +632,7 @@ function namesMadeToday() {
 }
 
 // The alert's words: the user's own wording if they changed it, else the built-in line.
-export const textFor = (status, c = loadConfig()) => c.wording[status] ?? TEMPLATES.find((t) => t.id === status)?.text;
+export const textFor = (status, c = loadConfig()) => Object.hasOwn(c.wording, status) ? c.wording[status] : TEMPLATES.find((t) => t.id === status)?.text;
 
 // The clip to play and the words in it: { file, line, live, note }. Tries what was asked for
 // first (Claude's own message, a project name, edited wording, a library voice), then the
@@ -752,7 +642,7 @@ export const textFor = (status, c = loadConfig()) => c.wording[status] ?? TEMPLA
 // note says why the first choice wasn't possible ("no ElevenLabs key").
 // stream (a feed from alert): lets a long local line start playing after its first sentence;
 // the result then has stream (the pieces) and done (the finished clip) instead of file.
-export async function prepare(voice, status, { project = null, message = null, force = false, kind = null, stream = null } = {}, c = loadConfig()) {
+export async function prepare(voice, status, { project = null, message = null, force = false, kind = null, stream = null, signal } = {}, c = loadConfig()) {
   const t = TEMPLATES.find((x) => x.id === status);
   const builtin = findClip(voice, status); // null for library voices
   const fallback = builtin ?? clipFor(voiceInfo(voice, c)?.fallback ?? FALLBACK_VOICE, status);
@@ -763,7 +653,7 @@ export async function prepare(voice, status, { project = null, message = null, f
     if (free || nameRecorded(voice, project, c) || namesMadeToday() < MAX_NEW_NAMES_PER_DAY) greetings.push({ greet: projectGreeting(project, c), greetId: nameId(project) });
     else note = `the daily limit of ${MAX_NEW_NAMES_PER_DAY} new project names is reached`;
   }
-  greetings.push({ greet: greeting, greetId: "greeting", greetTrack: builtin });
+  greetings.push({ greet: GREETING, greetId: "greeting", greetTrack: builtin });
   const wording = textFor(status, c);
   const messages = [{ text: wording, msgId: status, msgTrack: wording === t.text ? builtin : null }];
   if (message && (c.live.enabled || force)) messages.unshift({ text: message, msgId: "live", fast: c.live.fast, live: true });
@@ -773,9 +663,10 @@ export async function prepare(voice, status, { project = null, message = null, f
   const budget = force ? undefined : c.live.daily_chars;
   for (const m of messages) {
     for (const g of greetings) {
+      signal?.throwIfAborted();
       const line = `${g.greet} ${m.text}`;
       if (g.greetTrack && m.msgTrack) return { file: builtin, line, live: false, note };
-      const o = { ...g, ...m, budget, kind: kindOf(g, m) };
+      const o = { ...g, ...m, budget, kind: kindOf(g, m), signal };
       if (stream && !stream.used && m.live && streamable(voice, c, o)) {
         stream.used = true; // one try: a failure falls back to the clips below
         let started;
@@ -807,7 +698,7 @@ export async function prepare(voice, status, { project = null, message = null, f
 export function recordingCost(voice, c = loadConfig(), ids = Object.keys(STATUSES)) {
   const track = (id) => findClip(voice, id);
   const parts = ids.map((id) => ({ id, text: textFor(id, c), track: textFor(id, c) === TEMPLATES.find((t) => t.id === id).text ? track(id) : null }));
-  return costOf(voice, [{ id: "greeting", text: greeting, track: track(ids[0]) }, ...parts]);
+  return costOf(voice, [{ id: "greeting", text: GREETING, track: track(ids[0]) }, ...parts]);
 }
 
 // Records these alerts in a voice now (a page action, so no daily budget). Returns the
@@ -836,12 +727,13 @@ let queue = Promise.resolve();
 // The longest line Claude may say in a voice: the local voice's own limit, else the paid one.
 export const maxChars = (voice, c) => (voiceInfo(voice, c)?.provider === "local" ? c.local.max_chars : c.live.max_chars);
 
-export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
+export function alert(status, { repeat = 1, volume, force = false, preview = false, since = Date.now(), source = "claude", app = "other", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
   if (!Object.hasOwn(STATUSES, status)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
+  const dir = playDir(), stop = stopState(dir);
   const c = loadConfig();
   const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
   if (!clipFor(voiceInfo(useVoice, c)?.fallback ?? useVoice, status)) return { ok: false, error: `Voice "${useVoice}" has no clip for "${status}".` };
-  const thread = typeof title === "string" ? cleanMessage(title, 81) : "";
+  const thread = cleanTitle(title);
   const free = voiceInfo(useVoice, c)?.provider === "local";
   const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
   const namedGreeting = namesProject(project, c);
@@ -856,40 +748,62 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
   if (!said && c.say.place && free && (thread || fallbackProject)) {
     said = sayLine({ ...script, project: fallbackProject, message: textFor(status, c) });
   }
-  const reason = force ? null : blockedReason(status, c);
+  const now = Date.now(), until = preview ? null : quietEnd(now, stop);
+  const reason = until ? quietMessage(until) : (stop?.t > since && stop.t <= now) ? "you pressed Stop" : force ? null : blockedReason(status, c);
   // Record before synthesis so Stop can see that notify_user already alerted.
   const id = reason ? undefined : randomUUID();
-  record({ status, source, ...(project && { project }), ...(thread && { thread: title.trim() }), ...meta, detail: level, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
-  if (reason) return { ok: true, played: false, reason };
+  const row = { status, source, app, voice: useVoice, ...(project && { project }), ...(thread && { thread }), ...meta, detail: level };
+  const ticket = `${process.pid}_${stopId(stop)}_${id}.pending`;
+  try { if (id && dir) writeFileSync(join(dir, ticket), "", { flag: "wx", mode: 0o600 }); } catch {}
+  const logged = record({ ...row, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
+  if (reason) return { ok: true, played: false, reason, done: logged };
+  const cancelled = () => {
+    const current = playDir(), marker = stopState(current), now = Date.now();
+    return (current === dir ? marker && stopId(marker) !== stopId(stop) : marker?.t > since && marker.t <= now) ||
+      (!preview && quietEnd(now, marker));
+  };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
   const times = clamp(repeat, 1, 3, 1);
   // Recording starts now, in parallel with any alert still playing; playback waits its turn.
-  const stream = feed();
-  const prepared = prepare(useVoice, status, { project, message: said, force, stream }, c).catch((e) => ({
+  const stream = feed(), render = new AbortController();
+  const recording = prepare(useVoice, status, { project, message: said, force, stream, signal: render.signal }, c).catch((e) => ({
     file: clipFor(FALLBACK_VOICE, status),
     line: STATUSES[status],
     live: false,
     note: e.message,
-  })).then((p) => {
-    const history = loadHistory();
-    const entry = history.find((h) => h.id === id);
-    if (entry) {
-      entry.message = p.line;
-      delete entry.id;
-      writeJson(STATE, { history });
-    }
+  }));
+  let poll;
+  const stopped = new Promise((ok) => {
+    poll = setInterval(() => {
+      if (cancelled()) { ok({ stopped: "you pressed Stop" }); render.abort(); }
+    }, 300);
+  });
+  let described, stoppedLog;
+  const prepared = Promise.race([recording, stopped]).then((p) => {
+    if (!p.stream) clearInterval(poll);
+    if (p.stopped) return p;
+    const describe = () => updateHistory((history) => {
+      const entry = history.find((h) => h?.id === id);
+      if (entry) { entry.message = p.line; delete entry.id; }
+      return history;
+    });
+    described = logged ? logged.then(describe) : describe();
     return p;
   });
-  const since = Date.now();
   queue = queue
     .then(async () => {
       const p = await prepared;
       const bell = c.chime ? chime() : null;
-      const stopped = await play(sequence(p, times, bell), c, vol, { since, force, tune });
-      if (stopped) record({ status, source, ...(project && { project }), result: "stopped", reason: stopped });
+      const stopped = p.stopped ?? await play(sequence(p, times, bell), c, vol, { cancelled, force, tune, id: ticket, dir });
+      if (stopped) stoppedLog = record({ status, source, app, voice: useVoice, ...(project && { project }), result: "stopped", reason: stopped });
     })
-    .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`));
-  const greet = namedGreeting ? projectGreeting(project, c) : greeting;
+    .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`))
+    .finally(() => {
+      clearInterval(poll);
+      if (cancelled()) render.abort();
+      try { if (dir) rmSync(join(dir, ticket), { force: true }); } catch {}
+    });
+  const greet = namedGreeting ? projectGreeting(project, c) : GREETING;
   const line = `${greet} ${said && (c.live.enabled || force) ? said : textFor(status, c)}`;
-  return { ok: true, played: true, line, prepared, done: queue };
+  return { ok: true, played: true, line, prepared, done: queue.then(() => Promise.all([described ?? logged, stoppedLog])) };
 }

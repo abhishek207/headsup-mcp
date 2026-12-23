@@ -171,10 +171,12 @@ export function verify(file, sri) {
   const [algo, want] = [sri.slice(0, sri.indexOf("-")), sri.slice(sri.indexOf("-") + 1)];
   return new Promise((resolve, reject) => {
     const h = createHash(algo);
+    let error;
     createReadStream(file)
       .on("data", (d) => h.update(d))
-      .on("error", reject)
-      .on("end", () => resolve(h.digest("base64") === want));
+      .on("error", (e) => { error = e; })
+      // Windows can only remove the staged download after its read handle closes.
+      .on("close", () => error ? reject(error) : resolve(h.digest("base64") === want));
   });
 }
 
@@ -278,8 +280,8 @@ export async function installLocal({ model = DEFAULT_MODEL, sources, onProgress 
     throw e;
   } finally {
     progress = null;
-    rmSync(staging, { recursive: true, force: true });
-    rmSync(INSTALL_LOCK, { force: true });
+    try { rmSync(staging, { recursive: true, force: true }); }
+    finally { rmSync(INSTALL_LOCK, { force: true }); }
   }
   return localStatus();
 }
@@ -293,9 +295,10 @@ export function removeLocal() {
 
 // One line at a time across all sessions: eight sessions finishing together make eight
 // lines in a row, never eight models in memory at once.
-async function withSpeakLock(fn) {
+async function withSpeakLock(fn, signal) {
   const deadline = Date.now() + SPEAK_WAIT_MS;
   for (;;) {
+    signal?.throwIfAborted();
     try {
       writeFileSync(SPEAK_LOCK, JSON.stringify({ pid: process.pid }), { flag: "wx" });
       break;
@@ -323,8 +326,8 @@ const reason = (stderr) => {
 
 // Speaks text in a local voice and returns the WAV. Throws if the voice isn't installed,
 // the engine fails, or it takes too long (see speakTimeout).
-export async function speakLocal(voiceId, text, speed = 1) {
-  const { files, dir } = await speakLocalParts(voiceId, [text], speed);
+export async function speakLocal(voiceId, text, speed = 1, signal) {
+  const { files, dir } = await speakLocalParts(voiceId, [text], speed, undefined, signal);
   try {
     return readFileSync(files[0]);
   } finally {
@@ -336,16 +339,16 @@ export async function speakLocal(voiceId, text, speed = 1) {
 // once, calling onPart(file, i, seconds) as each WAV is ready (seconds: what making that
 // piece took, model load left out, so the player can tell how far ahead it must buffer): a long script can start playing
 // after its first sentence. Resolves to { files, dir, stats }; the caller removes dir.
-export async function speakLocalParts(voiceId, texts, speed = 1, onPart = () => {}) {
+export async function speakLocalParts(voiceId, texts, speed = 1, onPart = () => {}, signal) {
   const v = LOCAL_VOICES.find((x) => x.id === voiceId);
   if (!v) throw new Error(`unknown local voice ${voiceId}`);
   if (!localReady()) throw new Error("the local voice isn't downloaded");
-  return runSpeak(v, texts, speed, onPart);
+  return runSpeak(v, texts, speed, onPart, signal);
 }
 
 // The pieces in a fresh child process: { files, dir, stats: { memory (peak MB), seconds
 // (start to finish, model load included: what an alert waits for) } }.
-function runSpeak(v, texts, speed = 1, onPart = () => {}) {
+function runSpeak(v, texts, speed = 1, onPart = () => {}, signal) {
   const file = MODELS[installedModel()]?.file;
   return withSpeakLock(
     () =>
@@ -382,6 +385,8 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
         });
         p.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
         const timer = setTimeout(() => p.kill("SIGKILL"), speakTimeout(texts.join(" ")));
+        const abort = () => p.kill("SIGKILL");
+        signal?.addEventListener("abort", abort, { once: true });
         p.on("error", (e) => (clearTimeout(timer), rmSync(dir, { recursive: true, force: true }), reject(e)));
         p.on("close", (code, signal) => {
           clearTimeout(timer);
@@ -389,8 +394,9 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
           rmSync(dir, { recursive: true, force: true });
           reject(new Error(signal ? "the local voice took too long" : `the local voice failed: ${reason(err) || `exit ${code}`}`));
         });
+        p.once("close", () => signal?.removeEventListener("abort", abort));
         p.stdin.end(JSON.stringify({ texts, sid: v.sid, british: v.id.startsWith("b"), file, outs, speed, parent: process.pid }));
-      }),
+      }), signal,
   );
 }
 

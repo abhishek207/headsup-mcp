@@ -1,7 +1,7 @@
 // Several agents alert at once, each from its own process: one Stop, from the command or the
 // page, ends the line that's playing, drops every line behind it and puts the volume back.
 // Runs on all three systems. The player and the volume tools are stand-ins: nothing is heard.
-import { quiet, DATA } from "./helpers.mjs";
+import { quiet, DATA, RUNTIME } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -76,6 +76,7 @@ after(() => children.forEach((c) => c.kill()));
 
 async function stopsEverything(stop, { count = 5, picked, end = 95 } = {}) {
   saveConfig(normalize({ ...quiet, chime: false }));
+  rmSync(join(RUNTIME, "stop.json"), { force: true });
   writeFileSync(vol, "95");
   rmSync(played, { force: true });
   rmSync(asked, { force: true });
@@ -95,10 +96,10 @@ async function stopsEverything(stop, { count = 5, picked, end = 95 } = {}) {
   assert.ok(Date.now() - t < 12_000, "well before the 20 s line would have ended");
   assert.equal(lines(played), 1, "none of the waiting lines started");
   assert.equal(parseInt(readFileSync(vol, "utf8"), 10), end, "the volume afterwards");
-  assert.equal(existsSync(join(DATA, "playing.lock")), false);
+  assert.equal(existsSync(join(RUNTIME, "playing.lock")), false);
 }
 
-const command = () => assert.match(execFileSync(process.execPath, [file("cli.mjs"), "stop"], { env, encoding: "utf8" }), /^Stopped\./);
+const command = () => assert.match(execFileSync(process.execPath, [file("cli.mjs"), "stop"], { env, encoding: "utf8" }), /^Stopped the alert/);
 
 test("headsup stop ends the line that's playing and drops every one waiting", () => stopsEverything(command));
 
@@ -120,6 +121,8 @@ test("the page's Stop button does the same", async () => {
   await until("the page is up", () => fetch(`${at}/api/ping`).then((r) => r.ok, () => false));
   await stopsEverything(async () => {
     const r = await fetch(`${at}/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-    assert.deepEqual(await r.json(), { stopped: true });
+    const body = await r.json();
+    assert.equal(body.stopped, true);
+    assert.equal(body.quietUntil, null);
   });
 });

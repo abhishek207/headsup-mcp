@@ -16,6 +16,16 @@ const config = loadConfig();
 const PREPARE_WAIT_MS = 15_000; // how long the tool waits for a live line to be recorded
 // The user's instructions for agents, from the settings page. Read once, when the session starts.
 const USER_NOTE = agentInstructions(config);
+let app = "other";
+
+function clientApp(name) {
+  const client = typeof name === "string" ? name.trim().toLowerCase().replace(/\s+/g, "-") : "";
+  if (process.env.CLAUDE_CODE_ENTRYPOINT === "t3-code") return "t3";
+  if (/^(claude-?(code|cli)|claude)$/.test(client)) return "claude-code";
+  if (/^codex(?:-|$)/.test(client)) return "codex";
+  if (/^(?:google-)?antigravity(?:-|$)/.test(client)) return "antigravity";
+  return "other";
+}
 
 const TOOL = {
   name: "notify_user",
@@ -102,9 +112,10 @@ const workDir = (folder) => {
 // kills its MCP servers within half a second of exiting. The worker reports two lines on
 // stdout: alert()'s answer at once, then what will be spoken once it's recorded.
 function runAlert(status, opts) {
+  const since = Date.now();
   const p = spawn(process.execPath, [fileURLToPath(import.meta.url), "--alert"], { detached: true, stdio: ["pipe", "pipe", "ignore"], env: process.env });
   p.unref();
-  p.stdin.end(JSON.stringify({ status, opts }));
+  p.stdin.end(JSON.stringify({ status, opts: { ...opts, since } }));
   const lines = [];
   const waiting = [];
   let buf = "";
@@ -135,8 +146,8 @@ async function worker() {
   const r = alert(status, opts);
   say({ ok: r.ok, played: r.played, reason: r.reason, error: r.error, line: r.line });
   if (r.prepared) {
-    const { live, line, note } = await r.prepared;
-    say({ live, line, note });
+    const { live, line, note, stopped } = await r.prepared;
+    say({ live, line, note, stopped });
   }
   if (r.done) await r.done;
   process.exit(0);
@@ -146,13 +157,14 @@ async function callTool(args) {
   const { status, repeat, volume, folder, where, need, why, more, message } = args ?? {};
   const w = runAlert(status, {
     repeat: Number(repeat) || 1, volume, project: projectFor(workDir(folder)), title: sessionTitle(),
-    where, need, why, more, message, meta: sessionKey() ? { session: sessionKey() } : {},
+    app, where, need, why, more, message, meta: sessionKey() ? { session: sessionKey() } : {},
   });
   const r = (await w.first) ?? { ok: false, error: "the alert stopped before it started" };
   if (!r.ok) return { isError: true, content: [{ type: "text", text: r.error }] };
-  if (!r.played) return { content: [{ type: "text", text: `Not played: ${r.reason}. This is the user's setting; don't retry.` }] };
+  if (!r.played) return { content: [{ type: "text", text: `Not played: ${r.reason.replace(/\.$/, "")}. This is the user's setting; don't retry.` }] };
   // Wait for the recording so the answer says what was actually spoken.
   const p = await Promise.race([w.prepared, new Promise((ok) => setTimeout(() => ok(null), PREPARE_WAIT_MS).unref())]);
+  if (p?.stopped) return { content: [{ type: "text", text: "Stopped before speaking." }] };
   if (!p) return { content: [{ type: "text", text: `Recording "${r.line}"; it plays when ready.` }] };
   const sentWords = [need, message].some((value) => typeof value === "string" && value.trim());
   const text = p.live || !sentWords ? `Playing "${p.line}"` : `Playing "${p.line}" (your message wasn't spoken: ${p.note ?? "it couldn't be recorded"}; don't retry)`;
@@ -162,10 +174,11 @@ async function callTool(args) {
 async function handle(msg) {
   switch (msg.method) {
     case "initialize":
+      app = clientApp(msg.params?.clientInfo?.name);
       return {
         protocolVersion: msg.params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "heads-up", version: "1.8.0" },
+        serverInfo: { name: "heads-up", version: "1.9.0" },
         // Claude Code puts server instructions in the agent's system prompt.
         ...(USER_NOTE && { instructions: USER_NOTE }),
       };

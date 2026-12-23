@@ -4,7 +4,8 @@
 //   headsup settings     open the settings page
 //   headsup on | off     master switch
 //   headsup mute [min]   mute for N minutes (default 60); unmute to undo
-//   headsup stop         stop the alert that's speaking (and any waiting behind it)
+//   headsup stop [--quiet [min]]   stop and clear alerts; optionally stay quiet
+//   headsup config       inspect and change settings
 //   headsup status       show what would happen right now
 //   headsup test [id]    play an alert now, ignoring guardrails
 //   headsup say <words>  speak your own line now with your key or the local voice (like Claude's messages)
@@ -17,7 +18,8 @@
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PLATFORM_WORDS, ROOT, STATUSES, activeFocus, alert, blockedReason, currentLocation, detectorProblems, loadConfig, probeDetectors, projectFor, saveConfig, sessionTitle, stopPlaying } from "./core.mjs";
+import { PLATFORM_WORDS, ROOT, STATUSES, activeFocus, alert, blockedReason, currentLocation, detectorProblems, loadConfig, probeDetectors, projectFor, resumePlayback, sessionTitle, stopPlaying } from "./core.mjs";
+import { configCommand, configProblem, updateConfig } from "./config.mjs";
 import { openUrl } from "./platform/index.mjs";
 import { usageSummary } from "./speech.mjs";
 import { PROVIDERS, elevenUsage, keySource } from "./tts.mjs";
@@ -25,7 +27,21 @@ import { PROVIDERS, elevenUsage, keySource } from "./tts.mjs";
 const PORT = 4777;
 const URL = `http://127.0.0.1:${PORT}`;
 const [cmd = process.stdin.isTTY || process.stdout.isTTY ? "settings" : "serve", arg] = process.argv.slice(2);
-const c = loadConfig();
+function editConfig(fn) {
+  try {
+    let problem;
+    updateConfig((c) => {
+      problem = configProblem();
+      return fn(c);
+    });
+    if (problem) console.log(problem.message);
+    return true;
+  } catch (e) {
+    console.error(`Could not save settings. ${e.message}`);
+    process.exitCode = 1;
+    return false;
+  }
+}
 
 async function up() {
   try {
@@ -50,26 +66,49 @@ switch (cmd) {
     console.log(`Settings: ${URL}`);
     break;
   }
+  case "config":
+    process.exitCode = configCommand(process.argv.slice(3));
+    break;
   case "on":
   case "off":
-    saveConfig({ ...c, enabled: cmd === "on", ...(cmd === "on" && { muted_until: null }) });
-    console.log(`Voice alerts ${cmd}.`);
+  case "unmute": {
+    if (cmd !== "off") {
+      try { resumePlayback(); }
+      catch (e) { console.error(e.message); process.exitCode = 1; break; }
+    }
+    if (!editConfig((c) => {
+      if (cmd !== "unmute") c.enabled = cmd === "on";
+      if (cmd !== "off") c.muted_until = null;
+    })) break;
+    console.log(cmd === "unmute" ? "Unmuted." : `Voice alerts ${cmd}.`);
     break;
+  }
   case "mute": {
-    const min = Number(arg) > 0 ? Number(arg) : 60;
+    const min = Number(arg ?? 60);
+    if (!(min > 0 && min <= 525600)) { console.error("Mute needs a number greater than 0 and at most 525600 minutes."); process.exitCode = 1; break; }
     const until = new Date(Date.now() + min * 60000);
-    saveConfig({ ...c, muted_until: until.toISOString() });
+    if (!editConfig((c) => ({ ...c, muted_until: until.toISOString() }))) break;
     console.log(`Muted until ${until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`);
     break;
   }
-  case "unmute":
-    saveConfig({ ...c, muted_until: null });
-    console.log("Unmuted.");
+  case "stop": {
+    const min = process.argv[4];
+    if ((arg !== undefined && arg !== "--quiet") || (min !== undefined && !/^\d+$/.test(min)) || process.argv.length > 5) {
+      console.error("Usage: headsup stop [--quiet [minutes]]");
+      process.exitCode = 1;
+      break;
+    }
+    try { console.log(stopPlaying({ quiet: arg === "--quiet", minutes: min === undefined ? undefined : Number(min) }).message); }
+    catch (e) { console.error(e.message); process.exitCode = 1; }
     break;
-  case "stop":
-    console.log(stopPlaying().stopped ? "Stopped." : "Nothing is playing.");
-    break;
+  }
   case "status": {
+    const c = loadConfig();
+    const problem = configProblem();
+    if (problem) {
+      console.log(`Config:   ${problem.message}`);
+      if (problem.kept.length) console.log(`Kept:     ${problem.kept.join(", ")}`);
+    }
     const here = currentLocation(c);
     // Away detection is reported on its own line: running this command always counts as activity.
     const reason = blockedReason("completed", { ...c, away: { ...c.away, enabled: false } });
@@ -94,12 +133,13 @@ switch (cmd) {
     break;
   }
   case "test": {
-    const id = arg && arg in STATUSES ? arg : "completed";
-    const r = alert(id, { force: true, source: "cli test" });
+    const id = arg && Object.hasOwn(STATUSES, arg) ? arg : "completed";
+    const r = alert(id, { force: true, source: "cli test", since: performance.timeOrigin });
     if (!r.ok) {
       console.error(r.error);
       process.exit(1);
     }
+    if (!r.played) { console.log(r.reason); await r.done; break; }
     console.log(`Playing "${r.line}"`);
     await r.done;
     break;
@@ -110,9 +150,10 @@ switch (cmd) {
       console.error('Usage: headsup say "The build is green."');
       process.exit(1);
     }
-    const r = alert("completed", { force: true, source: "cli test", message: words, project: projectFor(process.cwd()), title: sessionTitle() });
+    const r = alert("completed", { force: true, source: "cli test", since: performance.timeOrigin, message: words, project: projectFor(process.cwd()), title: sessionTitle() });
+    if (!r.played) { console.log(r.reason ?? r.error); await r.done; break; }
     const p = await r.prepared;
-    console.log(p.live ? `Playing "${p.line}"` : `Playing "${p.line}" (yours wasn't spoken: ${p.note})`);
+    console.log(p.stopped ? "Stopped before speaking." : p.live ? `Playing "${p.line}"` : `Playing "${p.line}" (yours wasn't spoken: ${p.note})`);
     await r.done;
     break;
   }
@@ -151,7 +192,7 @@ switch (cmd) {
     } else if (arg === "remove") {
       removeLocal();
       // Like removing the last key on the settings page: the features that need one switch off.
-      if (!PROVIDERS.some((p) => keySource(p))) saveConfig({ ...c, project_names: { ...c.project_names, enabled: false }, live: { ...c.live, enabled: false } });
+      if (!PROVIDERS.some((p) => keySource(p))) editConfig((c) => ({ ...c, project_names: { ...c.project_names, enabled: false }, live: { ...c.live, enabled: false } }));
       console.log("The local voice is removed.");
     } else {
       const s = localStatus();
@@ -183,7 +224,7 @@ switch (cmd) {
     break;
   }
   default:
-    console.log("Usage: headsup [settings | on | off | mute [minutes] | unmute | status | test [alert] | say <words> | usage | local [install [full | small] | remove] | install | uninstall | version | serve]");
+    console.log("Usage: headsup [settings | on | off | mute [minutes] | unmute | stop [--quiet [minutes]] | status | config | test [alert] | say <words> | usage | local [install [full | small] | remove] | install | uninstall | version | serve]");
     console.log("With no command, opens settings if stdin or stdout is a terminal; otherwise runs the MCP server on stdio.");
     console.log(`Alerts: ${Object.keys(STATUSES).join(", ")}`);
 }

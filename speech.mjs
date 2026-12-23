@@ -22,40 +22,42 @@ export class Skip extends Error {}
 // Provider details for a built-in voice or a library voice the user added.
 export const voiceInfo = (voice, c) => VOICES[voice] ?? c.custom_voices.find((v) => v.id === voice) ?? null;
 
-// A word that shouldn't be read out or sent to a voice provider, said plainly instead:
-// email addresses, file paths, and keys, tokens or hashes. Everything else stays as it is.
+const wordParts = /^([("'“‘]*)(.*?)([)"'”’.,;:!?]*)$/s;
 function plainWord(word) {
-  const [, lead, core, tail] = word.match(/^([("'“‘]*)(.*?)([)"'”’.,;:!?]*)$/s);
+  const [, lead, core, tail] = word.match(wordParts);
   if (/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(core)) return `${lead}an email address${tail}`;
   if (/^[A-Za-z]:\\|^\\\\|\\[^\\]*\\/.test(core)) return `${lead}a file${tail}`;
   const slashes = core.split("/").length - 1;
-  if (slashes && (/^(~|\.{1,2})?\//.test(core) || slashes > 1 || /\/[^/]*\.\w{1,5}$/.test(core))) return `${lead}a file${tail}`;
-  if (looksLikeKey(core)) return `${lead}a code${tail}`;
-  return word;
+  return slashes && (/^(~|\.{1,2})?\//.test(core) || slashes > 1 || /\/[^/]*\.\w{1,5}$/.test(core)) ? `${lead}a file${tail}` : word;
 }
 
-// A key, token or hash: a long run of word characters with a part that mixes letters and digits.
-function looksLikeKey(core) {
-  const mixed = (part) => part.length >= 6 && /\d/.test(part) && /[A-Za-z]/.test(part);
-  return core.length >= 20 && /^[\w+/=.-]+$/.test(core) && core.split(/[-_.]/).some(mixed);
+function looksLikeKey(value) {
+  if (/^(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA)[\w-]{8,}$/.test(value)) return true;
+  return value.length >= 20 && /^[\w+/$=.-]+$/.test(value) &&
+    value.split(/[-_.]/).some((part) => part.length >= 6 && /\d/.test(part) && /[A-Za-z]/.test(part));
 }
 
-// Text kept as written (the user's instructions for agents), minus anything that looks like a key.
-export const withoutKeys = (text) =>
-  String(text ?? "").replace(/\S+/g, (word) => {
-    const [, lead, core, tail] = word.match(/^([("'“‘]*)(.*?)([)"'”’.,;:!?]*)$/s);
-    return looksLikeKey(core) ? `${lead}[removed]${tail}` : word;
-  });
+function scrubKeys(text, replacement) {
+  return String(text ?? "")
+    .replace(/\b(Bearer[ \t]+|(?:[\w.-]+[_-])?(?:token|password|key)[ \t]*=[ \t]*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;!?<>]+)/gi,
+      (_, label, value) => label + replacement + value.match(wordParts)[3].replace(/["'”’]/g, ""))
+    .replace(/\S+/g, (word) => {
+      const [, lead, core, tail] = word.match(wordParts);
+      const [, label = "", value = core] = core.match(/^([^:=]+[:=])(.+)$/) ?? [];
+      return looksLikeKey(value) ? lead + label + replacement + tail : word;
+    });
+}
+export const withoutKeys = (text) => scrubKeys(text, "[removed]");
 
 // Claude's text made speakable: no code, links, paths, keys or markdown, one line, at most
 // max characters (cut at a word), ending in punctuation. Empty if nothing speakable is left.
 export function cleanMessage(text, max = 160) {
-  let s = String(text ?? "")
+  let s = scrubKeys(String(text ?? "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
-    .replace(/https?:\/\/\S+/g, "a link")
+    .replace(/https?:\/\/\S+/g, "a link"), "a code")
     .replace(/\S+/g, plainWord)
-    .replace(/[*#>~|[\]{}<>\\^=]/g, " ")
+    .replace(/[*#>~|[\]{}<>\\^]/g, " ")
     .replace(/(^|\s)_+|_+(\s|$)/g, " ")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
@@ -120,7 +122,8 @@ export function composed(voice, o, c) {
   return existsSync(out) ? out : null;
 }
 
-async function segment(voice, info, { id, text, track, part, fast, speed }, kind) {
+async function segment(voice, info, { id, text, track, part, fast, speed }, kind, signal) {
+  signal?.throwIfAborted();
   const dir = join(SEGMENTS, voice);
   const key = keyOf(id, text, fast, speed);
   const hit = cachedSegment(dir, key);
@@ -131,7 +134,7 @@ async function segment(voice, info, { id, text, track, part, fast, speed }, kind
     (part === "greeting" ? extractGreeting : extractMessage)(track, out);
     return out;
   }
-  const { data, ext } = await synth(info, text, { fast, speed });
+  const { data, ext } = await synth(info, text, { fast, speed, signal });
   if (info.provider !== "local") spend(info.provider, text.length, kind); // the local voice is free
   const out = join(dir, `${key}.${ext}`);
   writeFileSync(out, data);
@@ -158,7 +161,7 @@ export async function compose(voice, c, o) {
     if (!hasKey(info.provider)) throw new Skip(info.provider === "local" ? "the local voice isn't downloaded" : `no ${name} key`);
     if (info.provider !== "local" && o.budget !== undefined && spentToday(info.provider) + cost > o.budget) throw new Skip(`it would go over today's ${name} budget of ${o.budget} characters`);
   }
-  const [g, m] = [await segment(voice, info, parts[0], o.kind), await segment(voice, info, parts[1], o.kind)];
+  const [g, m] = [await segment(voice, info, parts[0], o.kind, o.signal), await segment(voice, info, parts[1], o.kind, o.signal)];
   mkdirSync(dirname(out), { recursive: true });
   joinClips(g, m, out, { local: info.provider === "local" });
   if (o.msgId === "live") {
@@ -379,9 +382,10 @@ export async function composeStream(voice, c, o, push) {
           next = i + 1;
           sendHits();
         }
-      });
+      }, o.signal);
     }
     await chain;
+    o.signal?.throwIfAborted();
     const msg = join(tmp, "message.wav");
     await concatClips(raw.slice(1), msg);
     mkdirSync(dirname(out), { recursive: true });

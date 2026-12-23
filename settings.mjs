@@ -7,8 +7,11 @@ import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync 
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, saveConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
+import { ConfigValueError, inspectConfig, patchConfig } from "./config.mjs";
+import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, playbackState, probeDetectors, recordAlerts, recordingCost, configProblem, updateConfig, resumePlayback, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
+import { MAC } from "./platform/common.mjs";
+import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
 import { composed, usageSummary, voiceInfo } from "./speech.mjs";
 import { PROVIDERS, cachedSegment, checkKey, deleteKey, elevenUsage, keySource, providerVoices, saveKey, segKey, synth } from "./tts.mjs";
 
@@ -31,8 +34,16 @@ async function elevenAccount(fresh = false) {
   return account.value;
 }
 
+function bannerFor({ recovery, problems }) {
+  if (recovery || !problems.length) return recovery;
+  return { message: problems.map((p) => `${p.name}: ${p.message}`).join(" "), problems, using: null, kept: [] };
+}
+
 async function state() {
-  const config = loadConfig();
+  const checked = inspectConfig();
+  const { config } = checked, config_problem = bannerFor(checked);
+  const playback = playbackState();
+  if (playback.quietUntil && !(Date.parse(config.muted_until) > Date.parse(playback.quietUntil))) config.muted_until = playback.quietUntil;
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, keySource(p)]));
   const [volume, device] = await Promise.all([getVolume().catch(() => null), outputDevice()]);
   const probe = probeDetectors();
@@ -52,7 +63,7 @@ async function state() {
     // Cooldown is pacing between alerts, not a reason the page should look "silent".
     blocked: reason && !reason.startsWith("cooldown") ? reason : null,
     history: loadHistory().slice(0, 25),
-    playing: isPlaying(),
+    ...playback,
     volume,
     device,
     idle: idleSeconds(),
@@ -75,6 +86,7 @@ async function state() {
     recordCost: Object.fromEntries(listVoices(config).map((v) => [v, recordingCost(v, config)])),
     // The user's instructions for agents, exactly as agents will read them.
     agents: { max: AGENT_INSTRUCTIONS_MAX, preview: agentInstructions(config) },
+    config_problem,
   };
 }
 
@@ -98,7 +110,6 @@ function projects(c) {
 // either they stay off, whatever the page sends, and removing the last one switches them off again.
 const anyKey = () => PROVIDERS.some((p) => keySource(p)) || localReady();
 const keyFeaturesOff = (c) => ({ ...c, project_names: { ...c.project_names, enabled: false }, live: { ...c.live, enabled: false } });
-const withKeyGate = (c) => (anyKey() ? c : keyFeaturesOff(c));
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -122,6 +133,7 @@ export function parseTestBody(body) {
   if (!status) throw httpError(400, "unknown status");
   const opts = {
     force: true,
+    preview: body.preview !== false,
     source: "settings test",
     voice: typeof body.voice === "string" ? body.voice.slice(0, 80) : undefined,
     project: capText(body.project, 80),
@@ -139,17 +151,18 @@ export function parseTestBody(body) {
 // A JSON object from the request body (100 KB at most).
 const readBody = (req) =>
   new Promise((resolve, reject) => {
-    let data = "";
+    const chunks = [];
+    let bytes = 0;
     req.on("data", (c) => {
-      data += c;
-      if (data.length <= 1e5) return;
+      bytes += c.length;
+      if (bytes <= 1e5) return chunks.push(c);
       req.removeAllListeners("data").resume();
       reject(httpError(413, "request too large"));
     });
     req.on("error", reject);
     req.on("end", () => {
       try {
-        const body = JSON.parse(data || "{}");
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (body && typeof body === "object" && !Array.isArray(body)) resolve(body);
         else reject(httpError(400, "expected a JSON object"));
       } catch {
@@ -195,7 +208,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST") {
     const origin = req.headers.origin;
     if (origin && !ALLOWED_HOSTS.has(origin.replace(/^https?:\/\//, ""))) return json(403, { error: "forbidden origin" });
-    if (!String(req.headers["content-type"]).startsWith("application/json")) return json(415, { error: "json only" });
+    if (String(req.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase() !== "application/json") return json(415, { error: "json only" });
   }
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Browsers say which site a request comes from: everything but the page itself must come
@@ -230,17 +243,32 @@ const server = createServer(async (req, res) => {
       return createReadStream(file).pipe(res);
     }
     if (req.method === "POST" && url.pathname === "/api/config") {
-      saveConfig(withKeyGate(await readBody(req)));
+      const { themeIfMissing, location, ...patch } = await readBody(req);
+      updateConfig((c, { hasTheme }) => {
+        if (themeIfMissing && !hasTheme && !configProblem()) patch.theme ??= themeIfMissing;
+        if (location !== undefined) {
+          if (typeof location?.mac !== "string" || !MAC.test(location.mac) ||
+              (location.remove !== undefined && typeof location.remove !== "boolean"))
+            throw new ConfigValueError("Locations need a MAC address and a true or false remove flag.");
+          const mac = location.mac.toLowerCase();
+          if (location.remove) patch.locations = c.locations.filter((l) => l.mac !== mac);
+          else if (!c.locations.some((l) => l.mac === mac)) patch.locations = [...c.locations, { mac, name: location.name }];
+        }
+        return patchConfig(c, patch);
+      });
+      if (patch.muted_until === null) resumePlayback();
       return json(200, await state());
     }
-    if (req.method === "GET" && url.pathname === "/api/playing") return json(200, { playing: isPlaying() });
-    if (req.method === "POST" && url.pathname === "/api/stop") return json(200, stopPlaying());
+    if (req.method === "GET" && url.pathname === "/api/playing") return json(200, playbackState());
+    if (req.method === "POST" && url.pathname === "/api/stop") return json(200, stopPlaying(await readBody(req)));
     if (req.method === "POST" && url.pathname === "/api/test") {
       const { status, opts } = parseTestBody(await readBody(req));
       const r = alert(status, opts);
       if (!r.ok) return json(400, { error: r.error });
+      if (!r.played) return json(200, { played: false, note: r.reason });
       // Wait for any recording, so the page can say what played and what it cost.
       const p = await r.prepared;
+      if (p.stopped) return json(200, { played: false, note: p.stopped });
       return json(200, { played: true, line: p.line, live: p.live, note: p.note });
     }
     // Voices in the user's provider account (ElevenLabs) or Sarvam's speaker list. Free.
@@ -253,19 +281,20 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/voices/add") {
       // Added and selected at once; it falls back to the built-in voice in use until now.
-      const v = await readBody(req);
-      const c = loadConfig();
-      const fallback = builtinVoices().includes(c.voice) ? c.voice : voiceInfo(c.voice, c)?.fallback;
-      const id = libraryVoiceId(v);
-      const next = saveConfig({ ...c, custom_voices: [...c.custom_voices, { ...v, fallback }], voice: id });
-      if (next.voice !== id) return json(400, { error: "That voice couldn't be added" });
+      const { provider, provider_id, name, accent, gender } = await readBody(req);
+      const voice = { provider, provider_id, name, accent, gender };
+      updateConfig((c) => {
+        const fallback = builtinVoices().includes(c.voice) ? c.voice : voiceInfo(c.voice, c)?.fallback;
+        return patchConfig(c, { custom_voices: [...c.custom_voices, { ...voice, fallback }], voice: libraryVoiceId(voice) });
+      });
       return json(200, await state());
     }
     if (req.method === "POST" && url.pathname === "/api/voices/remove") {
       const { id } = await readBody(req);
-      const c = loadConfig();
-      const gone = c.custom_voices.find((v) => v.id === id);
-      saveConfig({ ...c, custom_voices: c.custom_voices.filter((v) => v.id !== id), voice: c.voice === id ? gone?.fallback : c.voice });
+      updateConfig((c) => {
+        const voice = c.voice === id ? c.custom_voices.find((v) => v.id === id)?.fallback ?? c.voice : c.voice;
+        return patchConfig(c, { voice, custom_voices: c.custom_voices.filter((v) => v.id !== id) });
+      });
       return json(200, await state());
     }
     // Record every alert in a voice now, with the user's key. The page shows the cost first.
@@ -280,12 +309,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/wording") {
       const { id, text } = await readBody(req);
       if (!TEMPLATES.some((t) => t.id === id)) return json(400, { error: "unknown alert" });
-      const c = loadConfig();
-      const wording = { ...c.wording };
-      if (String(text ?? "").trim()) wording[id] = String(text);
-      else delete wording[id];
-      const next = saveConfig({ ...c, wording });
-      if (String(text ?? "").trim() && !next.wording[id]) return json(400, { error: "Nothing speakable in that text" });
+      const next = updateConfig((c) => patchConfig(c, { alerts: { [id]: { words: text } } }));
       const r = next.wording[id] ? await recordAlerts(next.voice, next, [id], "wording") : { spent: 0, note: null };
       return json(200, { ...r, state: await state() });
     }
@@ -310,8 +334,9 @@ const server = createServer(async (req, res) => {
       const voice = voiceInfo(c.voice, c)?.provider === provider ? c.voice : provider === "sarvam" ? "indian-male" : "american-male";
       const r = alert("completed", { force: true, source: "settings test", voice, message: "Your key works." });
       if (!r.ok) return json(400, { error: r.error });
+      if (!r.played) return json(400, { error: r.reason });
       const p = await r.prepared;
-      return p.live ? json(200, { line: p.line, state: await state() }) : json(400, { error: p.note ?? "That key didn't work" });
+      return p.live ? json(200, { line: p.line, state: await state() }) : json(400, { error: p.stopped ?? p.note ?? "That key didn't work" });
     }
     // The local voice: download a model in the background (the page polls /api/local), switch
     // to the other one the same way, or delete it.
@@ -332,7 +357,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/local/remove") {
       removeLocal();
-      if (!anyKey()) saveConfig(keyFeaturesOff(loadConfig()));
+      if (!anyKey()) updateConfig(keyFeaturesOff);
       return json(200, await state());
     }
     // A short sample of a local voice for the library list. The package ships one per voice
@@ -358,15 +383,28 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "audio/wav", "cache-control": "no-store" });
       return createReadStream(file).pipe(res);
     }
+    if (req.method === "POST" && url.pathname === "/api/report/preview") {
+      const b = await readBody(req);
+      for (const k of ["title", "summary", "details"]) if (b[k] !== undefined && typeof b[k] !== "string") throw httpError(400, "invalid report field");
+      let details = b.details;
+      if (details === undefined) {
+        const { config, problems } = inspectConfig();
+        details = buildReport({ config, configProblem: problems.length > 0, history: loadHistory(), device: await outputDevice() });
+      }
+      const body = formatIssueBody({ summary: b.summary ?? "", details });
+      const { url: issue, truncated } = issueUrl({ title: b.title ?? "", body });
+      if (!isIssueUrl(issue)) throw httpError(400, "invalid report address");
+      return json(200, { details, body, url: issue, truncated });
+    }
     if (req.method === "POST" && url.pathname === "/api/key/delete") {
       deleteKey((await readBody(req)).provider);
-      if (!anyKey()) saveConfig(keyFeaturesOff(loadConfig()));
+      if (!anyKey()) updateConfig(keyFeaturesOff);
       await elevenAccount(true);
       return json(200, await state());
     }
     json(404, { error: "not found" });
   } catch (e) {
-    json(e.status ?? 500, { error: e.message });
+    json(e instanceof ConfigValueError ? 400 : e.status ?? 500, { error: e.message });
   }
 });
 

@@ -1,6 +1,6 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -8,8 +8,10 @@ import { createServer } from "node:net";
 import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { DEFAULTS, HEADPHONE_TUNINGS, SAY_LEVELS, normalize } from "../core.mjs";
 import { PINNED } from "../local.mjs";
+import { ISSUE_URL, MAX_URL_LENGTH, isIssueUrl } from "../report.mjs";
 import { parseTestBody } from "../settings.mjs";
 
 const SETTINGS = fileURLToPath(new URL("../settings.mjs", import.meta.url));
@@ -95,10 +97,12 @@ test("settings API: bad bodies get a clear error, and the state never holds a ke
   assert.deepEqual(state.keys, { elevenlabs: null, sarvam: null });
   assert.equal(state.config.project_names.enabled, false);
   assert.equal(state.config.live.enabled, false);
-  // Without a key, the key-only features stay off whatever the page sends.
-  const saved = JSON.parse((await post("/api/config", { ...state.config, project_names: { enabled: true }, live: { enabled: true } })).body);
-  assert.equal(saved.config.project_names.enabled, false);
-  assert.equal(saved.config.live.enabled, false);
+  const rejected = await post("/api/config", { project_names: { enabled: true }, live: { enabled: true } });
+  assert.equal(rejected.status, 400);
+  assert.match(JSON.parse(rejected.body).error, /Install a local voice or add a provider key/);
+  const after = JSON.parse((await http("GET", "/api/state")).body).config;
+  assert.equal(after.project_names.enabled, false);
+  assert.equal(after.live.enabled, false);
 });
 
 test("settings API: instructions for agents save without a key and come back as agents will read them", async () => {
@@ -152,9 +156,51 @@ test("settings API: the local voice unlocks project names and Claude's lines, an
 });
 
 test("settings API: Stop answers whether anything was playing, and cross-site Stop is refused", async () => {
-  assert.deepEqual(JSON.parse((await http("GET", "/api/playing")).body), { playing: false });
-  assert.deepEqual(JSON.parse((await post("/api/stop", {})).body), { stopped: false });
+  assert.deepEqual(JSON.parse((await http("GET", "/api/playing")).body), { playing: false, waiting: 0, quietUntil: null });
+  const first = JSON.parse((await post("/api/stop", {})).body);
+  assert.equal(first.stopped, false);
+  assert.equal(first.dropped, 0);
+  assert.equal(first.quietUntil, null);
+  assert.match(first.message, /Press Stop again/);
   assert.equal((await post("/api/stop", {}, { origin: "https://evil.example" })).status, 403);
+  assert.equal((await post("/api/stop", { quiet: true, minutes: 241 })).status, 400);
+  const second = JSON.parse((await post("/api/stop", { quiet: true, minutes: 1 })).body);
+  assert.match(second.message, /Quiet until/);
+  assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, second.quietUntil);
+  const automatic = await post("/api/test", { status: "completed", preview: false });
+  assert.equal(JSON.parse(automatic.body).played, false, "save previews respect quiet");
+  const preview = await post("/api/test", { status: "completed" });
+  assert.equal(JSON.parse(preview.body).played, true, "the page's Play button still works");
+  await post("/api/config", { muted_until: null });
+  assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, null);
+});
+
+test("the page keeps Stop available for a second press and ignores rapid double-clicks", async () => {
+  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
+  const elements = new Map(), future = new Date(Date.now() + 600_000).toISOString();
+  const state = { waiting: 0, config: { stop: { quiet_minutes: 10 } } };
+  let calls = 0, now = 1_000_000;
+  const FakeDate = Object.assign(function (...a) { return new Date(...a); }, { now: () => now, parse: Date.parse });
+  const ctx = {
+    S: state, Date: FakeDate, document: {}, clock: () => "later", toast() {}, refresh() {}, setTimeout() {},
+    $(key) {
+      if (!elements.has(key)) elements.set(key, { dataset: {}, contains: () => false, setAttribute() {} });
+      return elements.get(key);
+    },
+    api: async () => ({ quietUntil: calls++ ? future : null, message: "" }),
+  };
+  runInNewContext(html.slice(html.indexOf("const PLAY_ICON"), html.indexOf("function stateView")), ctx);
+  ctx.showPlaying(true);
+  await ctx.stopNow();
+  now += 200;
+  await ctx.stopNow();
+  assert.equal(calls, 1, "nervous double-click within 1/3s counts once");
+  assert.equal(elements.get("#stopBtn").hidden, false);
+  now += 200;
+  await ctx.stopNow();
+  assert.equal(calls, 2);
+  assert.equal(elements.get("#stopBtn").hidden, true);
+  assert.equal(elements.get("#resumeBtn").hidden, false);
 });
 
 test("config contract: say and sound defaults, exports, validation and persistence", async () => {
@@ -182,9 +228,11 @@ test("config contract: say and sound defaults, exports, validation and persisten
   assert.deepEqual(saved.config.say, { detail: "detailed", place: false });
   assert.deepEqual(saved.config.sound, { headphones: "light" });
 
-  const fallback = JSON.parse((await post("/api/config", { ...saved.config, say: { detail: "huge", place: true }, sound: { headphones: "loud" } })).body);
-  assert.deepEqual(fallback.config.say, { detail: "brief", place: true });
-  assert.deepEqual(fallback.config.sound, { headphones: "soft" });
+  const rejected = await post("/api/config", { say: { detail: "huge", place: true }, sound: { headphones: "loud" } });
+  assert.equal(rejected.status, 400);
+  const after = JSON.parse((await http("GET", "/api/state")).body).config;
+  assert.deepEqual(after.say, saved.config.say);
+  assert.deepEqual(after.sound, saved.config.sound);
 });
 
 test("parseTestBody: strict validation, string caps, and unknown fields ignored", () => {
@@ -270,5 +318,183 @@ test("settings page: new controls have radiogroup semantics, CSP compliance and 
   assert.match(html, /How much alerts say sets how much of them is spoken./);
   const repoUrl = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).repository.url.replace(/^git\+|\.git$/g, "");
   assert.ok(html.includes(`<a href="${repoUrl}" target="_blank" rel="noopener">Star on GitHub</a>`), "quiet footer link to repo");
+  assert.ok(html.includes('id="reportOpen">Report a problem</button>'), "quiet footer link opens report dialog");
+  assert.match(html, /id="reportDialog"[^>]*aria-labelledby="reportTitle"/);
+  assert.match(html, /id="configBanner"[^>]*role="status"/);
   assert.doesNotMatch(html, /api\.github\.com/, "no request to GitHub");
+  // Dark mode primary button ink contrasts cleanly against the violet-to-rose gradient.
+  const darkOnAccent = [...html.matchAll(/--on-accent:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1]);
+  assert.deepEqual(darkOnAccent, ["#FFFFFF", "#110F0E", "#110F0E"]);
+});
+
+test("settings API: POST /api/report/preview enforces origin/JSON checks, repo URL, length cap and privacy", async () => {
+  assert.equal((await post("/api/report/preview", {}, { origin: "https://evil.example" })).status, 403);
+  assert.equal((await http("POST", "/api/report/preview", { headers: { "content-type": "text/plain" }, body: "{}" })).status, 415);
+  assert.equal((await post("/api/report/preview", {}, { "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await post("/api/report/preview", { title: 42 })).status, 400);
+  assert.equal((await post("/api/report/preview", { details: [] })).status, 400);
+
+  const cur = JSON.parse((await http("GET", "/api/state")).body);
+  assert.equal(cur.config_problem, null);
+  await post("/api/config", {
+    ...cur.config,
+    locations: [{ name: "Secret Home Network", mac: "aa:bb:cc:dd:ee:ff" }],
+    project_names: { ...cur.config.project_names, aliases: { "secret-repo": "Secret Alias" } },
+    agent_instructions: "Never tell anyone about Project Zebra",
+  });
+  const r = await post("/api/report/preview", { title: "Silent alerts", summary: "Nothing played." });
+  assert.equal(r.status, 200);
+  const preview = JSON.parse(r.body);
+  assert.equal(preview.truncated, false);
+  assert.equal(isIssueUrl(preview.url), true);
+  assert.ok(preview.url.startsWith(ISSUE_URL + "?"));
+  assert.ok(preview.url.length <= MAX_URL_LENGTH);
+  for (const leak of ["Secret Home Network", "aa:bb:cc:dd:ee:ff", "secret-repo", "Secret Alias", "Project Zebra"]) {
+    assert.equal(preview.details.includes(leak), false, `preview leaked ${leak}`);
+  }
+  assert.match(preview.details, /Changed settings: .*locations.*project_names\.aliases.*agent_instructions/);
+
+  const over = await post("/api/report/preview", { title: "Very long", summary: "x".repeat(7000) });
+  assert.equal(over.status, 200);
+  const big = JSON.parse(over.body);
+  assert.equal(big.truncated, true);
+  assert.equal(isIssueUrl(big.url), true);
+  assert.ok(big.url.length <= MAX_URL_LENGTH);
+  assert.match(new URL(big.url).searchParams.get("body"), /paste/i);
+  assert.ok(big.body.includes("x".repeat(100)), "full body still returned for clipboard copy");
+
+  await post("/api/config", cur.config);
+});
+
+test("settings API: theme saves and an old browser theme cannot replace an explicit choice", async () => {
+  for (const theme of ["dark", "light", "auto"]) {
+    const r = await post("/api/config", { theme });
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.body).config.theme, theme);
+  }
+  assert.equal((await post("/api/config", { theme: "neon" })).status, 400);
+  const r = await post("/api/config", { themeIfMissing: "dark" });
+  assert.equal(JSON.parse(r.body).config.theme, "auto");
+});
+
+test("settings API: a page save preserves CLI changes made since the page loaded", async () => {
+  const starting = JSON.parse((await http("GET", "/api/state")).body).config;
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  const cooldown = starting.cooldown_seconds === 47 ? 48 : 47;
+  execFileSync(process.execPath, [cli, "config", "set", "cooldown_seconds", String(cooldown)]);
+  const target = starting.volume.speakers.target === 67 ? 68 : 67;
+  const r = await post("/api/config", { volume: { speakers: { target } } }, { "sec-fetch-site": "same-origin" });
+  assert.equal(r.status, 200);
+  const saved = JSON.parse(r.body).config;
+  assert.equal(saved.cooldown_seconds, cooldown);
+  assert.equal(saved.volume.speakers.target, target);
+  assert.equal(saved.volume.speakers.cap, starting.volume.speakers.cap);
+  await post("/api/config", { cooldown_seconds: starting.cooldown_seconds, volume: starting.volume });
+});
+
+test("settings API: the config banner gets recovery details and reports get only the category", async () => {
+  const config = join(DATA, "config.json");
+  const good = readFileSync(config, "utf8");
+  writeFileSync(config, '{"agent_instructions":"private broken contents",}');
+  try {
+    const state = JSON.parse((await http("GET", "/api/state")).body);
+    assert.equal(state.config_problem.using, "config.last-good.json");
+    assert.match(state.config_problem.message, /invalid JSON/);
+    const report = JSON.parse((await post("/api/report/preview", {})).body).details;
+    assert.match(report, /^Recent notes: config(?:,|$)/m);
+    assert.doesNotMatch(report, /private broken contents|config.last-good|invalid JSON/);
+  } finally { writeFileSync(config, good); }
+  const state = JSON.parse((await http("GET", "/api/state")).body);
+  assert.equal(state.config_problem, null);
+});
+
+test("settings API: strict JSON media type, non-empty body, and UTF-8 byte cap", async () => {
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/jsonp" }, body: "{}" })).status, 415);
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/json; charset=utf-8" }, body: "{}" })).status, 200);
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/json" }, body: "" })).status, 400);
+  assert.equal((await post("/api/config", { pad: "界".repeat(40000) })).status, 413);
+});
+
+test("settings API: conflicting volume limits return 400 with conflicting values and change nothing", async () => {
+  const before = JSON.parse((await http("GET", "/api/state")).body).config;
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  execFileSync(process.execPath, [cli, "config", "set", "volume.speakers.floor", "60"]);
+  try {
+    const r = await post("/api/config", { volume: { speakers: { cap: 5 } } });
+    assert.equal(r.status, 400);
+    const err = JSON.parse(r.body).error;
+    assert.match(err, /floor.*60%|60%.*floor/i);
+    assert.match(err, /target.*65%|65%.*target/i);
+    assert.match(err, /cap.*5%|5%.*cap/i);
+    const after = JSON.parse((await http("GET", "/api/state")).body).config.volume.speakers;
+    assert.deepEqual(after, { floor: 60, target: 65, cap: 80 });
+  } finally {
+    await post("/api/config", { volume: before.volume });
+  }
+});
+
+test("settings API: wrong setting values trigger the config banner via config.mjs check", async () => {
+  const config = join(DATA, "config.json");
+  const good = readFileSync(config, "utf8");
+  writeFileSync(config, JSON.stringify({ enabled: "wrong", theme: "dark", max_per_hour: "wrong", chime: "wrong", voice: "wrong" }));
+  try {
+    const state = JSON.parse((await http("GET", "/api/state")).body);
+    assert.ok(state.config_problem);
+    const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+    const checked = spawnSync(process.execPath, [cli, "config", "check", "--json"], { encoding: "utf8" });
+    assert.equal(checked.status, 1);
+    const problems = JSON.parse(checked.stdout).problems;
+    assert.deepEqual(state.config_problem.problems, problems);
+    const report = JSON.parse((await post("/api/report/preview", {})).body).details;
+    assert.match(report, /^Recent notes: config(?:,|$)/m);
+  } finally { writeFileSync(config, good); }
+  assert.equal(JSON.parse((await http("GET", "/api/state")).body).config_problem, null);
+});
+
+test("settings page: report link starts disabled, banner stays mounted, and theme/contrast tokens meet WCAG AA", () => {
+  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
+  assert.match(html, /id="reportSubmit"[^>]*aria-disabled="true"/);
+  assert.doesNotMatch(html, /id="reportSubmit"[^>]*href="/);
+  assert.match(html, /id="configBanner"[\s\S]*id="configBannerList"[\s\S]*id="checkConfigBtn"/);
+  assert.match(html, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(html, /id="stopBar"[^>]*role="region"[\s\S]*aria-live="polite"[\s\S]*id="stopBtn"[\s\S]*id="stopQuietBtn"[\s\S]*id="resumeBtn"/);
+  assert.match(html, /\.stop-bar\[data-mode="speaking"\][^}]*position:\s*sticky/);
+  assert.match(html, /e\.key === "Escape" && !e\.repeat/);
+  assert.doesNotMatch(html, /id="unmuteBtn"/);
+  assert.match(html, /Quiet time after a second Stop[\s\S]*min="0"[^>]*max="240"[^>]*data-k="stop\.quiet_minutes"/);
+  assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
+  assert.match(html, /addEventListener\("storage"/);
+  assert.doesNotMatch(html, /<footer class="credits">[\s\S]*id="reportOpen"/, "Report a problem sits apart from credits");
+  assert.match(html, /\.field::placeholder\s*\{[^}]*color:\s*var\(--ink-2\)/);
+  const lum = (hex) => [0, 2, 4].map((i) => parseInt(hex.slice(1 + i, 3 + i), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const light = html.slice(html.indexOf(":root {"), html.indexOf("@media (prefers-color-scheme: dark)"));
+  const getVar = (block, name) => block.match(new RegExp(`${name}:\\s*(#[0-9A-Fa-f]{6})`))?.[1];
+  const base = getVar(light, "--base"), ink2 = getVar(light, "--ink-2"), a = getVar(light, "--accent-a"), b = getVar(light, "--accent-b"), on = getVar(light, "--on-accent");
+  assert.ok(ratio(a, on) >= 4.5, `accent-a on primary button: ${ratio(a, on)}`);
+  assert.ok(ratio(b, on) >= 4.5, `accent-b on primary button: ${ratio(b, on)}`);
+  assert.ok(ratio(a, base) >= 4.5, `accent-a on light base: ${ratio(a, base)}`);
+  assert.ok(ratio(ink2, base) >= 4.5, `ink-2 on light base: ${ratio(ink2, base)}`);
+});
+
+
+test("settings API: rejected values match CLI diagnostics and preserve the file", async () => {
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  const file = join(DATA, "config.json"), before = readFileSync(file, "utf8");
+  for (const [name, value, patch, route = "/api/config"] of [
+    ["cooldown_seconds", "5000", { cooldown_seconds: 5000 }],
+    ["muted_until", "2001-01-01T10:00:00Z", { muted_until: "2001-01-01T10:00:00Z" }],
+    ["projects.sample.spoken_name", "!!!", { projects: { sample: { spoken_name: "!!!" } } }],
+    ["alerts.review.words", "!!!", { id: "review", text: "!!!" }, "/api/wording"],
+    ["live.enabled", "true", { live: { enabled: true } }],
+  ]) {
+    const checked = spawnSync(process.execPath, [cli, "config", "set", name, value, "--json"], { encoding: "utf8" });
+    assert.equal(checked.status, 1, name);
+    const response = await post(route, patch);
+    assert.equal(response.status, 400, name);
+    assert.equal(JSON.parse(response.body).error, JSON.parse(checked.stdout).error, name);
+  }
+  assert.equal(readFileSync(file, "utf8"), before);
 });

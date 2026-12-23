@@ -72,10 +72,11 @@ const TIMEOUT_MS = 20_000;
 
 // fast: Flash v2.5, quicker and half the credits per character; otherwise Multilingual v2,
 // which the built-in clips were made with.
-async function elevenlabs(voiceId, text, key, { fast = false } = {}) {
+const requestSignal = (signal) => signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+async function elevenlabs(voiceId, text, key, { fast = false, signal } = {}) {
   const r = await fetch(`${EL}/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
     method: "POST",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: requestSignal(signal),
     headers: { "xi-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
       text,
@@ -88,10 +89,10 @@ async function elevenlabs(voiceId, text, key, { fast = false } = {}) {
 }
 
 // Sarvam has one model speed, so the fast option doesn't apply.
-async function sarvam(speaker, text, key) {
+async function sarvam(speaker, text, key, { signal } = {}) {
   const r = await fetch("https://api.sarvam.ai/text-to-speech", {
     method: "POST",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: requestSignal(signal),
     headers: { "api-subscription-key": key, "content-type": "application/json" },
     body: JSON.stringify({ text, target_language_code: "en-IN", speaker, model: "bulbul:v3", speech_sample_rate: 24000 }),
   });
@@ -107,7 +108,7 @@ export const PROVIDER_NAMES = { elevenlabs: "ElevenLabs", sarvam: "Sarvam", loca
 export async function synth(voice, text, opts = {}) {
   const v = typeof voice === "string" ? VOICES[voice] : voice;
   if (!v || !VOICE_PROVIDERS.includes(v.provider)) throw new Error(`unknown voice ${typeof voice === "string" ? voice : v?.provider_id}`);
-  if (v.provider === "local") return { data: fake() ? tone(0.2 + text.length / 40) : await speakLocal(v.provider_id, text, opts.speed), ext: "wav" };
+  if (v.provider === "local") return { data: fake() ? tone(0.2 + text.length / 40) : await speakLocal(v.provider_id, text, opts.speed, opts.signal), ext: "wav" };
   const key = getKey(v.provider);
   if (!key) throw new Error(`no ${PROVIDER_NAMES[v.provider]} key`);
   if (fake()) return { data: tone(0.2 + text.length / 40), ext: "wav" };
@@ -311,8 +312,8 @@ export function wavOf(pcm) {
 
 // Several pieces in a local voice from one model load, each handed to onPart(file, i) as
 // soon as it's ready: { files, dir } (the caller removes dir). Fake TTS makes tones.
-export async function localParts(voiceId, texts, speed, onPart) {
-  if (!fake()) return speakLocalParts(voiceId, texts, speed, onPart);
+export async function localParts(voiceId, texts, speed, onPart, signal) {
+  if (!fake()) return speakLocalParts(voiceId, texts, speed, onPart, signal);
   mkdirSync(STREAM_DIR, { recursive: true });
   const dir = mkdtempSync(join(STREAM_DIR, "fake-"));
   const files = [];

@@ -74,6 +74,7 @@ jobs:
           const work = join(top, "my project");
           for (const d of [home, stubs, prefix, work, join(home, ".claude")]) mkdirSync(d, { recursive: true });
           const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), APPDATA: join(home, "AppData", "Roaming"), npm_config_prefix: prefix, npm_config_cache: join(top, "npm cache") };
+          env.HEADS_UP_RUNTIME = join(top, "playback");
           env.HEADS_UP_ASSUME_AUDIO = "1"; // a machine without sound would stop every alert before the other settings are looked at
           for (const k of ["HEADS_UP_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"]) delete env[k];
           // Windows keeps one PATH under any spelling; set the one that's there.

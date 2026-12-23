@@ -4,6 +4,52 @@ Heads-up turns Claude Code notifications into spoken messages and does the same 
 
 <!-- Demo video goes here. -->
 
+> "Hello from Kosh. I need your review."
+
+Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a skill that teaches the agent when to speak up, and hooks. The agent calls one tool, `notify_user`, and your computer plays a short line: one of 20 built-in clips, or Claude's own words in the voice you picked, spoken by a free voice that runs on your computer or by ElevenLabs or Sarvam with your own key. It stays quiet when you're on a call, in Focus or Do Not Disturb, or away from home, and it can also wait until you've left the keyboard.
+
+## What it does
+
+- **20 alerts** in **7 voices** (American, British, Australian and Indian; male and female), 140 built-in clips. No API key needed for these.
+- **Works without a key**: out of the box it plays the built-in clips ("Hello. I need your review."). Project names and Claude's own words are opt-in features that switch on once you download the local voice or add your own ElevenLabs or Sarvam key.
+- **Local voice** (free, optional): a voice model that speaks on your computer with no key and no account, in two sizes you can hear before downloading. 12 voices (American, British and Indian English), no daily limit. See [Local voice](#local-voice).
+- **Project names** (local voice or your key): "Hello from Brand Bakery Hub." Each project's name is recorded once, then cached.
+- **Which chat needs you**: with several sessions open, the line opens with the chat's title as the Claude app shows it (or your `/rename` title in Claude Code): "Hello from Kosh. Thread: Fix Safari export button. I need your review." Always with the local voice; with a paid voice only on lines Claude writes itself.
+- **Agent's own words** (local voice or your key): alerts can say where the work is, what the agent needs and why. Heads-up cleans and caps the words before recording them. Paid voices use a daily character budget. If recording fails, the regular alert plays.
+- **Any voice from your provider** (your key): add voices from your ElevenLabs account or any of Sarvam's 37 speakers on the settings page. Alerts in that voice are recorded the first time each plays, or all at once.
+- **Your own wording** (local voice or your key): change what any alert says on the settings page; only that line is recorded.
+- **Cost you can see**: characters used today and this month per provider, plus your ElevenLabs plan's credit counter.
+- **Automatic alerts** via Claude Code hooks: permission prompts, and turns that run longer than 2 minutes, even if Claude forgets to call the tool. Background sessions (`claude -p`, SDK workers) never trigger them.
+- **Polite by default**
+  - Away detection (off by default): silent if you used the keyboard or mouse in the last 60 seconds. It's off because with several sessions open you're usually typing in another one when this one needs you; switch it on in settings.
+  - Calls and Focus: silent while a microphone or camera is in use, or while a macOS Focus or your desktop's Do Not Disturb is on. If the mic or camera comes on while an alert is speaking (dictation, a call), it stops at once.
+  - Stop: `headsup stop`, or the Stop button on the settings page, ends the alert mid-sentence (and drops any waiting behind it). Bind `headsup stop` to a key with a macOS Shortcut (or your desktop's keyboard shortcuts) if you want one keypress.
+  - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
+  - Quiet hours, a gap between alerts, and an hourly limit.
+- **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
+- **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only.
+
+## Requirements
+
+- Node.js 20+ and Claude Code (or Codex), on macOS, Linux or Windows 10/11
+- `ffmpeg` for anything recorded, with the local voice or your key (`brew install ffmpeg`, `sudo apt install ffmpeg`, `winget install Gyan.FFmpeg`)
+- Optional: the local voice (about 420 MB of disk, or 210 MB for the smaller model), or an ElevenLabs and/or Sarvam API key, only for recording new lines
+
+### Platforms
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Sound | built in (`afplay`) | PipeWire or PulseAudio (`pw-play`, `paplay`), else `ffplay` | built in |
+| Safe volume | built in | `pactl` or `wpctl` | Windows helper |
+| Calls (mic, camera) | call detector, built with Xcode Command Line Tools (`swiftc`) | PipeWire (`pw-dump`) or `pactl`; camera from `/dev/video*` | Windows helper (reads Windows' own mic and camera privacy record) |
+| Focus / Do Not Disturb | Focus modes, manual and scheduled | GNOME, KDE Plasma, Xfce, dunst, SwayNC, mako | Do not disturb (Focus assist on Windows 10) |
+| Away (idle) | built in | GNOME, or `xprintidle` on X11 | Windows helper |
+| Keys | Keychain | keyring via `secret-tool` (GNOME Keyring, KWallet) | Credential Manager, via the Windows helper |
+
+`headsup install` checks all of this and says what's missing. On Linux it prints the install line for your distribution (apt, dnf, pacman, zypper); no helper needs building. On Windows it builds the small helper with the C# compiler that ships with Windows (.NET Framework 4), so nothing extra is downloaded. Anything Heads-up can't see is reported on the settings page and by `headsup status`, never treated as "not on a call".
+
+Linux and Windows support is new in 1.7.0. Linux has been tested on PipeWire with GNOME's Do Not Disturb; other desktops are best effort. Windows is early: it hasn't run on a real PC yet, so if something doesn't work there, please open an issue. Over SSH, in a container or on a machine with no sound server, alerts are skipped with a reason instead of playing into nothing.
+
 ## Install
 
 In Claude Code, one step:
@@ -100,50 +146,6 @@ args = ["-y", "headsup-mcp", "serve"]
 
 [![Heads-up on Glama](https://glama.ai/mcp/servers/abhishek207/headsup-mcp/badges/score.svg)](https://glama.ai/mcp/servers/abhishek207/headsup-mcp)
 
-## What it does
-
-The Claude Code and Codex plugins include a local MCP server, a skill that tells the agent when to speak, and hooks for automatic alerts. The agent calls the `notify_user` tool to play a short line.
-
-- **20 alerts** in **7 voices** (American, British, Australian and Indian; male and female), 140 built-in clips. No API key needed for these.
-- **Works without a key**: out of the box it plays the built-in clips ("Hello. I need your review."). Project names and Claude's own words are opt-in features that switch on once you download the local voice or add your own ElevenLabs or Sarvam key.
-- **Local voice** (free, optional): a voice model that speaks on your computer with no key and no account, in two sizes you can hear before downloading. 12 voices (American, British and Indian English), no daily limit. See [Local voice](#local-voice).
-- **Project names** (local voice or your key): "Hello from Brand Bakery Hub." Each project's name is recorded once, then cached.
-- **Which chat needs you**: with several sessions open, the line opens with the chat's title as the Claude app shows it (or your `/rename` title in Claude Code): "Hello from Kosh. Thread: Fix Safari export button. I need your review." Always with the local voice; with a paid voice only on lines Claude writes itself.
-- **Agent's own words** (local voice or your key): alerts can say where the work is, what the agent needs and why. Heads-up cleans and caps the words before recording them. Paid voices use a daily character budget. If recording fails, the regular alert plays.
-- **Any voice from your provider** (your key): add voices from your ElevenLabs account or any of Sarvam's 37 speakers on the settings page. Alerts in that voice are recorded the first time each plays, or all at once.
-- **Your own wording** (local voice or your key): change what any alert says on the settings page; only that line is recorded.
-- **Cost you can see**: characters used today and this month per provider, plus your ElevenLabs plan's credit counter.
-- **Automatic alerts** via Claude Code hooks: permission prompts, and turns that run longer than 2 minutes, even if Claude forgets to call the tool. Background sessions (`claude -p`, SDK workers) never trigger them.
-- **Polite by default**
-  - Away detection (off by default): silent if you used the keyboard or mouse in the last 60 seconds. It's off because with several sessions open you're usually typing in another one when this one needs you; switch it on in settings.
-  - Calls and Focus: silent while a microphone or camera is in use, or while a macOS Focus or your desktop's Do Not Disturb is on. If the mic or camera comes on while an alert is speaking (dictation, a call), it stops at once.
-  - Stop: `headsup stop`, or the Stop button on the settings page, ends the alert mid-sentence (and drops any waiting behind it). Bind `headsup stop` to a key with a macOS Shortcut (or your desktop's keyboard shortcuts) if you want one keypress.
-  - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
-  - Quiet hours, a gap between alerts, and an hourly limit.
-- **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
-- **Settings page** at `http://127.0.0.1:4777` (`headsup settings`), local only.
-
-## Requirements
-
-- Node.js 20+ and Claude Code (or Codex), on macOS, Linux or Windows 10/11 (early)
-- `ffmpeg` for anything recorded, with the local voice or your key (`brew install ffmpeg`, `sudo apt install ffmpeg`, `winget install Gyan.FFmpeg`)
-- Optional: the local voice (about 420 MB of disk, or 210 MB for the smaller model), or an ElevenLabs and/or Sarvam API key, only for recording new lines
-
-### Platforms
-
-| | macOS | Linux | Windows |
-|---|---|---|---|
-| Sound | built in (`afplay`) | PipeWire or PulseAudio (`pw-play`, `paplay`), else `ffplay` | built in |
-| Safe volume | built in | `pactl` or `wpctl` | Windows helper |
-| Calls (mic, camera) | call detector, built with Xcode Command Line Tools (`swiftc`) | PipeWire (`pw-dump`) or `pactl`; camera from `/dev/video*` | Windows helper (reads Windows' own mic and camera privacy record) |
-| Focus / Do Not Disturb | Focus modes, manual and scheduled | GNOME, KDE Plasma, Xfce, dunst, SwayNC, mako | Do not disturb (Focus assist on Windows 10) |
-| Away (idle) | built in | GNOME, or `xprintidle` on X11 | Windows helper |
-| Keys | Keychain | keyring via `secret-tool` (GNOME Keyring, KWallet) | Credential Manager, via the Windows helper |
-
-`headsup install` checks all of this and says what's missing. On Linux it prints the install line for your distribution (apt, dnf, pacman, zypper); no helper needs building. On Windows it builds the small helper with the C# compiler that ships with Windows (.NET Framework 4), so nothing extra is downloaded. Anything Heads-up can't see is reported on the settings page and by `headsup status`, never treated as "not on a call".
-
-Linux and early Windows builds were introduced in 1.7.0. Linux has been tested on PipeWire with GNOME's Do Not Disturb; other desktops are best effort. Heads-up has yet to run on a real Windows PC, so if something doesn't work there, please open an issue. Over SSH, in a container or on a machine with no sound server, alerts are skipped with a reason instead of playing into nothing.
-
 ## Use
 
 ```bash
@@ -157,6 +159,14 @@ headsup say "The build is green."   # hear a line of your own (local voice or yo
 headsup usage        # characters sent to your voice providers
 headsup local install   # download the free local voice (full, or: headsup local install small); headsup local remove
 ```
+
+### Settings
+
+Run `headsup` to open the settings page, or `headsup config` to find `config.json` and see what's changed from the defaults. Use `headsup config list` for current values and allowed values, `headsup config get theme` to read one, `headsup config set theme dark` to change it, and `headsup config reset theme` to restore the default. Add `--json` to any config command for structured output. If `headsup` is missing from PATH, run `node cli.mjs config` from the plugin folder.
+
+Use the command for edits when possible. For a hand edit, run `headsup config check` afterward. Alert settings live under `alerts.<alert>.enabled` and `alerts.<alert>.words`. Use `say_project_names` for project greetings and `projects.<name>.say_name` or `projects.<name>.spoken_name` for a single project. Older names still work. The config command and settings page keep both sets of names in sync for open 1.8 sessions. See the [settings guide](skills/heads-up/SETTINGS.md) for hand edits.
+
+If the JSON is broken, Heads-up uses `config.last-good.json` or keeps alerts off if it has no backup. The next successful save keeps a copy of the broken file. `headsup status` tells you what it's using.
 
 ### Spoken alert detail
 
