@@ -29,8 +29,8 @@
     --ink: #0E1430;
     --ink-2: #4A5375;
     --ink-3: #8A92AE;
-    --accent-a: #5B5CF0;
-    --accent-b: #8B5CF6;
+    --accent-a: #3E3EC8;
+    --accent-b: #7444E6;
     --accent: linear-gradient(135deg, var(--accent-a), var(--accent-b));
     --accent-soft: rgba(99, 102, 241, .12);
     --on-accent: #FFFFFF;
@@ -261,7 +261,7 @@
   .recent :is(.skipped, .stopped) .what::before { background: var(--ink-3); }
   .recent .why { grid-column: 2; color: var(--ink-3); margin-top: -2px; }
   .empty { color: var(--ink-3); font-size: 13px; margin: 0; }
-  .credits { margin: 8px 0 24px; color: var(--ink-3); font-size: 12px; }
+  .credits { margin: 8px 0 24px; color: var(--ink-2); font-size: 12px; }
   .credits a, .link-btn { color: var(--accent-a); font-weight: 600; text-decoration: none; border: 0; background: none; padding: 0; cursor: pointer; }
   .credits a:hover, .link-btn:hover { text-decoration: underline; }
   a.btn { text-decoration: none; }
@@ -309,7 +309,7 @@
   }
   .btn:hover:not(:disabled) { border-color: var(--hover-edge); }
   .btn:disabled { cursor: default; }
-  .btn:disabled:not([aria-busy]) { opacity: .4; }
+  .btn:disabled:not([aria-busy]), a.btn[aria-disabled="true"] { opacity: .4; cursor: default; }
   .btn.primary {
     background: var(--accent); border-color: transparent; color: var(--on-accent);
     box-shadow: var(--btn-depth);
@@ -344,6 +344,7 @@
     height: 36px; padding: 0 12px; border-radius: 12px;
     border: 1px solid var(--glass-line); background: var(--field);
   }
+  .field::placeholder { color: var(--ink-2); opacity: 1; }
   .field:focus { outline: 2px solid var(--accent-a); outline-offset: 0; border-color: transparent; }
   input[type=number].field { width: 80px; }
   .unit { color: var(--ink-2); font-size: 13px; }
@@ -468,7 +469,10 @@
 <body>
 <div class="backdrop" aria-hidden="true"></div>
 <div class="app">
-  <div class="banner glass" id="configBanner" role="status" hidden></div>
+  <div class="banner glass" id="configBanner" role="status" hidden>
+    <div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text"><div class="title">Your settings file has a mistake</div><div class="desc" id="configBannerDesc"></div></div></div>
+    <button type="button" class="btn small" id="checkConfigBtn">Check again</button>
+  </div>
   <aside class="panel" id="panel" data-tone="signal" aria-live="polite">
     <div class="panel-top">
       <p class="brand"><img src="/favicon.svg" alt="">Heads-up</p>
@@ -478,7 +482,7 @@
         <button data-theme-set="dark">Dark</button>
       </div>
     </div>
-    <div class="state"><span class="lamp" aria-hidden="true"></span><h1 id="stateTitle">Loading</h1></div>
+    <div class="state"><span class="lamp" aria-hidden="true"></span><h1 id="stateTitle" tabindex="-1">Loading</h1></div>
     <p class="state-text" id="stateText">Checking your settings…</p>
 
     <div class="display">
@@ -803,7 +807,7 @@
   <p class="note" id="reportHint" role="status" hidden></p>
   <div class="dialog-actions">
     <button type="button" class="btn" id="reportCopy">Copy text</button>
-    <a class="btn primary" id="reportSubmit" href="https://github.com/abhishek207/headsup-mcp/issues/new" target="_blank" rel="noopener noreferrer">Open on GitHub</a>
+    <a class="btn primary" id="reportSubmit" target="_blank" rel="noopener noreferrer" aria-disabled="true">Open on GitHub</a>
   </div>
 </dialog>
 <div id="toast" role="status"></div>
@@ -877,13 +881,19 @@ async function api(path, body) {
   return j;
 }
 
+let saveSeq = 0;
 function writeConfig(patch) {
-  const request = savePromise.then(async () => { S = await api("/api/config", patch); render(); });
+  const mine = ++saveSeq;
+  const request = savePromise.then(async () => {
+    S = await api("/api/config", typeof patch === "function" ? patch() : patch);
+    if (mine === saveSeq) S = await api("/api/state").catch(() => S);
+    render();
+  });
   savePromise = request.catch(() => {});
   return request;
 }
 function save(patch) {
-  return writeConfig(patch).then(() => toast("Saved"), (e) => toast("Couldn't save: " + e.message));
+  return writeConfig(patch).then(() => toast("Saved"), (e) => { render(true); toast("Couldn't save: " + e.message); });
 }
 const edit = (path, value) => save(path.split(".").reduceRight((v, k) => ({ [k]: v }), value));
 
@@ -994,13 +1004,13 @@ function keepFocus(fn) {
   if (window.scrollX !== sx || window.scrollY !== sy) window.scrollTo(sx, sy);
 }
 function renderBanner() {
-  const p = S.config_problem, el = $("#configBanner");
+  const p = S.config_problem, el = $("#configBanner"), hadFocus = !p && el.contains(document.activeElement);
   el.hidden = !p;
-  if (!p) return (el.innerHTML = "");
-  el.innerHTML = `<div class="banner-body"><span class="lamp" aria-hidden="true"></span><div class="text"><div class="title">Your settings file has a mistake</div><div class="desc">${esc(p.message)}${p.kept.length ? ` Kept: <code>${esc(p.kept.join(", "))}</code>` : ""}</div></div></div><button type="button" class="btn small" id="checkConfigBtn">Check again</button>`;
+  if (p) $("#configBannerDesc").innerHTML = esc(p.message) + (p.kept?.length ? ` Kept: <code>${esc(p.kept.join(", "))}</code>` : "");
+  if (hadFocus) $("#stateTitle").focus();
 }
 
-function render() { keepFocus(() => {
+function render(revert = false) { keepFocus(() => {
   renderBanner();
   syncTheme();
   // What this OS calls things ("Mac" or "computer", "Focus" or "Do Not Disturb").
@@ -1034,7 +1044,7 @@ function render() { keepFocus(() => {
   document.querySelectorAll("[data-k]").forEach((el) => {
     const v = get(c, el.dataset.k);
     if (el.type === "checkbox") el.checked = !!v;
-    else if (document.activeElement !== el) el.value = el.dataset.scale ? Math.round(v / el.dataset.scale) : v;
+    else if (revert || document.activeElement !== el) el.value = el.dataset.scale ? Math.round(v / el.dataset.scale) : v;
   });
 
   renderRadios();
@@ -1093,7 +1103,7 @@ function render() { keepFocus(() => {
         : `<div class="text"><div class="title">This network isn't saved</div><div class="desc">Router ${esc(net.mac)}</div></div>
            <div class="controls"><input class="field" id="locName" placeholder="Home, Office…" maxlength="40" aria-label="Location name"><button class="btn primary" data-addloc="${esc(net.mac)}">Save location</button></div>`)
     : `<div class="text"><div class="title">No network</div><div class="desc">Connect to Wi-Fi or Ethernet to save a location.</div></div>`;
-  $("#locList").innerHTML = c.locations.map((l, i) => `
+  $("#locList").innerHTML = c.locations.map((l) => `
     <div class="row">
       <div class="text"><div class="title">${esc(l.name)}</div><div class="desc">Router ${esc(l.mac)}${S.here.networks.some((n) => n.mac === l.mac) ? ", current network" : ""}</div></div>
       <div class="controls"><button class="btn" data-delloc="${esc(l.mac)}">Remove</button></div>
@@ -1107,7 +1117,7 @@ function render() { keepFocus(() => {
     ].map(([f, t, d, aria]) => `
       <div class="row">
         <div class="text"><div class="title">${t}</div><div class="desc">${d}</div></div>
-        <div class="controls"><input type="range" min="5" max="${S.hardCap[dev]}" value="${c.volume[dev][f]}" data-k="volume.${dev}.${f}" aria-label="${aria}"><span class="val">${c.volume[dev][f]}%</span></div>
+        <div class="controls"><input type="range" min="0" max="${S.hardCap[dev]}" value="${c.volume[dev][f]}" data-k="volume.${dev}.${f}" aria-label="${aria}"><span class="val">${c.volume[dev][f]}%</span></div>
       </div>`).join("")}
     </div>`;
   $("#volGroups").innerHTML = vol("speakers", S.words.speakers) + vol("headphones", S.words.headphones);
@@ -1354,13 +1364,12 @@ function renderAgents() {
 }
 
 async function saveAgents() {
-  const text = agentDraft();
+  const box = $("#agentText"), raw = box.value, text = raw.trim();
   try {
     await writeConfig({ agent_instructions: text });
     const saved = S.config.agent_instructions;
-    delete $("#agentText").dataset.draft;
-    $("#agentText").value = saved;
-    render();
+    if (box.value === raw) { delete box.dataset.draft; box.value = saved; }
+    agentStatus();
     const keys = (saved.match(/\[removed\]/g) || []).length > (text.match(/\[removed\]/g) || []).length;
     toast(keys ? "Saved. Something that looked like a key was taken out" : saved ? "Saved. New sessions will read it" : "Instructions removed");
   } catch (e) { toast("Couldn't save: " + e.message); }
@@ -1385,7 +1394,7 @@ document.addEventListener("change", (e) => {
   if (el.dataset.alias !== undefined) return save({ projects: { [el.dataset.alias]: { spoken_name: el.value.trim() } } });
   if (el.dataset.projectOn !== undefined) return save({ projects: { [el.dataset.projectOn]: { say_name: el.checked } } });
   if (!el.dataset.k) return;
-  const num = Number(el.value) * (Number(el.dataset.scale) || 1);
+  const num = el.valueAsNumber * (Number(el.dataset.scale) || 1);
   edit(el.dataset.k, el.type === "checkbox" ? el.checked : el.type === "number" || el.type === "range" ? num : el.value);
 });
 document.addEventListener("input", (e) => {
@@ -1420,34 +1429,52 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && e.target.id === "wordingText") { editing = null; render(); }
 });
 const THEMES = ["auto", "light", "dark"];
-let themeMigrated = false;
+let themeMigrated = false, migratingTheme = null;
 const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
-function applyTheme(t) {
+function applyTheme(t, persist = true) {
   const v = THEMES.includes(t) ? t : "auto";
   if (v === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
-  store("theme", v);
+  if (persist && store("theme") !== v) store("theme", v);
   document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeSet === v)));
 }
 function syncTheme() {
+  if (S.config_problem) return applyTheme(S.config.theme, false);
   const local = store("theme");
-  if (!themeMigrated && !S.config_problem && THEMES.includes(local) && local !== "auto" && store("theme_synced") !== "1") {
+  if (!themeMigrated && THEMES.includes(local) && local !== "auto" && store("theme_synced") !== "1") {
     themeMigrated = true;
-    writeConfig({ themeIfMissing: local }).catch(() => {});
+    migratingTheme = local;
+    writeConfig({ themeIfMissing: local }).then(() => {
+      store("theme_synced", "1");
+      applyTheme(S.config.theme);
+    }, () => {
+      themeMigrated = false;
+      applyTheme(S.config.theme, false);
+    }).finally(() => { migratingTheme = null; });
+    return applyTheme(local);
   }
+  if (migratingTheme) return applyTheme(migratingTheme);
   store("theme_synced", "1");
   applyTheme(S.config.theme);
 }
-function setTheme(theme) { if (S) { applyTheme(theme); save({ theme }); } }
+function setTheme(theme) { if (S) { applyTheme(theme, false); save({ theme }); } }
+window.addEventListener("storage", (e) => {
+  if (e.key !== "theme" || !THEMES.includes(e.newValue)) return;
+  if (S) S.config.theme = e.newValue;
+  applyTheme(e.newValue, false);
+});
 applyTheme(store("theme") ?? "auto");
 
 const REPORT_URL = "https://github.com/abhishek207/headsup-mcp/issues/new";
-let reportState = { body: "", url: REPORT_URL, truncated: false }, reportSeq = 0;
+let reportState = null, reportSeq = 0;
 function syncReportLink(opening = false) {
-  const mine = ++reportSeq;
+  const mine = ++reportSeq, link = $("#reportSubmit");
+  reportState = null; link.removeAttribute("href"); link.setAttribute("aria-disabled", "true"); $("#reportHint").hidden = true;
   return api("/api/report/preview", { title: $("#reportSubject").value, summary: $("#reportHappened").value, details: opening ? undefined : $("#reportDetails").value }).then((r) => {
-    if (mine !== reportSeq || !r.url.startsWith(REPORT_URL)) return r;
+    if (mine !== reportSeq) return null;
+    const url = new URL(r.url);
+    if (url.origin + url.pathname !== REPORT_URL) throw new Error("Invalid report address");
     if (opening) $("#reportDetails").value = r.details;
-    reportState = r; $("#reportSubmit").href = r.url;
+    reportState = r; link.href = r.url; link.removeAttribute("aria-disabled");
     $("#reportHint").hidden = !r.truncated;
     if (r.truncated) $("#reportHint").textContent = "Too long for a link. Opening GitHub will copy the details so you can paste them there.";
     return r;
@@ -1456,26 +1483,49 @@ function syncReportLink(opening = false) {
 async function copyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
   const ta = Object.assign(document.createElement("textarea"), { value: text });
-  ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+  ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand("copy"); ta.remove();
+  if (!ok) throw new Error("copy failed");
 }
 $("#reportDialog").addEventListener("click", (e) => { if (e.target === $("#reportDialog")) $("#reportDialog").close(); });
+$("#reportDialog").addEventListener("close", () => $("#reportOpen").focus());
 $("#reportSubmit").addEventListener("click", (e) => {
-  if (!reportState.url.startsWith(REPORT_URL)) return e.preventDefault();
-  if (reportState.truncated) { copyText(reportState.body).catch(() => {}); $("#reportHint").hidden = false; $("#reportHint").textContent = "Details were copied. Paste them into the GitHub issue form."; toast("Details copied. Paste them on GitHub"); }
+  if (!reportState) return e.preventDefault();
+  if (reportState.truncated) {
+    copyText(reportState.body).then(() => {
+      $("#reportHint").hidden = false; $("#reportHint").textContent = "Details were copied. Paste them into the GitHub issue form.";
+      toast("Details copied. Paste them on GitHub");
+    }, () => {
+      $("#reportHint").hidden = false; $("#reportHint").textContent = "Couldn't copy automatically. Use Copy text, then paste them on GitHub.";
+      toast("Couldn't copy details");
+    });
+  }
 });
 
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.id === "checkConfigBtn") { b.disabled = true; return refresh().then(() => toast(S?.config_problem ? "Still seeing a mistake in the settings file" : "Settings file looks good")).finally(() => { b.disabled = false; }); }
+  if (b.id === "checkConfigBtn") {
+    if (b.ariaBusy === "true") return;
+    b.ariaBusy = "true";
+    return refresh().then((done) => {
+      if (!done) return;
+      toast(S?.config_problem ? "Still seeing a mistake in the settings file" : "Settings file looks good");
+      if (S?.config_problem) b.focus(); else $("#stateTitle").focus();
+    }).finally(() => { b.ariaBusy = "false"; });
+  }
   if (b.id === "reportOpen") {
-    b.disabled = true;
-    return syncReportLink(true).then(() => {
+    if (b.ariaBusy === "true") return;
+    b.ariaBusy = "true";
+    return syncReportLink(true).then((report) => {
+      if (!report) return;
       $("#reportDialog").showModal(); $("#reportSubject").focus();
-    }).catch((err) => toast("Couldn't build report: " + err.message)).finally(() => { b.disabled = false; });
+    }).catch((err) => toast("Couldn't build report: " + err.message)).finally(() => { b.ariaBusy = "false"; });
   }
   if (b.id === "reportClose") return $("#reportDialog").close();
-  if (b.id === "reportCopy") return syncReportLink().then((r) => copyText(r.body)).then(() => toast("Copied to clipboard"), () => toast("Couldn't copy text"));
+  if (b.id === "reportCopy") return syncReportLink().then(async (r) => {
+    if (r) { await copyText(r.body); toast("Copied to clipboard"); }
+  }).catch(() => toast("Couldn't copy text"));
   if (b.dataset.themeSet) return setTheme(b.dataset.themeSet);
   if (b.dataset.radioK) return selectRadio(b);
   if (b.id === "sayExampleBtn") {
@@ -1518,7 +1568,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.id === "testBtn") return S.playing ? stopNow() : play(wave.id);
-  if (b.id === "powerBtn") return save({ enabled: !S.config.enabled });
+  if (b.id === "powerBtn") return save(() => ({ enabled: !S.config.enabled }));
   if (b.dataset.mute !== undefined) {
     const m = Number(b.dataset.mute);
     return save({ muted_until: m ? new Date(Date.now() + m * 60000).toISOString() : null });
@@ -1663,6 +1713,7 @@ async function refresh() {
     S = state;
     render();
     requestAnimationFrame(() => document.body.classList.add("ready"));
+    return true;
   }
   catch { $("#stateTitle").textContent = "Offline"; $("#stateText").textContent = "The settings server stopped. Run headsup to start it again."; }
 }

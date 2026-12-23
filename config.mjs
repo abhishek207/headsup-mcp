@@ -330,7 +330,7 @@ function remember(text) {
   try { atomicWrite(GOOD, text); } catch { /* settings can still be read from a read-only folder */ }
 }
 
-export function loadConfig() {
+function readConfig() {
   let file = current();
   if (file.missing || (!file.error && file.text !== undefined && file.text !== backupText())) {
     try {
@@ -344,7 +344,17 @@ export function loadConfig() {
       });
     } catch { /* a read-only folder or a writer holding the lock must not stop alerts */ }
   }
-  return normalize(fromFile(file.raw));
+  return file;
+}
+
+export function loadConfig() {
+  return normalize(fromFile(readConfig().raw));
+}
+
+export function inspectConfig() {
+  const { raw } = readConfig();
+  const problems = problem ? [{ name: "config.json", message: problem.message }] : checkFile(raw);
+  return { config: normalize(fromFile(raw)), recovery: problem, problems };
 }
 
 // The callback runs synchronously under the lock. It may edit or replace the config.
@@ -388,7 +398,13 @@ export function patchConfig(c, patch) {
       k, isObject(v) ? merge(own(before, k), v) : v,
     ])) };
   }
-  return fromFile(merge(c, patch));
+  const next = fromFile(merge(c, patch));
+  for (const { name, row, value, error } of fieldsIn(patch)) {
+    if (error) throw new ConfigValueError(`${name}: ${error}`);
+    validateEdit(row, value, next);
+  }
+  validateVolume(next);
+  return next;
 }
 
 // Report only schema names. Group alerts so even the report's labels stay static.
@@ -424,10 +440,41 @@ function valid(row, value, voices) {
 }
 
 const volumeOrder = (v) => v.floor <= v.target && v.target <= v.cap;
-const volumeHelp = "Volume needs floor ≤ target ≤ cap. Change the other limits first.";
-function checkFile(file) {
-  const issues = [];
-  const voices = voiceIds(file);
+const volumeHelp = "Volume needs floor ≤ target ≤ cap.";
+export class ConfigValueError extends Error {}
+
+function valueIssue(row, value, voices) {
+  if (valid(row, value, voices)) return null;
+  return row[0].endsWith(".words") || row[0].endsWith(".spoken_name")
+    ? "Use speakable text that fits the limit, or empty text to reset."
+    : `Use ${allowedText(row[2], voices)}.`;
+}
+
+function validateEdit(row, value, config) {
+  const [name, , allowed] = row;
+  const error = valueIssue(row, value, allowed === "voice" ? voiceIds(config) : []);
+  if (error) throw new ConfigValueError(`${name}: ${error}`);
+  if (name === "muted_until" && value !== null && Date.parse(value) <= Date.now()) throw new ConfigValueError("Muted until must be in the future.");
+  if (value === true && ["live.enabled", "say_project_names"].includes(name) && !installedModel() && !PROVIDERS.some((p) => keySource(p)))
+    throw new ConfigValueError("Install a local voice or add a provider key on the settings page first.");
+  const fields = name === "custom_voices" ? ["id", "provider", "provider_id", "name", "accent", "gender", "fallback"]
+    : name === "locations" ? ["mac", "name"] : null;
+  if (fields && value.some((v) => Object.keys(v).some((key) => !fields.includes(key))))
+    throw new ConfigValueError(`${name}: Use only these fields: ${fields.join(", ")}.`);
+  if (name === "custom_voices" && !builtinVoices().includes(config.voice) && !cleanCustomVoices(value).some((v) => v.id === config.voice))
+    throw new ConfigValueError("Select another voice before removing the active voice.");
+}
+
+function validateVolume(config) {
+  for (const device of Object.keys(HARD_CAP)) {
+    const { floor, target, cap } = config.volume[device];
+    if (!volumeOrder({ floor, target, cap }))
+      throw new ConfigValueError(`${volumeHelp} ${device}: floor ${floor}%, target ${target}%, cap ${cap}%.`);
+  }
+}
+
+// Walk the same schema for disk diagnostics and for partial settings edits.
+function fieldsIn(file) {
   const paths = new Map();
   const parents = new Set(['["projects"]']);
   const add = (path, row) => {
@@ -438,21 +485,28 @@ function checkFile(file) {
     add(pathOf(row), row);
     if (row[4]) add(memoryPath(row), row);
   }
-  function visit(o, prefix) {
-    for (const [k, v] of entries(o)) {
+  function* visit(o, prefix) {
+    for (const [k, value] of entries(o)) {
       const path = [...prefix, k];
       const name = path.join(".");
       const key = JSON.stringify(path);
       const row = paths.get(key);
       const error = path[0] === "projects" && path.length === 2 && !projectName(k) ? "Project names must have 1 to 80 characters."
         : reserved(name) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
-        : row ? (!valid(row, v, voices) && `Use ${allowedText(row[2], voices)}.`)
-        : parents.has(key) ? (!isObject(v) && "Use a JSON object.") : "Unknown setting.";
-      if (error) issues.push({ name, message: error });
-      if (!error && !row) visit(v, path);
+        : row ? null : parents.has(key) ? (!isObject(value) && "Use a JSON object.") : "Unknown setting.";
+      if (row || error) yield { name, row, value, error };
+      else yield* visit(value, path);
     }
   }
-  visit(file, []);
+  return visit(file, []);
+}
+
+function checkFile(file) {
+  const issues = [], voices = voiceIds(file);
+  for (const { name, row, value, error } of fieldsIn(file)) {
+    const message = error || valueIssue(row, value, voices);
+    if (message) issues.push({ name, message });
+  }
   function compare(path, legacy, present, old, fallback, wording = false) {
     const value = get(file, path);
     const effective = (v) => (wording ? cleanMessage(str(v), 120) || fallback : v ?? fallback);
@@ -532,9 +586,7 @@ export function configCommand(args) {
   };
   try {
     if (cmd === "check") {
-      loadConfig();
-      const file = current();
-      const problems = problem ? [{ name: "config.json", message: problem.message }] : checkFile(file.raw);
+      const { problems } = inspectConfig();
       return print({ path: CONFIG_PATH, problems }, problems.length ? problems.map((p) => `${p.name}: ${p.message}`) : ["Config is valid."], problems.length > 0);
     }
     const match = name?.match(/^projects\.(.*)\.(say_name|spoken_name)$/);
@@ -553,22 +605,10 @@ export function configCommand(args) {
       let old, warning;
       const after = updateConfig((c) => {
         warning = configProblem()?.message;
-        const voices = row[2] === "voice" || row[2] === "voices" ? voiceIds(c) : [];
-        if (!valid(row, value, voices))
-          throw new Error(`${row[0]}: ${row[0].endsWith(".words") || row[0].endsWith(".spoken_name") ? "Use speakable text that fits the limit, or empty text to reset" : `Use ${allowedText(row[2], voices)}`}.`);
-        if (row[0] === "muted_until" && value !== null && Date.parse(value) <= Date.now()) throw new Error("Muted until must be in the future.");
-        if (value === true && ["live.enabled", "say_project_names"].includes(row[0]) && !installedModel() && !PROVIDERS.some((p) => keySource(p)))
-          throw new Error("Install a local voice or add a provider key on the settings page first.");
-        const fields = row[0] === "custom_voices" ? ["id", "provider", "provider_id", "name", "accent", "gender", "fallback"]
-          : row[0] === "locations" ? ["mac", "name"] : null;
-        if (fields && value.some((v) => Object.keys(v).some((key) => !fields.includes(key))))
-          throw new Error(`${row[0]}: Use only these fields: ${fields.join(", ")}.`);
-        if (row[0] === "custom_voices" && !builtinVoices().includes(c.voice) && !cleanCustomVoices(value).some((v) => v.id === c.voice))
-          throw new Error("Select another voice before removing the active voice.");
+        validateEdit(row, value, c);
         old = readValue(c, row);
         change(c, row, value);
-        if (row[0].startsWith("volume.") && Object.values(c.volume).filter(isObject).some((v) => !volumeOrder(v)))
-          throw new Error(volumeHelp);
+        if (row[0].startsWith("volume.")) validateVolume(c);
         return c;
       });
       const next = readValue(after, row);

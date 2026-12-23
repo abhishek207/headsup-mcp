@@ -7,9 +7,10 @@ import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync 
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { patchConfig } from "./config.mjs";
+import { ConfigValueError, inspectConfig, patchConfig } from "./config.mjs";
 import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, configProblem, updateConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
+import { MAC } from "./platform/common.mjs";
 import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
 import { composed, usageSummary, voiceInfo } from "./speech.mjs";
 import { PROVIDERS, cachedSegment, checkKey, deleteKey, elevenUsage, keySource, providerVoices, saveKey, segKey, synth } from "./tts.mjs";
@@ -33,8 +34,15 @@ async function elevenAccount(fresh = false) {
   return account.value;
 }
 
+function bannerFor({ recovery, problems }) {
+  if (recovery || !problems.length) return recovery;
+  const message = problems.slice(0, 3).map((p) => `${p.name}: ${p.message}`).join(" ");
+  return { message: message + (problems.length > 3 ? ` (+${problems.length - 3} more)` : ""), using: null, kept: [] };
+}
+
 async function state() {
-  const config = loadConfig(), config_problem = configProblem();
+  const checked = inspectConfig();
+  const { config } = checked, config_problem = bannerFor(checked);
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, keySource(p)]));
   const [volume, device] = await Promise.all([getVolume().catch(() => null), outputDevice()]);
   const probe = probeDetectors();
@@ -141,17 +149,18 @@ export function parseTestBody(body) {
 // A JSON object from the request body (100 KB at most).
 const readBody = (req) =>
   new Promise((resolve, reject) => {
-    let data = "";
+    const chunks = [];
+    let bytes = 0;
     req.on("data", (c) => {
-      data += c;
-      if (data.length <= 1e5) return;
+      bytes += c.length;
+      if (bytes <= 1e5) return chunks.push(c);
       req.removeAllListeners("data").resume();
       reject(httpError(413, "request too large"));
     });
     req.on("error", reject);
     req.on("end", () => {
       try {
-        const body = JSON.parse(data || "{}");
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (body && typeof body === "object" && !Array.isArray(body)) resolve(body);
         else reject(httpError(400, "expected a JSON object"));
       } catch {
@@ -197,7 +206,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST") {
     const origin = req.headers.origin;
     if (origin && !ALLOWED_HOSTS.has(origin.replace(/^https?:\/\//, ""))) return json(403, { error: "forbidden origin" });
-    if (!String(req.headers["content-type"]).startsWith("application/json")) return json(415, { error: "json only" });
+    if (String(req.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase() !== "application/json") return json(415, { error: "json only" });
   }
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Browsers say which site a request comes from: everything but the page itself must come
@@ -235,19 +244,15 @@ const server = createServer(async (req, res) => {
       const { themeIfMissing, location, ...patch } = await readBody(req);
       updateConfig((c, { hasTheme }) => {
         if (themeIfMissing && !hasTheme && !configProblem()) patch.theme ??= themeIfMissing;
-        const next = patchConfig(c, patch);
-        if (typeof location?.mac === "string") {
+        if (location !== undefined) {
+          if (typeof location?.mac !== "string" || !MAC.test(location.mac) ||
+              (location.remove !== undefined && typeof location.remove !== "boolean"))
+            throw new ConfigValueError("Locations need a MAC address and a true or false remove flag.");
           const mac = location.mac.toLowerCase();
-          if (location.remove === true) next.locations = next.locations.filter((l) => l.mac !== mac);
-          else if (!next.locations.some((l) => l.mac === mac)) next.locations = [...next.locations, { mac, name: location.name }];
+          if (location.remove) patch.locations = c.locations.filter((l) => l.mac !== mac);
+          else if (!c.locations.some((l) => l.mac === mac)) patch.locations = [...c.locations, { mac, name: location.name }];
         }
-        const names = patch.project_names?.enabled === true || patch.say_project_names === true;
-        const live = patch.live?.enabled === true;
-        if ((names || live) && !anyKey()) {
-          if (names) next.project_names.enabled = false;
-          if (live) next.live.enabled = false;
-        }
-        return next;
+        return patchConfig(c, patch);
       });
       return json(200, await state());
     }
@@ -271,20 +276,19 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/voices/add") {
       // Added and selected at once; it falls back to the built-in voice in use until now.
-      const v = await readBody(req);
-      const id = libraryVoiceId(v);
-      const next = updateConfig((c) => {
+      const { provider, provider_id, name, accent, gender } = await readBody(req);
+      const voice = { provider, provider_id, name, accent, gender };
+      updateConfig((c) => {
         const fallback = builtinVoices().includes(c.voice) ? c.voice : voiceInfo(c.voice, c)?.fallback;
-        return { ...c, custom_voices: [...c.custom_voices, { ...v, fallback }], voice: id };
+        return patchConfig(c, { custom_voices: [...c.custom_voices, { ...voice, fallback }], voice: libraryVoiceId(voice) });
       });
-      if (next.voice !== id) return json(400, { error: "That voice couldn't be added" });
       return json(200, await state());
     }
     if (req.method === "POST" && url.pathname === "/api/voices/remove") {
       const { id } = await readBody(req);
       updateConfig((c) => {
-        if (c.voice === id) c.voice = c.custom_voices.find((v) => v.id === id)?.fallback;
-        c.custom_voices = c.custom_voices.filter((v) => v.id !== id);
+        const voice = c.voice === id ? c.custom_voices.find((v) => v.id === id)?.fallback ?? c.voice : c.voice;
+        return patchConfig(c, { voice, custom_voices: c.custom_voices.filter((v) => v.id !== id) });
       });
       return json(200, await state());
     }
@@ -300,8 +304,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/wording") {
       const { id, text } = await readBody(req);
       if (!TEMPLATES.some((t) => t.id === id)) return json(400, { error: "unknown alert" });
-      const next = updateConfig((c) => { c.wording[id] = text; });
-      if (String(text ?? "").trim() && !next.wording[id]) return json(400, { error: "Nothing speakable in that text" });
+      const next = updateConfig((c) => patchConfig(c, { alerts: { [id]: { words: text } } }));
       const r = next.wording[id] ? await recordAlerts(next.voice, next, [id], "wording") : { spent: 0, note: null };
       return json(200, { ...r, state: await state() });
     }
@@ -377,8 +380,11 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/report/preview") {
       const b = await readBody(req);
       for (const k of ["title", "summary", "details"]) if (b[k] !== undefined && typeof b[k] !== "string") throw httpError(400, "invalid report field");
-      const device = b.details === undefined ? await outputDevice() : null;
-      const details = b.details ?? buildReport({ config: loadConfig(), configProblem: configProblem(), history: loadHistory(), device });
+      let details = b.details;
+      if (details === undefined) {
+        const { config, problems } = inspectConfig();
+        details = buildReport({ config, configProblem: problems.length > 0, history: loadHistory(), device: await outputDevice() });
+      }
       const body = formatIssueBody({ summary: b.summary ?? "", details });
       const { url: issue, truncated } = issueUrl({ title: b.title ?? "", body });
       if (!isIssueUrl(issue)) throw httpError(400, "invalid report address");
@@ -392,7 +398,7 @@ const server = createServer(async (req, res) => {
     }
     json(404, { error: "not found" });
   } catch (e) {
-    json(e.status ?? 500, { error: e.message });
+    json(e instanceof ConfigValueError ? 400 : e.status ?? 500, { error: e.message });
   }
 });
 
