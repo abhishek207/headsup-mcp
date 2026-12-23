@@ -205,7 +205,7 @@ jobs:
 
           // Render all tray states in light and dark (invented project names only).
           const waitingList = [
-            { v: 1, id: "w1", t: iso(1), app: "claude-code", project: "atlas-cli", kind: "permission", need: "Allow Bash: npm run build && npm test -- --grep checkout", status: "waiting" },
+            { v: 1, id: "w1", t: iso(1), app: "claude-code", project: "atlas-cli", kind: "permission", need: "Run command: npm run build && npm test -- --grep checkout", status: "waiting" },
             { v: 1, id: "w2", t: iso(4), app: "codex", project: "acme-storefront", kind: "question", need: "Which deployment target should this preview use for the staging domain?", status: "waiting" },
           ];
           const historyList = [

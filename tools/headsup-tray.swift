@@ -77,25 +77,26 @@ struct Palette {
     let cardTop, cardBot, quiet, btnQuiet, btnHover, row, rowHover, waiting: NSColor
     let divider, edge, topEdge, ink, ink2, ink3, accA, accB, onAcc, amber, amberSoft: NSColor
 
-    static func resolve(_ mode: String?) -> Palette {
+    static func resolve(_ mode: String?, reduceTrans: Bool? = nil) -> Palette {
         let m = mode?.lowercased()
         let d = m == "dark" ? true : m == "light" ? false : (NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
-        let rt = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency, rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let rt = reduceTrans ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let sc = max(1.0, min(1.5, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0))
         func c(_ dh: UInt32, _ lh: UInt32, _ da: CGFloat = 1, _ la: CGFloat = 1) -> NSColor { d ? rgb(dh, da) : rgb(lh, la) }
-        // Dark: warm smoked glass over dark wallpaper, violet-to-rose accent, no blue/glow; depth via translucency, top specular sheen + shadow.
-        // Light: real liquid glass matching settings.html. Reduce transparency falls back to solid. Contrast >= 4.5:1 over busy bright/dark wallpapers.
+        // Dark: warm smoked glass over dark wallpaper, violet-to-rose accent, no blue/glow; depth via translucency, lit top edge + shadow.
+        // Light: translucent liquid glass. Reduce transparency keeps the solid look. Contrast >= 4.5:1 over busy bright/dark wallpapers.
         return Palette(
             dark: d, reduceTrans: rt, reduceMotion: rm, scale: sc,
-            cardTop: c(0x262220, 0xFFFFFF, rt ? 1 : 0.58, rt ? 1 : 0.56), cardBot: c(0x1A1715, 0xF2F5FF, rt ? 1 : 0.66, rt ? 1 : 0.48),
-            quiet: c(0x0B0908, 0x0F173C, rt ? 0.96 : 0.36, rt ? 0.10 : 0.065),
-            btnQuiet: c(0xFFF5EB, 0xFFFFFF, rt ? 0.14 : 0.11, rt ? 0.94 : 0.60), btnHover: c(0xFFF5EB, 0xFFFFFF, 0.18, 0.84),
-            row: c(0xFFF5EB, 0xFFFFFF, rt ? 0.10 : 0.065, rt ? 0.84 : 0.44), rowHover: c(0xFFF5EB, 0xFFFFFF, 0.13, 0.72),
-            waiting: c(0xFFF5EB, 0xFFFFFF, rt ? 0.12 : 0.085, rt ? 0.92 : 0.52), divider: c(0xFFF5EB, 0x0F173C, 0.09, 0.09),
-            edge: d ? rgb(0xFFF6EE, 0.09) : rgb(0x0F173C, 0.13), topEdge: d ? rgb(0xFFF6EE, 0.24) : rgb(0xFFFFFF, 0.96),
-            ink: c(0xF8F4F0, 0x0B1026), ink2: c(0xDDD5CD, 0x252E4A), ink3: c(0xC6BEB6, 0x384160),
-            accA: c(0xB48CFF, 0x3E3EC8), accB: c(0xF08CC4, 0x7444E6), onAcc: c(0x141013, 0xFFFFFF),
-            amber: c(0xFCD34D, 0x7C3207), amberSoft: c(0xFBBF24, 0xF59E0B, 0.18, 0.17)
+            cardTop: c(0x25201E, 0xFFFFFF, rt ? 1 : 0.68, rt ? 1 : 0.68), cardBot: c(0x161211, 0xF0F4FF, rt ? 1 : 0.74, rt ? 1 : 0.60),
+            quiet: c(0x090706, 0x0F173C, rt ? 0.96 : 0.36, rt ? 0.10 : 0.068),
+            btnQuiet: c(0xFFF5EB, 0xFFFFFF, rt ? 0.14 : 0.11, rt ? 0.94 : 0.56), btnHover: c(0xFFF5EB, 0xFFFFFF, 0.19, 0.80),
+            row: c(0xFFF5EB, 0xFFFFFF, rt ? 0.10 : 0.075, rt ? 0.84 : 0.42), rowHover: c(0xFFF5EB, 0xFFFFFF, 0.14, 0.68),
+            waiting: c(0xFFF5EB, 0xFFFFFF, rt ? 0.12 : 0.085, rt ? 0.92 : 0.46), divider: c(0xFFF5EB, 0x0F173C, 0.10, 0.10),
+            edge: d ? rgb(0xFFF6EE, 0.13) : rgb(0x0F173C, 0.15), topEdge: d ? rgb(0xFFF6EE, 0.36) : rgb(0xFFFFFF, 0.98),
+            ink: c(0xFCF9F6, 0x090E22), ink2: c(0xEFE9E2, 0x1D2542), ink3: c(0xE0D8D0, 0x2F3856),
+            accA: c(0xB48CFF, 0x3E3EC8), accB: c(0xF08CC4, 0x7444E6), onAcc: c(0x120E11, 0xFFFFFF),
+            amber: c(0xFDE068, 0x7A2E06), amberSoft: c(0xFBBF24, 0xF59E0B, 0.18, 0.17)
         )
     }
     var accentGrad: LinearGradient { LinearGradient(colors: [accA.su, accB.su], startPoint: .topLeading, endPoint: .bottomTrailing) }
@@ -564,7 +565,7 @@ struct GlassContainer<Content: View>: View {
                 LinearGradient(stops: [.init(color: pal.accA.withAlphaComponent(pal.dark ? 0.16 : 0.13).su, location: 0), .init(color: pal.accB.withAlphaComponent(pal.dark ? 0.06 : 0.04).su, location: 0.45), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 120)
             }
             if !pal.reduceTrans {
-                LinearGradient(colors: [(pal.dark ? rgb(0xFFF6EE, 0.10) : rgb(0xFFFFFF, 0.45)).su, .clear], startPoint: .top, endPoint: .bottom).frame(height: 64)
+                LinearGradient(colors: [(pal.dark ? rgb(0xFFF6EE, 0.14) : rgb(0xFFFFFF, 0.56)).su, .clear], startPoint: .top, endPoint: .bottom).frame(height: 68)
             }
             content()
         }
@@ -572,7 +573,7 @@ struct GlassContainer<Content: View>: View {
         .overlay {
             if !pal.reduceTrans {
                 RoundedRectangle(cornerRadius: kRadius - 1, style: .continuous)
-                    .strokeBorder(LinearGradient(stops: [.init(color: pal.topEdge.su, location: 0), .init(color: pal.topEdge.withAlphaComponent(pal.dark ? 0.05 : 0.22).su, location: 0.35), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                    .strokeBorder(LinearGradient(stops: [.init(color: pal.topEdge.su, location: 0), .init(color: pal.topEdge.withAlphaComponent(pal.dark ? 0.10 : 0.30).su, location: 0.38), .init(color: (pal.dark ? rgb(0xFFF6EE, 0.05) : rgb(0xFFFFFF, 0.22)).su, location: 1)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
                     .padding(1)
                 RoundedRectangle(cornerRadius: kRadius, style: .continuous).strokeBorder(pal.edge.su, lineWidth: 1)
             } else if !pal.dark {
@@ -584,15 +585,15 @@ struct GlassContainer<Content: View>: View {
 
 extension View {
     func recessedWell(_ pal: Palette, radius: CGFloat = 14) -> some View {
-        background { let s = RoundedRectangle(cornerRadius: radius, style: .continuous); s.fill(pal.quiet.su).overlay { s.strokeBorder((pal.dark ? rgb(0xFFF6EE, 0.06) : rgb(0x0F173C, 0.07)).su, lineWidth: 1) } }
+        background { let s = RoundedRectangle(cornerRadius: radius, style: .continuous); s.fill(pal.quiet.su).overlay { s.strokeBorder((pal.dark ? rgb(0xFFF6EE, 0.09) : rgb(0x0F173C, 0.08)).su, lineWidth: 1) } }
     }
     func liftedCard(_ pal: Palette, fill: NSColor? = nil, radius: CGFloat = 13, shadowR: CGFloat = 4) -> some View {
         background {
             let s = RoundedRectangle(cornerRadius: radius, style: .continuous)
             s.fill((fill ?? pal.waiting).su).overlay {
-                if !pal.reduceTrans { s.strokeBorder(LinearGradient(colors: [(pal.dark ? rgb(0xFFF6EE, 0.14) : rgb(0xFFFFFF, 0.85)).su, pal.edge.su], startPoint: .top, endPoint: .bottom), lineWidth: 1) }
+                if !pal.reduceTrans { s.strokeBorder(LinearGradient(colors: [(pal.dark ? rgb(0xFFF6EE, 0.16) : rgb(0xFFFFFF, 0.88)).su, pal.edge.su], startPoint: .top, endPoint: .bottom), lineWidth: 1) }
                 else if !pal.dark { s.strokeBorder(pal.edge.su, lineWidth: 1) }
-            }.shadow(color: Color.black.opacity(pal.dark ? 0.24 : 0), radius: shadowR, x: 0, y: 2)
+            }.shadow(color: Color.black.opacity(pal.dark ? 0.22 : 0), radius: shadowR, x: 0, y: 2)
         }
     }
 }
@@ -662,8 +663,8 @@ class CardController: NSObject, ObservableObject {
         return actionDecisions.compactMap { $0 == "accept" ? (payload.isConfirm ? "Allow" : "Accept") : $0 == "decline" ? (payload.isConfirm ? "Not now" : "Decline") : ($0 == "change" && !payload.isConfirm) ? "Change" : nil }
     }
 
-    init(_ payload: CardPayload, cli: CLIRunner, offscreen: Bool, openChange: Bool) {
-        self.payload = payload; let pal = Palette.resolve(payload.theme); self.pal = pal; self.cli = cli; self.offscreen = offscreen
+    init(_ payload: CardPayload, cli: CLIRunner, offscreen: Bool, reduceTrans: Bool? = nil, openChange: Bool) {
+        self.payload = payload; let pal = Palette.resolve(payload.theme, reduceTrans: offscreen ? (reduceTrans ?? false) : nil); self.pal = pal; self.cli = cli; self.offscreen = offscreen
         self.replyOpen = payload.kind == "text" || (!payload.isConfirm && openChange)
         self.remaining = min(kMaxLife, max(0.05, payload.seconds ?? 60))
         if let raw = payload.detail, !trim(raw).isEmpty {
@@ -933,10 +934,11 @@ struct OptionRow: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 38, alignment: .leading)
             .background {
-                let fill = selected ? (pal.dark ? rgb(0x362E35) : rgb(0xECEAFF)) : (hovered ? pal.rowHover : pal.row)
+                let fill = selected ? (pal.dark ? rgb(0xB48CFF, 0.20) : rgb(0x3E3EC8, 0.13)) : (hovered ? pal.rowHover : pal.row)
                 let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                if pal.dark { shape.fill(fill.su).shadow(color: Color.black.opacity(0.24), radius: 3, x: 0, y: 1.5) }
-                else { shape.fill(fill.su).overlay(shape.strokeBorder((selected ? pal.accA.withAlphaComponent(0.35) : pal.edge).su, lineWidth: 1)) }
+                let border = selected ? pal.accA.withAlphaComponent(pal.dark ? 0.45 : 0.35) : pal.edge
+                shape.fill(fill.su).overlay { if !pal.dark || !pal.reduceTrans || selected { shape.strokeBorder(border.su, lineWidth: 1) } }
+                    .shadow(color: Color.black.opacity(pal.dark ? 0.22 : 0), radius: 3, x: 0, y: 1.5)
             }
         }
         .buttonStyle(.plain).onHover { hovered = $0 }.accessibilityElement(children: .combine)
@@ -1009,7 +1011,11 @@ struct TrayContentView: View {
             }
             Spacer(minLength: 4)
             ActionPill(title: "Resume", kind: .quiet, pal: pal) { onAction(["unmute"], false) }
-        }.padding(.horizontal, 12).padding(.vertical, 9).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(pal.amberSoft.su))
+        }.padding(.horizontal, 12).padding(.vertical, 9)
+            .background {
+                let s = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                s.fill(pal.amberSoft.su).overlay { s.strokeBorder(pal.amber.withAlphaComponent(pal.dark ? 0.24 : 0.20).su, lineWidth: 1) }
+            }
     }
 
     @ViewBuilder
@@ -1073,14 +1079,14 @@ struct TrayContentView: View {
     }
 
     private var footerRow: some View {
-        HStack(spacing: 8) {
-            if !snap.activeStop && snap.quietUntil == nil && snap.cfg.quietMinutes > 0 {
-                ActionPill(title: "Quiet for \(snap.cfg.quietMinutes) min", kind: .quiet, pal: pal, fillWidth: true) { onAction(["stop", "--quiet"], false) }
-            } else {
-                let hint = (snap.speaking || snap.queued > 0) ? "Option-click icon to stop" : (snap.shortcutDisplay.map { "Stop shortcut \($0)" } ?? "Option-click icon to stop")
-                Text(hint).font(pal.uiFont(11.5)).foregroundColor(pal.ink3.su).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 4)
-            }
+        let showQuiet = !snap.activeStop && snap.quietUntil == nil && snap.cfg.quietMinutes > 0
+        let hint = (snap.speaking || snap.queued > 0) ? "Option-click icon to stop"
+            : showQuiet ? (snap.shortcutDisplay.map { "Stop \($0)" } ?? "Option-click to stop")
+            : (snap.shortcutDisplay.map { "Stop shortcut \($0)" } ?? "Option-click icon to stop")
+        return HStack(spacing: 8) {
+            Text(hint).font(pal.uiFont(11.5)).foregroundColor(pal.ink3.su).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 4)
+            if showQuiet { ActionPill(title: "Quiet for \(snap.cfg.quietMinutes) min", kind: .quiet, pal: pal) { onAction(["stop", "--quiet"], false) } }
             ActionPill(title: "Settings", kind: .quiet, pal: pal) { onAction(["settings"], true) }
         }
     }
@@ -1237,21 +1243,30 @@ class TrayController: NSObject {
 
 struct RenderBackdrop<Content: View>: View {
     let dark: Bool; let icon: NSImage?; let content: Content
+    private func orb(_ hex: UInt32, _ a: CGFloat, _ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat) -> some View {
+        RadialGradient(stops: [.init(color: rgb(hex, a).su, location: 0), .init(color: rgb(hex, a * 0.56).su, location: 0.42), .init(color: rgb(hex, a * 0.14).su, location: 0.76), .init(color: .clear, location: 1)], center: UnitPoint(x: cx, y: cy), startRadius: 0, endRadius: r)
+    }
     var body: some View {
-        ZStack(alignment: .top) {
-            ZStack {
-                LinearGradient(colors: dark ? [rgb(0x161114).su, rgb(0x24171D).su, rgb(0x1A1311).su] : [rgb(0xD8DDFC).su, rgb(0xEAE0FC).su, rgb(0xD2EEFC).su], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Circle().fill(rgb(dark ? 0xE11D48 : 0x4F46E5, dark ? 0.55 : 0.42).su).frame(width: 340, height: 340).offset(x: -140, y: -90)
-                Circle().fill(rgb(dark ? 0x9333EA : 0x0EA5E9, dark ? 0.52 : 0.44).su).frame(width: 320, height: 320).offset(x: 150, y: -70)
-                Circle().fill(rgb(dark ? 0xEA580C : 0xEC4899, dark ? 0.46 : 0.34).su).frame(width: 300, height: 300).offset(x: 120, y: 120)
-                Circle().fill(rgb(dark ? 0xD97706 : 0x8B5CF6, dark ? 0.36 : 0.38).su).frame(width: 280, height: 280).offset(x: -130, y: 110)
-            }.blur(radius: 42)
-            if let ic = icon { HStack { Spacer(); Image(nsImage: ic).frame(width: 18, height: 18).padding(.trailing, 54) }.frame(height: 26).background((dark ? rgb(0x181414, 0.72) : rgb(0xFFFFFF, 0.62)).su) }
-            content
-                .shadow(color: (dark ? Color.black.opacity(0.58) : rgb(0x1E2963, 0.22).su), radius: 24, x: 0, y: 14)
-                .shadow(color: (dark ? Color.black.opacity(0.36) : rgb(0x1E2963, 0.09).su), radius: 5, x: 0, y: 2)
-                .padding(.top, icon != nil ? 42 : 34).padding(.horizontal, 34).padding(.bottom, 34)
-        }.clipped()
+        content
+            .shadow(color: (dark ? Color.black.opacity(0.62) : rgb(0x1E2963, 0.24).su), radius: 24, x: 0, y: 14)
+            .shadow(color: (dark ? Color.black.opacity(0.36) : rgb(0x1E2963, 0.10).su), radius: 5, x: 0, y: 2)
+            .padding(.top, icon != nil ? 42 : 34).padding(.horizontal, 34).padding(.bottom, 34)
+            .background {
+                ZStack {
+                    LinearGradient(colors: dark ? [rgb(0x130D11).su, rgb(0x23131C).su, rgb(0x19100D).su] : [rgb(0xCED9FD).su, rgb(0xE8DAFC).su, rgb(0xCBEAF9).su], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    orb(dark ? 0xF43F5E : 0x4F46E5, dark ? 0.74 : 0.62, 0.16, 0.18, 280)
+                    orb(dark ? 0xA855F7 : 0x0EA5E9, dark ? 0.70 : 0.60, 0.84, 0.24, 270)
+                    orb(dark ? 0xF97316 : 0xEC4899, dark ? 0.64 : 0.54, 0.78, 0.78, 260)
+                    orb(dark ? 0xEAB308 : 0x8B5CF6, dark ? 0.50 : 0.52, 0.18, 0.82, 250)
+                    orb(dark ? 0xD946EF : 0xF59E0B, dark ? 0.44 : 0.42, 0.52, 0.50, 220)
+                }
+            }
+            .overlay(alignment: .top) {
+                if let ic = icon {
+                    HStack { Spacer(); Image(nsImage: ic).frame(width: 18, height: 18).padding(.trailing, 54) }
+                        .frame(height: 26).background((dark ? rgb(0x181414, 0.68) : rgb(0xFFFFFF, 0.58)).su)
+                }
+            }.clipped()
     }
 }
 
@@ -1280,7 +1295,7 @@ func argVal(_ args: [String], _ flag: String) -> String? { args.firstIndex(of: f
 let args = Array(CommandLine.arguments.dropFirst())
 let mode = args.first ?? ""
 let renderOut = argVal(args, "--render"), headless = args.contains("--headless"), inspectUI = args.contains("--inspect-ui")
-let themeArg = argVal(args, "--theme"), openChange = args.contains("--open-change")
+let themeArg = argVal(args, "--theme"), openChange = args.contains("--open-change"), forceSolid = args.contains("--reduce-transparency")
 let dataDir = argVal(args, "--data") ?? defaultDataDir()
 let cliRunner = CLIRunner(dataDir: dataDir, nodePath: argVal(args, "--node"), cliPath: argVal(args, "--cli"))
 
@@ -1290,7 +1305,7 @@ app.setActivationPolicy((renderOut != nil || headless || mode == "keys") ? .proh
 if mode == "card" {
     let line = readStdinLine()
     guard let raw = line, let payload = try? JSONDecoder().decode(CardPayload.self, from: raw), payload.valid() else { exit(0) }
-    let ctrl = CardController(payload, cli: cliRunner, offscreen: renderOut != nil, openChange: openChange)
+    let ctrl = CardController(payload, cli: cliRunner, offscreen: renderOut != nil, reduceTrans: forceSolid, openChange: openChange)
     if let out = renderOut { renderOffscreen(CardContentView(ctrl: ctrl), dark: ctrl.pal.dark, outPath: out); exit(0) }
     let lock = (NSTemporaryDirectory() as NSString).appendingPathComponent("headsup-cards/\(fnvHex(payload.cleanId)).lock")
     guard let fd = acquireLock(lock) else { exit(0) }
@@ -1299,7 +1314,7 @@ if mode == "card" {
     guard argVal(args, "--data") != nil else { fputs("Missing --data\n", stderr); exit(2) }
     let ctrl = TrayController(dataDir, argVal(args, "--playing"), cliRunner, themeArg)
     if let out = renderOut {
-        let snap = ctrl.loadSnap(forRender: true), pal = Palette.resolve(themeArg)
+        let snap = ctrl.loadSnap(forRender: true), pal = Palette.resolve(themeArg, reduceTrans: forceSolid)
         let view = TrayContentView(snap: snap, pal: pal, offscreen: true) { _, _ in }
         renderOffscreen(view, dark: pal.dark, outPath: out, icon: pingIcon(state: snap.iconState, template: false, tint: pal.ink, dotTint: pal.amber))
         exit(0)
