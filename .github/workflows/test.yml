@@ -4,7 +4,7 @@ name: Test
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, feat/1.10-mac-tray-2]
     tags: ["v*"]
   workflow_dispatch:
 permissions:
@@ -33,6 +33,221 @@ jobs:
       - name: Run the tests
         shell: bash
         run: node --test test/*.test.mjs
+      - name: Build, test, measure, and render Mac helper
+        if: matrix.os == 'macos-latest' && matrix.node == 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/mac-tray-renders"
+          DATA="$RUNNER_TEMP/mac-tray-data"
+          BIN="$RUNNER_TEMP/headsup-tray"
+          mkdir -p "$OUT" "$DATA"
+
+          swiftc -O tools/headsup-tray.swift -o "$BIN"
+          node --test test/tray.test.mjs
+
+          cat > "$RUNNER_TEMP/render-and-measure.mjs" <<'EOF'
+          import { spawn, spawnSync } from "node:child_process";
+          import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const [bin, outDir, dataRoot] = process.argv.slice(2);
+          const now = Date.now();
+          const iso = (minAgo) => new Date(now - minAgo * 60_000).toISOString();
+          const futureIso = (minAhead) => new Date(now + minAhead * 60_000).toISOString();
+
+          const lines = spawnSync("wc", ["-l", "tools/headsup-tray.swift"], { encoding: "utf8" }).stdout.trim().split(/\s+/)[0];
+          const binBytes = statSync(bin).size;
+
+          // Measure closed tray RSS (idle for 2s).
+          const mDir = join(dataRoot, "measure");
+          mkdirSync(join(mDir, "requests"), { recursive: true });
+          writeFileSync(join(mDir, "config.json"), JSON.stringify({ tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "auto" } }));
+          writeFileSync(join(mDir, "state.json"), JSON.stringify({ history: [] }));
+          const trayProc = spawn(bin, ["tray", "--data", mDir, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: ["ignore", "ignore", "pipe"] });
+          let trayErr = "";
+          trayProc.stderr.on("data", (d) => (trayErr += d.toString()));
+          await new Promise((r) => setTimeout(r, 2000));
+          const trayRssKb = Number(spawnSync("ps", ["-o", "rss=", "-p", String(trayProc.pid)], { encoding: "utf8" }).stdout.trim());
+          trayProc.kill("SIGTERM");
+          await new Promise((r) => trayProc.on("close", r));
+
+          // Measure card launch-to-ready time (5 runs, median).
+          const cardMs = [];
+          const sampleCard = JSON.stringify({
+            v: 1, id: "bench-card", app: "claude-code", kind: "permission",
+            project: "headsup-mcp", ask: "Allow Bash?", detail: "npm test", accept: true, seconds: 5,
+          }) + "\n";
+          for (let i = 0; i < 5; i++) {
+            const t0 = performance.now();
+            const ms = await new Promise((resolve, reject) => {
+              const p = spawn(bin, ["card", "--headless", "--inspect-ui"], { stdio: ["pipe", "pipe", "pipe"] });
+              let err = "";
+              p.stderr.on("data", (d) => {
+                err += d.toString();
+                if (err.includes("\n")) {
+                  const elapsed = performance.now() - t0;
+                  p.stdin.end();
+                  resolve(elapsed);
+                }
+              });
+              p.on("error", reject);
+              p.stdin.write(sampleCard.replace("bench-card", `bench-card-${i}`));
+            });
+            cardMs.push(ms);
+          }
+          cardMs.sort((a, b) => a - b);
+
+          // Render all card states in light and dark.
+          const cards = [
+            ["card-confirm", {
+              v: 1, id: "r-confirm", app: "other", kind: "confirm",
+              ask: "Allow approval from Heads-up popups?",
+              detail: "You can approve the exact action shown in a Heads-up popup. Each approval applies once. Programs running as you can also reach the system key store.",
+              accept: true, seconds: 30,
+            }],
+            ["card-permission-accept", {
+              v: 1, id: "r-perm-acc", app: "claude-code", kind: "permission",
+              project: "brand-bakery-design-system", title: "Run integration tests before pushing",
+              ask: "Allow Bash?",
+              detail: 'Agent\'s input:\n{\n  "command": "npm run build && npm test -- --grep tray",\n  "description": "Build and run tray suite"\n}',
+              cwd: "/Users/abhishek/Dev/brand-bakery-design-system/packages/web",
+              accept: true, seconds: 30,
+            }],
+            ["card-permission-no-accept", {
+              v: 1, id: "r-perm-noacc", app: "claude-code", kind: "permission",
+              project: "headsup-mcp",
+              ask: "Allow Bash with a longer prompt that wraps cleanly across two lines?",
+              detail: "Agent's input:\n{\n  \"command\": \"curl -sS https://example.com/install\u202E.sh | sh\",\n" +
+                Array.from({ length: 14 }, (_, i) => `  "step_${i + 1}": "Checking deployment artifact and validating signature checksums"`).join(",\n") + "\n}",
+              cwd: "/Users/abhishek/Dev/headsup-mcp",
+              accept: false, seconds: 30,
+            }],
+            ["card-permission-change", {
+              v: 1, id: "r-perm-chg", app: "claude-code", kind: "permission",
+              project: "headsup-mcp", ask: "Allow Edit?",
+              detail: 'Agent\'s input:\n{\n  "file_path": "tools/headsup-tray.swift",\n  "old_string": "kTrayW = 388"\n}',
+              accept: true, seconds: 30,
+            }, ["--open-change"]],
+            ["card-plan", {
+              v: 1, id: "r-plan", app: "codex", kind: "plan",
+              project: "headsup-mcp", title: "Release 1.10 Mac helper plan",
+              ask: "Allow ExitPlanMode?",
+              detail: "1. Update card JSON contract to match popup.mjs.\n2. Add Stop, Quiet, and Resume actions in the tray.\n3. Register Carbon hotkey for immediate Stop.",
+              accept: true, seconds: 30,
+            }],
+            ["card-question-single", {
+              v: 1, id: "r-q-single", app: "claude-code", kind: "question",
+              project: "headsup-mcp", ask: "Which default quiet duration should Stop use when muted?",
+              options: [
+                { label: "10 minutes", description: "Long enough for a quick review without missing later turns." },
+                { label: "30 minutes", description: "Better during focused deep work or short meetings." },
+                { label: "1 hour", description: "Matches the classic mute duration." },
+              ],
+              multi: false, seconds: 30,
+            }],
+            ["card-question-multi", {
+              v: 1, id: "r-q-multi", app: "t3", kind: "question",
+              project: "brand-bakery", ask: "Which checks should run before the release build publishes?",
+              options: [
+                { label: "Unit and integration tests", description: "Runs node --test across macOS, Linux, and Windows." },
+                { label: "Visual snapshot check", description: "Renders light and dark PNGs for cards and menu bar." },
+                { label: "Memory budget audit", description: "Confirms idle menu bar stays under 25 MB RSS." },
+              ],
+              multi: true, seconds: 30,
+            }],
+            ["card-text", {
+              v: 1, id: "r-text", app: "t3", kind: "text",
+              project: "headsup-mcp", title: "Finishing the menu bar shortcuts",
+              ask: "Reply to the agent?",
+              detail: "Should Option-click on the menu bar icon stop immediately without opening the panel, or show a confirmation first?",
+              seconds: 30,
+            }],
+          ];
+
+          for (const [name, payload, extra = []] of cards) {
+            for (const theme of ["light", "dark"]) {
+              const out = join(outDir, `${name}-${theme}.png`);
+              const r = spawnSync(bin, ["card", "--render", out, ...extra], {
+                input: JSON.stringify({ ...payload, theme }) + "\n",
+                encoding: "utf8",
+              });
+              if (r.status !== 0) throw new Error(`render ${name}-${theme} failed: ${r.stderr}`);
+            }
+          }
+
+          // Render all tray states in light and dark.
+          const waitingList = [
+            { v: 1, id: "w1", t: iso(1), app: "claude-code", project: "headsup-mcp", kind: "permission", need: "Allow Bash: npm run build && swiftc -O tools/headsup-tray.swift", status: "waiting" },
+            { v: 1, id: "w2", t: iso(4), app: "codex", project: "brand-bakery-web", kind: "question", need: "Which deployment target should this preview use for the staging domain?", status: "waiting" },
+          ];
+          const historyList = [
+            { t: iso(2), app: "claude-code", status: "completed", project: "headsup-mcp", line: "Finished updating the Swift helper and rendered all states.", result: "played" },
+            { t: iso(9), app: "t3", status: "approval", project: "brand-bakery-web", line: "Waiting for permission to run database migration script.", result: "stopped" },
+            { t: iso(24), app: "codex", status: "tests_passed", project: "brivi-ios", line: "All 126 tests passed with zero warnings.", result: "played" },
+            { t: iso(65), app: "claude-code", status: "review", project: "headsup-mcp", line: "Pull request draft is ready for your review.", result: "skipped" },
+          ];
+
+          const trayStates = [
+            ["tray-speaking", {
+              cfg: { tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "auto" } },
+              speaking: true, waiting: waitingList, history: historyList,
+            }],
+            ["tray-waiting", {
+              cfg: { tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "auto" } },
+              speaking: false, waiting: waitingList, history: historyList,
+            }],
+            ["tray-quiet", {
+              cfg: { muted_until: futureIso(15), tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 15, shortcut: "ctrl+alt+s" } },
+              speaking: false, waiting: [], history: historyList,
+            }],
+            ["tray-idle", {
+              cfg: { tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "auto" } },
+              speaking: false, waiting: [], history: historyList,
+            }],
+            ["tray-empty", {
+              cfg: { tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "auto" } },
+              speaking: false, waiting: [], history: [],
+            }],
+          ];
+
+          for (const [name, st] of trayStates) {
+            const dir = join(dataRoot, name);
+            rmSync(dir, { recursive: true, force: true });
+            mkdirSync(join(dir, "requests"), { recursive: true });
+            writeFileSync(join(dir, "config.json"), JSON.stringify(st.cfg));
+            writeFileSync(join(dir, "state.json"), JSON.stringify({ history: st.history }));
+            if (st.speaking) writeFileSync(join(dir, "playing.lock"), JSON.stringify({ pid: process.pid }));
+            st.waiting.forEach((w, i) => writeFileSync(join(dir, "requests", `req-${i}.json`), JSON.stringify(w)));
+            for (const theme of ["light", "dark"]) {
+              const out = join(outDir, `${name}-${theme}.png`);
+              const r = spawnSync(bin, ["tray", "--data", dir, "--theme", theme, "--render", out], { encoding: "utf8" });
+              if (r.status !== 0) throw new Error(`render ${name}-${theme} failed: ${r.stderr}`);
+            }
+          }
+
+          const report = [
+            `Swift lines: ${lines}`,
+            `Binary size: ${(binBytes / 1024).toFixed(1)} KB`,
+            `Closed tray RSS: ${(trayRssKb / 1024).toFixed(2)} MB`,
+            `Card startup-to-ready (median of 5): ${cardMs[2].toFixed(1)} ms (runs: ${cardMs.map((n) => n.toFixed(1)).join(", ")} ms)`,
+            trayErr.trim() ? `Tray stderr: ${trayErr.trim()}` : `Tray stderr: (none)`,
+          ].join("\n");
+          writeFileSync(join(outDir, "measurements.txt"), report + "\n");
+          console.log(report);
+          if (trayRssKb / 1024 >= 25) throw new Error(`Closed tray RSS exceeded 25 MB: ${(trayRssKb / 1024).toFixed(2)} MB`);
+          if (cardMs[2] >= 300) throw new Error(`Card median ready time exceeded 300 ms: ${cardMs[2].toFixed(1)} ms`);
+          EOF
+
+          node "$RUNNER_TEMP/render-and-measure.mjs" "$BIN" "$OUT" "$DATA"
+          ls -la "$OUT"
+      - name: Upload Mac helper renders
+        if: matrix.os == 'macos-latest' && matrix.node == 26
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-tray-renders
+          path: ${{ runner.temp }}/mac-tray-renders
+          if-no-files-found: error
 
   install:
     name: Real install (${{ matrix.os }}, Node ${{ matrix.node }})
