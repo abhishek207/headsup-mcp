@@ -166,8 +166,9 @@ function trustedParent(path) {
 }
 function localDir() {
   try {
-    accessSync(DATA, constants.W_OK | constants.X_OK);
-    return owned(statSync(DATA)) && trustedParent(dirname(realpathSync(DATA))) ? DATA : null;
+    const dir = realpathSync(DATA);
+    accessSync(dir, constants.W_OK | constants.X_OK);
+    return owned(statSync(dir)) ? dir : null;
   } catch { return null; }
 }
 function playDir() {
@@ -204,11 +205,18 @@ export async function withPlayLock(fn, { waitMs = 180_000, cancelled, id, dir = 
         const held = stat?.isFile() ? readJson(lock, null) : null;
         if (held ? alive(held.pid) : stat && Date.now() - stat.mtimeMs < 2000) return false;
         if (stat) rmSync(lock, { force: true });
-        writeJson(lock, owner, (tmp, dest) => { linkSync(tmp, dest); rmSync(tmp); });
+        writeJson(lock, owner, (tmp, dest) => {
+          try { linkSync(tmp, dest); }
+          catch (e) {
+            if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(e.code)) throw e;
+            writeFileSync(dest, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
+          }
+          rmSync(tmp);
+        });
         return held?.before ?? true;
       });
       if (acquired) {
-        if (acquired !== true && !cancelled?.()) await setVolume(acquired.vol, acquired.muted).catch(() => {});
+        if (acquired !== true) await setVolume(acquired.vol, acquired.muted).catch(() => {});
         break;
       }
     } catch (e) {
@@ -252,14 +260,14 @@ export function stopPlaying({ quiet = false, minutes } = {}) {
     const last = stopState(dir), t = Date.now(), duration = loadConfig().stop.quiet_minutes;
     const gap = last?.pressed == null ? Infinity : pressed - last.pressed;
     let quietUntil = quietEnd(t, last);
-    if (!quiet && Math.abs(gap) < 333) return { quietUntil, duration, stopped: false, dropped: 0 };
-    const amount = quiet || (gap >= 333 && gap <= 10_000) ? minutes ?? duration : 0;
+    if (!quiet && Math.abs(gap) < 1000 / 3) return { quietUntil, duration, stopped: false, dropped: 0 };
+    const amount = quiet || (gap >= 0 && gap <= 10_000) ? minutes ?? duration : 0;
     if (amount > 0) quietUntil = new Date(Math.max(Date.parse(quietUntil) || 0, t + amount * 60_000)).toISOString();
-    const local = localDir(), player = activePlayer(dir), legacy = dir !== local && activePlayer(local);
-    const stopped = (player?.id ? player.speaking && player.id.split("_")[1] === stopId(last) : !!player && player.pid !== last?.legacyPid) ||
-      (!!legacy && legacy.pid !== last?.legacyPid && !legacy.id);
+    const local = localDir(), player = activePlayer(dir), legacy = dir === local ? player : activePlayer(local);
+    const stopped = (player?.speaking && player.id?.split("_")[1] === stopId(last)) ||
+      (!legacy?.id && legacy?.started > (stopState(local)?.t ?? 0));
     const dropped = waitingCount(dir, player, last);
-    writeJson(stopFile(dir), { id: randomUUID(), t, pressed, quietUntil, legacyPid: legacy?.pid ?? (!player?.id ? player?.pid : undefined) });
+    writeJson(stopFile(dir), { id: randomUUID(), t, pressed, quietUntil });
     if (local && dir !== local) try { writeJson(stopFile(local), { t }); } catch {}
     return { quietUntil, duration, player, stopped: Boolean(stopped), dropped };
   });
@@ -271,8 +279,11 @@ export function stopPlaying({ quiet = false, minutes } = {}) {
 }
 
 const activePlayer = (dir = playDir()) => {
-  const held = dir && readJson(playbackLock(dir), null);
-  return alive(held?.pid) ? held : null;
+  try {
+    const file = dir && playbackLock(dir), stat = file && lstatSync(file, { throwIfNoEntry: false });
+    const held = stat?.isFile() && readJson(file, null);
+    return alive(held?.pid) ? { ...held, started: stat.mtimeMs } : null;
+  } catch { return null; }
 };
 const speaks = (player) => Boolean(player && (player.speaking || !player.id));
 export const isPlaying = () => speaks(activePlayer()) || speaks(activePlayer(localDir()));
@@ -293,7 +304,7 @@ function waitingCount(dir, player, stop) {
 
 export function playbackState() {
   const dir = playDir(), player = activePlayer(dir), stop = stopState(dir);
-  return { playing: speaks(player) || (dir !== DATA && speaks(activePlayer(localDir()))), waiting: waitingCount(dir, player, stop), quietUntil: quietEnd(Date.now(), stop) };
+  return { playing: speaks(player) || speaks(activePlayer(localDir())), waiting: waitingCount(dir, player, stop), quietUntil: quietEnd(Date.now(), stop) };
 }
 
 // The mic or camera opening while an alert speaks (dictation, a call): stop at once.
