@@ -74,31 +74,38 @@ const lines = (log) => (existsSync(log) ? readFileSync(log, "utf8").trim().split
 const children = [];
 after(() => children.forEach((c) => c.kill()));
 
-async function stopsEverything(stop) {
+async function stopsEverything(stop, { count = 5, picked, end = 95 } = {}) {
   saveConfig(normalize({ ...quiet, chime: false }));
   writeFileSync(vol, "95");
   rmSync(played, { force: true });
   rmSync(asked, { force: true });
-  const agents = Array.from({ length: 5 }, () => {
+  const agents = Array.from({ length: count }, () => {
     const p = spawn(process.execPath, [agent], { env, stdio: "ignore" });
     children.push(p);
     return new Promise((ok) => p.on("exit", ok));
   });
   await until("one line playing", () => lines(played) === 1);
-  await until("all five asked", () => lines(asked) === 5);
+  await until("all of them asked", () => lines(asked) === count);
   await wait(500); // the last ones take their place in the queue
   assert.equal(parseInt(readFileSync(vol, "utf8"), 10), 80, "turned down to the speaker limit");
+  if (picked) writeFileSync(vol, String(picked)); // the user turns it up or down meanwhile
   const t = Date.now();
   await stop();
   await Promise.all(agents);
   assert.ok(Date.now() - t < 12_000, "well before the 20 s line would have ended");
   assert.equal(lines(played), 1, "none of the waiting lines started");
-  assert.equal(parseInt(readFileSync(vol, "utf8"), 10), 95, "the volume is back");
+  assert.equal(parseInt(readFileSync(vol, "utf8"), 10), end, "the volume afterwards");
   assert.equal(existsSync(join(DATA, "playing.lock")), false);
 }
 
-test("headsup stop ends the line that's playing and drops every one waiting", () =>
-  stopsEverything(() => assert.match(execFileSync(process.execPath, [file("cli.mjs"), "stop"], { env, encoding: "utf8" }), /^Stopped\./)));
+const command = () => assert.match(execFileSync(process.execPath, [file("cli.mjs"), "stop"], { env, encoding: "utf8" }), /^Stopped\./);
+
+test("headsup stop ends the line that's playing and drops every one waiting", () => stopsEverything(command));
+
+test("turning an alert up never leaves the computer quieter; turning it down is kept", async () => {
+  await stopsEverything(command, { count: 1, picked: 88, end: 95 });
+  await stopsEverything(command, { count: 1, picked: 60, end: 60 });
+});
 
 test("the page's Stop button does the same", async () => {
   const port = await new Promise((ok) => {
