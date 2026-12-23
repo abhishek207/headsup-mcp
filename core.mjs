@@ -187,6 +187,7 @@ function playDir() {
   } catch {}
   return localDir();
 }
+export function playbackPath(dir = playDir()) { return dir ? playbackLock(dir) : null; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -358,8 +359,8 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id, 
     stopCurrent = () => { if (!why && cancelled()) stop("you pressed Stop"); return why; };
     let keyStart, endKeys;
     const startKeys = () => {
-      if (!keyStart && !why && c.stop.shortcut !== "off" && platform.stopKeys)
-        keyStart = setImmediate(() => { if (!why) endKeys = platform.stopKeys(c.stop.shortcut, PLAY_LOCK); });
+      if (dir && !keyStart && !why && c.stop.shortcut !== "off" && platform.stopKeys)
+        keyStart = setImmediate(() => { if (!why) endKeys = platform.stopKeys(c.stop.shortcut, playbackPath(dir)); });
     };
     const unwatch = force ? () => {} : watchCalls(c, stop);
     // The marker works even when the player started from another plugin copy or settings folder.

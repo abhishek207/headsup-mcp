@@ -17,8 +17,24 @@ Object.defineProperty(process, "platform", { value: "darwin" });
 process.getuid ??= () => 501;
 os.homedir = () => data;
 const spawn = cp.spawn;
-cp.spawn = (command, args, options) => command === bin
-  ? spawn(process.execPath, [bin, ...args], options) : spawn(command, args, options);
+cp.spawn = (command, args, options) => {
+  if (command !== bin) return spawn(command, args, options);
+  if (!process.env.HEADS_UP_TEST_NATIVE_TRAY) return spawn(process.execPath, [bin, ...args], options);
+  const action = process.env.HEADS_UP_TEST_NATIVE_ACTION;
+  const child = spawn(bin, [...args, "--headless", "--inspect-ui", "--test-action", action],
+    { ...options, stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "", ready = false;
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr += chunk;
+    fs.appendFileSync(path.join(data, "native-card.log"), chunk);
+    if (!ready && stderr.includes("readyMs")) {
+      ready = true;
+      if (action === "close") child.stdin.end();
+      if (action === "kill") child.kill("SIGKILL");
+    }
+  });
+  return child;
+};
 const spawnSync = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
   const key = path.join(data, "mock-keychain");
@@ -27,7 +43,12 @@ cp.spawnSync = (command, args, options) => {
     (fs.existsSync(path.join(data, "mock-locked")) ? '"CGSSessionScreenIsLocked"=Yes' : "") };
   if (command === "/bin/launchctl") {
     if (args[0] === "print") return fs.existsSync(job) ? { status: 0, stdout: "\tstate = running\n" } : { status: 1 };
-    if (args[0] === "bootstrap") fs.writeFileSync(job, fs.readFileSync(args[2]));
+    if (args[0] === "bootstrap") {
+      const cfg = JSON.parse(fs.readFileSync(path.join(data, "config.json"), "utf8"));
+      const plist = fs.readFileSync(args[2], "utf8");
+      if (cfg.tray?.enabled !== true || !plist.includes("<string>--playing</string>")) return { status: 1 };
+      fs.writeFileSync(job, plist);
+    }
     if (args[0] === "bootout") fs.rmSync(job, { force: true });
     return { status: 0 };
   }

@@ -112,8 +112,9 @@ struct CardOption: Decodable { let label: String; let description: String? }
 struct CardPayload: Decodable {
     let v: Int; let id, kind, ask: String
     let app, project, title, detail, cwd, theme: String?
-    let options: [CardOption]?; let multi, accept: Bool?; let seconds: Double?; let slot: Int?
+    let options: [CardOption]?; let multi, accept, decline: Bool?; let seconds: Double?; let slot: Int?
     var cleanId: String { trim(id) }; var cleanAsk: String { trim(ask) }
+    var canDecline: Bool { kind == "permission" || (kind == "plan" && decline == true) }
     var isConfirm: Bool { kind == "confirm" }; var acceptRequested: Bool { accept == true }
 
     func valid() -> Bool {
@@ -130,7 +131,7 @@ struct TrayConfig: Decodable {
     struct Tray: Decodable { let enabled: Bool?; let count: Int? }
     struct Stop: Decodable { let quiet_minutes: Int?; let shortcut: String? }
     let muted_until: String?; let tray: Tray?; let stop: Stop?
-    var enabled: Bool { tray?.enabled ?? true }
+    var enabled: Bool { tray?.enabled ?? false }
     var count: Int { max(1, min(50, tray?.count ?? 10)) }
     var quietMinutes: Int { max(0, min(240, stop?.quiet_minutes ?? 10)) }
     var shortcut: String { let s = trim(stop?.shortcut); return s.isEmpty ? "auto" : s }
@@ -183,19 +184,21 @@ func readRegularFile<T: Decodable>(_ path: String, as type: T.Type) -> T? {
 }
 func stopGeneration(_ stop: StopFile?) -> String {
     if let id = stop?.id, id.count == 36, id.unicodeScalars.allSatisfy({ ($0.value >= 48 && $0.value <= 57) || ($0.value >= 97 && $0.value <= 102) || $0.value == 45 }) { return id }
-    return (stop?.t).flatMap { $0.isFinite ? String(Int64($0)) : nil } ?? "initial"
+    return (stop?.t).flatMap { Int64(exactly: $0).map { String($0) } } ?? "initial"
 }
 func readPlayback(lockPath: String, strictDir: Bool = true) -> PlaybackInfo {
     let dir = (lockPath as NSString).deletingLastPathComponent
     if strictDir && !safeRuntimeDir(dir) { return PlaybackInfo(speaking: false, queued: 0, quietUntil: nil, activePid: nil) }
     let lock = readRegularFile(lockPath, as: PlayLock.self), activePid = lock?.pid.flatMap { pidAlive($0) ? $0 : nil }
-    let speaking = activePid != nil && (lock?.speaking == true)
+    let speaking = activePid != nil && (lock?.speaking == true || lock?.id == nil)
     let stop = readRegularFile((dir as NSString).appendingPathComponent("stop.json"), as: StopFile.self), gen = stopGeneration(stop)
     var queued = 0
     for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".pending") {
         if speaking && name == lock?.id { continue }
         let parts = name.split(separator: "_", maxSplits: 2)
-        if parts.count >= 2, let pid = Int32(parts[0]), pidAlive(pid), String(parts[1]) == gen { queued += 1 }
+        var st = stat()
+        if parts.count >= 2, let pid = Int32(parts[0]), pidAlive(pid), String(parts[1]) == gen,
+           lstat((dir as NSString).appendingPathComponent(name), &st) == 0, (st.st_mode & S_IFMT) == S_IFREG { queued += 1 }
     }
     if activePid != nil && !speaking && queued == 0 { queued = 1 }
     return PlaybackInfo(speaking: speaking, queued: queued, quietUntil: parseISO(stop?.quietUntil).flatMap { $0 > Date() ? $0 : nil }, activePid: activePid)
@@ -631,7 +634,7 @@ class CardController: NSObject, ObservableObject {
         if payload.isConfirm { return effectiveAccept ? ["Allow", "Not now"] : ["Not now"] }
         if replyOpen { return payload.kind == "text" ? ["Send"] : ["Send", "Back"] }
         if payload.kind == "permission" { return effectiveAccept ? ["Accept", "Decline", "Change"] : ["Decline", "Change"] }
-        if payload.kind == "plan" { return effectiveAccept ? ["Accept", "Change"] : ["Change"] }
+        if payload.kind == "plan" { return (effectiveAccept ? ["Accept"] : []) + (payload.canDecline ? ["Decline"] : []) + ["Change"] }
         return payload.kind == "question" && payload.multi == true ? ["Send"] : []
     }
 
@@ -666,7 +669,7 @@ class CardController: NSObject, ObservableObject {
     }
     func finishQuietly() { guard !answered else { return }; answered = true; teardown(); exit(0) }
     func finishDecision(_ d: String, text: String? = nil, choices: [String]? = nil) {
-        guard !answered else { return }; answered = true; teardown(); emitResponse(id: payload.cleanId, decision: d, text: text, choices: choices); exit(0)
+        guard !answered, d != "accept" || effectiveAccept else { return }; answered = true; teardown(); emitResponse(id: payload.cleanId, decision: d, text: text, choices: choices); exit(0)
     }
 
     func openReply() { guard !payload.isConfirm, guardReady() else { return }; replyOpen = true; resizePanel(); DispatchQueue.main.async { self.focusReply() } }
@@ -865,7 +868,7 @@ struct CardContentView: View {
         } else if p.kind == "permission" || p.kind == "plan" {
             HStack(spacing: 8) {
                 if ctrl.effectiveAccept { ActionPill(title: "Accept", kind: .primary, pal: pal) { ctrl.guardedDecision("accept") } }
-                if p.kind == "permission" { ActionPill(title: "Decline", kind: .quiet, pal: pal) { ctrl.guardedDecision("decline") } }
+                if p.canDecline { ActionPill(title: "Decline", kind: .quiet, pal: pal) { ctrl.guardedDecision("decline") } }
                 ActionPill(title: "Change", kind: .quiet, pal: pal) { ctrl.openReply() }
                 Spacer(minLength: 0)
             }
@@ -1261,7 +1264,19 @@ if mode == "card" {
     if let out = renderOut { renderOffscreen(CardContentView(ctrl: ctrl), dark: ctrl.pal.dark, outPath: out); exit(0) }
     let lock = (NSTemporaryDirectory() as NSString).appendingPathComponent("headsup-cards/\(fnvHex(payload.cleanId)).lock")
     guard let fd = acquireLock(lock) else { exit(0) }
-    ctrl.lockFd = fd; ctrl.start(showWindow: !headless, inspectUI: headless && inspectUI); app.run()
+    ctrl.lockFd = fd; ctrl.start(showWindow: !headless, inspectUI: headless && inspectUI)
+#if HEADSUP_TEST
+    if headless, let action = argVal(args, "--test-action") {
+        DispatchQueue.main.async {
+            switch action {
+            case "accept", "decline": ctrl.guardedDecision(action); ctrl.finishQuietly()
+            case "change": ctrl.openReply(); ctrl.replyText = "Use the sample file."; ctrl.submitReply()
+            default: break
+            }
+        }
+    }
+#endif
+    app.run()
 } else if mode == "tray" {
     guard argVal(args, "--data") != nil else { fputs("Missing --data\n", stderr); exit(2) }
     let ctrl = TrayController(dataDir, argVal(args, "--playing"), cliRunner, themeArg)
@@ -1274,10 +1289,18 @@ if mode == "card" {
     ctrl.start(headless: headless); app.run()
 } else if mode == "keys" {
     let linger = max(0.05, argVal(args, "--linger").flatMap(Double.init) ?? kKeysLingerSec)
-    let raw = argVal(args, "--shortcut") ?? readConfig(dataDir: dataDir).shortcut
     let paths = resolvePlaybackPaths(argVal(args, "--playing"))
     let hk = HotKeyManager { cliRunner.run(["stop"]) }
-    guard case .registered = hk.apply(rawShortcut: raw, lockPath: paths.keysLock) else { hk.stop(); exit(0) }
+    func syncKeys() {
+        let raw = argVal(args, "--shortcut") ?? readConfig(dataDir: dataDir).shortcut
+        guard case .registered = hk.apply(rawShortcut: raw, lockPath: paths.keysLock) else { hk.stop(); exit(0) }
+    }
+    syncKeys()
+    let configFD = open(dataDir, O_EVTONLY)
+    let configWatcher = configFD >= 0 ? DispatchSource.makeFileSystemObjectSource(fileDescriptor: configFD, eventMask: .write, queue: .main) : nil
+    configWatcher?.setEventHandler(handler: syncKeys)
+    configWatcher?.setCancelHandler { close(configFD) }
+    configWatcher?.resume()
     var stdinClosed = false, lingerTimer: DispatchSourceTimer?
     var pw: PlayingWatcher!
     func syncLinger(_ pb: PlaybackInfo) {
@@ -1288,7 +1311,7 @@ if mode == "card" {
     }
     pw = PlayingWatcher(lockPath: paths.playLock) { pb in syncLinger(pb) }
     let sigSrc = watchSigTerm { pw.stop(); hk.stop(); exit(0) }
-    withExtendedLifetime((hk, pw, sigSrc)) {
+    withExtendedLifetime((hk, pw, sigSrc, configWatcher)) {
         watchStdinEOF { stdinClosed = true; syncLinger(pw.sync()) }
         app.run()
     }

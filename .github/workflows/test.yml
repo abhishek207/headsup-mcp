@@ -46,6 +46,8 @@ jobs:
 
           swiftc -O tools/headsup-tray.swift -o "$BIN"
           node --test test/tray.test.mjs
+          swiftc -O -D HEADSUP_TEST tools/headsup-tray.swift -o "$BIN-wire-test"
+          HEADS_UP_TEST_NATIVE_TRAY="$BIN-wire-test" node --test test/mac-card-wire.test.mjs
 
           cat > "$RUNNER_TEMP/render-and-measure.mjs" <<'EOF'
           import { spawn, spawnSync } from "node:child_process";
@@ -447,7 +449,14 @@ jobs:
             await check("the native helper was built", () => {
               helper = join(data, "bin", WIN ? "headsup-win.exe" : "media-in-use");
               assert.ok(existsSync(helper), `${helper} is missing`);
-              if (!WIN) return ok(sh(helper)).stdout.trim();
+              if (!WIN) {
+                const tray = join(data, "bin", "headsup-tray");
+                assert.ok(existsSync(tray), `${tray} is missing`);
+                const empty = spawnSync(tray, ["card", "--headless"], { input: "", encoding: "utf8", timeout: 5000 });
+                assert.equal(empty.status, 0, String(empty.error ?? empty.stderr));
+                assert.equal(empty.stdout, "");
+                return ok(sh(helper)).stdout.trim();
+              }
             });
           if (WIN) {
             const run = (args, input) => spawnSync(helper, args, { encoding: "utf8", input, timeout: 30_000 });

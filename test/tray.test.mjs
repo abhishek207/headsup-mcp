@@ -4,7 +4,7 @@
 import "./helpers.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -314,4 +314,21 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
       try { child.kill("SIGTERM"); } catch {}
     }
   });
+  test("a live keys helper releases its shortcut when settings turn it off", { timeout: 5000 }, async (t) => {
+    const dataDir = join(workDir, "keys-live-config");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const file = join(dataDir, "config.json");
+    writeFileSync(file, JSON.stringify({ stop: { shortcut: "ctrl+alt+f17" } }));
+    const child = spawn(bin, ["keys", "--data", dataDir, "--playing", join(dataDir, "playing.lock")]);
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+    const closed = new Promise((ok) => child.once("close", ok));
+    t.after(() => child.kill("SIGKILL"));
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(child.exitCode, null, stderr || "the shortcut should stay registered with stdin open");
+    writeFileSync(file + ".new", JSON.stringify({ stop: { shortcut: "off" } }));
+    renameSync(file + ".new", file);
+    assert.equal(await closed, 0, stderr);
+  });
+
 });

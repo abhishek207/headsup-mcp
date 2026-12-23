@@ -609,7 +609,7 @@ function parseValue(text, allowed) {
   return text;
 }
 
-export function configCommand(args) {
+export function configCommand(args, setTray) {
   const values = [...args], prefix = values.indexOf("--json");
   const prefixJson = prefix === 0 || prefix === 1;
   if (prefixJson) values.splice(prefix, 1);
@@ -642,14 +642,24 @@ export function configCommand(args) {
       if (row[0] === modelName) throw new Error(LOCAL_MODEL_HELP);
       const value = cmd === "reset" ? row[1] : parseValue(parts.length ? parts.join(" ") : undefined, row[2]);
       let old, warning;
-      const after = updateConfig((c) => {
+      const edit = (c) => {
         warning = configProblem()?.message;
         validateEdit(row, value, c);
         old = readValue(c, row);
         change(c, row, value);
         if (row[0].startsWith("volume.")) validateVolume(c);
         return c;
-      });
+      };
+      let after;
+      if (setTray && ["tray.enabled", "tray.start_at_login"].includes(name)) {
+        const c = loadConfig();
+        if (name === "tray.enabled" || c.tray.enabled) {
+          const { enabled, start_at_login } = edit(c).tray;
+          setTray(enabled, start_at_login);
+          after = loadConfig();
+        }
+      }
+      after ??= updateConfig(edit);
       const next = readValue(after, row);
       const note = row[0] === "say.detail" || row[0] === "agent_instructions" || /^alerts\..+\.words$/.test(row[0])
         ? "Agents see this change in their next session." : null;

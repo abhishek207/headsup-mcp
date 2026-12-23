@@ -67,7 +67,8 @@ switch (cmd) {
     break;
   }
   case "config":
-    process.exitCode = configCommand(process.argv.slice(3));
+    process.exitCode = configCommand(process.argv.slice(3), process.platform === "darwin"
+      ? (await import("./tray.mjs")).setTray : null);
     break;
   case "tray": {
     const { setTray, trayRunning } = await import("./tray.mjs");

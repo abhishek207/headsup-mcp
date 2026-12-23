@@ -23,14 +23,9 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
 - **Polite by default**
   - Away detection (off by default): silent if you used the keyboard or mouse in the last 60 seconds. It's off because with several sessions open you're usually typing in another one when this one needs you; switch it on in settings.
   - Calls and Focus: silent while a microphone or camera is in use, or while a macOS Focus or your desktop's Do Not Disturb is on. If the mic or camera comes on while an alert is speaking (dictation, a call), it stops at once.
-  - Stop: `headsup stop`, or the Stop button on the settings page, ends the alert mid-sentence (and drops any waiting behind it). Press Command+Option+. on Mac or Ctrl+Alt+. on Windows while an alert plays or within 10 seconds after it ends. The Mac menu bar keeps the shortcut available. Change it or turn it off in settings. Press Stop twice within 10 seconds for a quiet break.
   - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
   - Quiet hours, a gap between alerts, and an hourly limit.
 - **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
-- Run `headsup install` once after upgrading to update the shortcut helper. On Windows, shortcut changes take effect after the current run of alerts and its 10-second window.
-- Linux has no built-in Heads-up shortcut. Bind `headsup stop` in your desktop settings.
-  - GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.
-  - KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.
 - **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only.
 
 ## Requirements
@@ -97,17 +92,30 @@ If Heads-up saves you a wait, a star helps other people find it.
 
 Check the manifests with `npm run validate`.
 
-### Other MCP clients
+### Popup, menu bar and Stop
+
 | Mac popup | What you can answer |
 |---|---|
 | Claude Code, including T3 Code sessions that run the hooks | Permissions, questions and plans with the full plan visible |
 | Codex | Permissions and questions. Use Codex for plan approval. |
 | Antigravity (agy) | No permission hook is available. Voice alerts through MCP still work. |
 
-Open **Popup and menu bar** in Heads-up settings to turn on cards. Popups work with voice alerts turned off. The card shows the full tool input when it fits. The Accept button requires separate confirmation on your Mac and applies to one request. The system key store records that confirmation. The popup guards against accidents and websites. A program already running as you on this computer could get round it. Dismissing a card or letting it time out leaves the agent's own prompt available.
-In Codex, the terminal prompt appears after an unanswered card closes or times out. Set `popup.seconds` to choose how long Codex waits.
+Run `headsup install` after upgrading to build the helper. Open **Popup and menu bar** in settings to turn on cards or the Mac menu bar icon. Use `headsup tray on`, `headsup tray off`, or `headsup tray status` from the terminal.
 
-Use `headsup tray on`, `headsup tray off`, or `headsup tray status` for the Mac menu bar icon. On a new install, an unanswered question can repeat once after five minutes. Permission and plan prompts use the native prompt because a terminal approval can precede its transcript result. Existing settings with no reminder preference keep reminders off. Existing values for `hooks.idle_reminder` carry over to `remind.enabled`.
+Cards work with voice alerts turned off. Accept needs separate confirmation in your Mac’s key store and applies to one request with the full input visible. The popup guards against accidents and websites. A program already running as you on this computer could get round it. In Codex, the terminal prompt appears after an unanswered card closes or its time runs out. Set `popup.seconds` to choose how long it waits.
+
+Use **Stop** on the card, in the menu bar, or on the settings page, or run `headsup stop`. Stop ends the current alert and clears the queue. Press again within 10 seconds for a quiet break. On Mac, use Command+Option+. while an alert plays or any time the menu bar icon is on. On Windows, use Ctrl+Alt+. during an alert. The shortcut stays available for 10 seconds after the last alert. Change it or turn it off in settings. On Windows, changes apply after that window.
+
+On Linux, bind `headsup stop` yourself.
+
+- GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.
+- KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.
+
+[Mac popup cards in light and dark](docs/images/mac-cards.png) · [Mac menu bar panel in light and dark](docs/images/mac-tray.png)
+
+On a new install, an unanswered question can repeat once after five minutes. Existing values for `hooks.idle_reminder` carry over to `remind.enabled`. Existing settings without a reminder preference keep reminders off.
+
+### Other MCP clients
 
 Any MCP client can run the server on its own over stdio:
 

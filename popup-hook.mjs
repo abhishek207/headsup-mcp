@@ -5,18 +5,6 @@ import { isAbsolute, join } from "node:path";
 const questionTool = /^(AskUserQuestion|request_user_input)([._].*)?$|[._]request_user_input([._].*)?$/i;
 const planTool = /^(ExitPlanMode|request_plan_approval)([._].*)?$/i;
 
-if (process.platform !== "darwin") process.exit(0);
-try {
-  const env = process.env;
-  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY || env.CLAUDE_CODE_REMOTE === "true"
-    || /^sdk/.test(env.CLAUDE_CODE_ENTRYPOINT ?? "") || env.CLAUDE_CODE_SESSION_ATTENDED === "0") process.exit(0);
-  const data = env.HEADS_UP_HOME || join(homedir(), "Library", "Application Support", "heads-up");
-  if (JSON.parse(readFileSync(join(data, "config.json"), "utf8"))?.popup?.enabled !== true) process.exit(0);
-  accessSync(join(data, "bin", "headsup-tray"), constants.X_OK);
-  const result = await answerRequest(JSON.parse(readFileSync(0, "utf8")), process.argv[2]);
-  if (result) writeSync(1, result);
-} catch { /* The agent's prompt handles unanswered requests. */ }
-
 function planMatches({ plan, planFilePath: file }) {
   if (typeof plan !== "string" || !plan.trim() || typeof file !== "string" || !isAbsolute(file)) return false;
   const shown = Buffer.from(plan);
@@ -30,6 +18,43 @@ function planMatches({ plan, planFilePath: file }) {
   } catch { return false; }
   finally { if (fd !== undefined) closeSync(fd); }
 }
+
+const toolCards = [
+  [/^(Bash|exec_command|shell_command)$/i, "Run this command?", ["command", "cmd"]],
+  [/^(Edit|MultiEdit|apply_patch)$/i, "Edit this file?", ["file_path", "path", "command", "patch", "old_string", "new_string", "edits"]],
+  [/^Write$/i, "Write this file?", ["file_path", "path", "content"]],
+  [/^(WebFetch|OpenURL|browser_navigate|mcp__playwright__browser_navigate)$/i, "Open this page?", ["url"]],
+  [planTool, "Approve this plan?", ["plan", "planFilePath"]],
+];
+
+const visible = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}⟦]/gu,
+  (c) => c === "\n" || c === " " ? c : `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
+const displayKey = (name) => /^[\w.-]+$/.test(name) ? name : JSON.stringify(name);
+function describeTool(tool, args, plain, clean) {
+  const name = clean(tool, 170) || "this tool";
+  const known = plain && toolCards.find(([pattern, , keys]) => pattern.test(tool) && keys.some((k) => Object.hasOwn(args, k)));
+  if (!known) return { ask: `Allow ${name}?`, detail: visible(`Agent's input:\n${JSON.stringify(args, null, 2)}`) };
+  const [, ask, keys] = known;
+  const main = keys.filter((k) => Object.hasOwn(args, k));
+  const [first, ...more] = main;
+  const show = (value) => typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  const fields = Object.keys(args).filter((k) => !main.includes(k)).map((k) => `${displayKey(k)}: ${JSON.stringify(args[k], null, 2)}`);
+  return { ask, detail: visible([
+    show(args[first]), ...more.map((k) => `${k}: ${show(args[k])}`), "", `Tool: ${name}`, ...fields,
+  ].join("\n")) };
+}
+
+if (process.platform !== "darwin") process.exit(0);
+try {
+  const env = process.env;
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY || env.CLAUDE_CODE_REMOTE === "true"
+    || /^sdk/.test(env.CLAUDE_CODE_ENTRYPOINT ?? "") || env.CLAUDE_CODE_SESSION_ATTENDED === "0") process.exit(0);
+  const data = env.HEADS_UP_HOME || join(homedir(), "Library", "Application Support", "heads-up");
+  if (JSON.parse(readFileSync(join(data, "config.json"), "utf8"))?.popup?.enabled !== true) process.exit(0);
+  accessSync(join(data, "bin", "headsup-tray"), constants.X_OK);
+  const result = await answerRequest(JSON.parse(readFileSync(0, "utf8")), process.argv[2]);
+  if (result) writeSync(1, result);
+} catch { /* The agent's prompt handles unanswered requests. */ }
 
 async function answerRequest(input, agent) {
   const { hook_event_name: event, session_id: session, tool_input: args, cwd, last_assistant_message: last } = input;
@@ -50,9 +75,11 @@ async function answerRequest(input, agent) {
   const empty = Buffer.alloc(0);
   const waiting = () => { writeSync(1, empty); return row.offset == null || !advanced(row); };
   const paragraph = text ? last.trim().split(/\n\s*\n/).at(-1) : "";
-  const detail = cleanCard(text ? paragraph : "Agent's input:\n" + JSON.stringify(args, null, 2), Infinity, true);
+  const plain = args != null && Object.getPrototypeOf(args) === Object.prototype;
+  const display = text ? { ask: "Reply to the agent?", detail: visible(paragraph) } : describeTool(tool, args, plain, cleanCard);
+  const { detail } = display;
   const complete = detail.length <= 20_000;
-  const accept = !text && !question && /^[\w.-]{1,170}$/.test(tool) && args && Object.getPrototypeOf(args) === Object.prototype
+  const accept = !text && !question && /^[\w.-]{1,170}$/.test(tool) && plain
     && complete && (!plan || planMatches(args)) && popupApproved(c);
   const questions = question ? args?.questions ?? [args] : [null];
   if (!Array.isArray(questions) || !questions.length || questions.length > 10
@@ -74,10 +101,10 @@ async function answerRequest(input, agent) {
     deadline ??= now + c.popup.seconds * 1000;
     const seconds = Math.floor((deadline - now) / 1000);
     if (seconds < 1) return null;
-    const ask = question ? cleanCard(label, 2000) : text ? "Reply to the agent?" : `Allow ${cleanCard(tool, 170) || "this tool"}?`;
+    const ask = question ? cleanCard(label, 2000) : display.ask;
     const a = await showCard({ id: randomUUID(), app, kind, project: cleanCard(project, 160), title: cleanCard(title, 160),
       cwd: cleanCard(cwd, 1024), ask, detail: text || complete ? detail.slice(0, 20_000).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
-      options, multi, seconds, theme: c.theme, accept: Boolean(accept) }, waiting, deadline);
+      options, multi, seconds, theme: c.theme, accept: Boolean(accept), ...(plan && { decline: true }) }, waiting, deadline);
     if (!a || Date.now() >= deadline) return null;
     decision = a.decision;
     if (decision === "choose") {

@@ -181,10 +181,7 @@ test("MCP server: the folder argument names the project the work happened in", (
 });
 
 const missingPackageFiles = () => json("package.json").files.filter((f) => !existsSync(new URL(`../${f}`, import.meta.url)));
-test("package: listed files exist apart from the helper under development", () => {
-  assert.deepEqual(missingPackageFiles().filter((f) => f !== "tools/headsup-tray.swift"), []);
-});
-test("package: every listed file exists", { todo: missingPackageFiles().includes("tools/headsup-tray.swift") ? "Waiting for the separate Swift helper" : false }, () => {
+test("package: every listed file exists", () => {
   assert.deepEqual(missingPackageFiles(), []);
 });
 

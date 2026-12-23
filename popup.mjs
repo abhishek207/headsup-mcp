@@ -74,7 +74,7 @@ export async function showCard(card, waiting = () => true, deadline = Date.now()
   const cancel = () => { abort(); setImmediate(() => process.exit(0)); };
   let child, reply, timer, check;
   try {
-    child = spawn(trayProgram, ["card", "--node", process.execPath, "--cli", join(ROOT, "cli.mjs")], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
+    child = spawn(trayProgram, ["card", "--data", DATA, "--node", process.execPath, "--cli", join(ROOT, "cli.mjs")], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
     const chunks = [];
     let bytes = 0;
     for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, cancel);

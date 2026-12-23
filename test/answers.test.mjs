@@ -88,6 +88,33 @@ test("Codex accepts real hook inputs for commands and patches, even without tran
   }
 });
 
+for (const [tool, input, question, start] of [
+  ["Bash", { command: "printf sample", timeout: 1000 }, "Run this command?", "printf sample"],
+  ["Edit", { file_path: "/tmp/example", old_string: "old", new_string: "new", replace_all: true }, "Edit this file?", "/tmp/example"],
+  ["Write", { file_path: "/tmp/example", content: "sample\n", extra: ["one"] }, "Write this file?", "/tmp/example"],
+  ["WebFetch", { url: "https://example.test/", prompt: "Read it" }, "Open this page?", "https://example.test/"],
+  ["OtherTool", { input: "example" }, "Allow OtherTool?", "Agent's input:"],
+]) test(`shows the full ${tool} input with a readable headline`, () => {
+  config();
+  const request = { tool_name: tool, tool_input: input };
+  hook(request, { decision: "dismiss" });
+  const card = cards().at(-1);
+  assert.equal(card.ask, question);
+  assert.ok(card.detail.startsWith(start));
+  for (const [key, value] of Object.entries(input).slice(1)) {
+    assert.ok(card.detail.includes(key));
+    assert.ok(card.detail.includes(typeof value === "string" ? value : String(Array.isArray(value) ? value[0] : value)));
+  }
+});
+
+test("shows line breaks, tabs, bidi controls and invisible Unicode without changing the command", () => {
+  config();
+  writeFileSync(keyFile, "approved-v1");
+  const command = "printf hello\n\tprintf a\u202eb\u200b\u00a0\u034f⟦";
+  assert.deepEqual(hook({ tool_input: { command } }, { decision: "accept" }).hookSpecificOutput.decision, { behavior: "allow" });
+  assert.ok(cards().at(-1).detail.startsWith("printf hello\n⟦U+0009⟧printf a⟦U+202E⟧b⟦U+200B⟧⟦U+00A0⟧⟦U+034F⟧⟦U+27E6⟧"));
+});
+
 test("question choices and replies use the agent's own response shape", () => {
   config();
   const choice = { decision: "choose", choices: ["Blue"] };
@@ -118,6 +145,10 @@ test("plans need their complete text, Codex plans never show, and Stop continues
   const plan = { hook_event_name: "PermissionRequest", tool_name: "ExitPlanMode", tool_input: { plan: "Check the sample.", planFilePath } };
   assert.deepEqual(hook(plan, { decision: "accept" }).hookSpecificOutput.decision,
     { behavior: "allow", updatedInput: plan.tool_input });
+  assert.deepEqual(hook(plan, { decision: "decline" }).hookSpecificOutput.decision, { behavior: "deny", message: "The user declined this." });
+  assert.equal(cards().at(-1).ask, "Approve this plan?");
+  assert.ok(cards().at(-1).detail.startsWith(plan.tool_input.plan));
+  assert.equal(cards().at(-1).decline, true);
   assert.equal(hook({ ...plan, tool_input: { ...plan.tool_input, planFilePath: DATA } }, { decision: "accept" }), null);
   const fifo = join(DATA, "plan.fifo");
   if (process.platform !== "win32" && spawnSync("mkfifo", [fifo]).status === 0)
@@ -275,6 +306,11 @@ test("settings only store consent after a native confirmation and can switch it 
     assert.equal(tray.config.tray.start_at_login, true);
     const off = await (await api("tray", { enabled: false, start_at_login: false })).json();
     assert.equal(off.popup.running, false);
+    for (const [value, running] of [["true", true], ["false", false]]) {
+      const edit = spawnSync(process.execPath, argv("cli.mjs", "config", "set", "tray.enabled", value), { env: env(), encoding: "utf8" });
+      assert.equal(edit.status, 0, edit.stderr);
+      assert.equal((await (await api("state")).json()).popup.running, running);
+    }
     const revoked = await (await api("popup-approval", { enabled: false })).json();
     assert.equal(revoked.popup.approval, false);
     assert.equal(existsSync(keyFile), false);
