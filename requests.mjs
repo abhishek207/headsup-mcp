@@ -81,6 +81,7 @@ function* transcriptLines(fd, size, offset, card) {
 export function advanced(row, since) {
   if (!row.transcript) return false;
   let fd;
+  const watchTurn = !row.card || !row.callId;
   try {
     const size = transcriptSize(row.transcript);
     if (size === null) return row.offset != null;
@@ -96,15 +97,15 @@ export function advanced(row, since) {
       if (!entry || entry.isMeta || entry.isSidechain || end <= offset || (!row.card && Date.parse(entry.timestamp) < since)) continue;
       const p = entry.payload;
       const closed = p?.type === "turn_aborted" || (!row.card && row.kind !== "text" && p?.type === "task_complete");
-      if (entry.type === "event_msg" && (closed || ["task_started", "user_message"].includes(p?.type))) return true;
+      if (watchTurn && entry.type === "event_msg" && (closed || ["task_started", "user_message"].includes(p?.type))) return true;
       if (row.callId && entry.type === "response_item" && p?.call_id === row.callId && /^(function|custom_tool)_call_output$/.test(p.type)) return true;
       if (entry.type !== "user") continue;
       const content = entry.message?.content;
-      if (typeof content === "string") return true;
+      if (typeof content === "string" && watchTurn) return true;
       if (!Array.isArray(content)) continue;
       const results = content.filter((part) => part?.type === "tool_result");
       if (row.callId && results.some((part) => part.tool_use_id === row.callId)) return true;
-      if (!results.length && content.some((part) => part?.type === "text")) return true;
+      if (watchTurn && !results.length && content.some((part) => part?.type === "text")) return true;
     }
   } catch (e) { return e.code === "ENOENT" && row.offset != null; }
   finally { if (fd !== undefined) closeSync(fd); }

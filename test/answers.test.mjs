@@ -210,10 +210,11 @@ test("Codex cancellation uses its output event or appended abort, and stops on a
   const a = startHook("a", { mode: "hang" }, {}, "codex");
   const b = startHook("b", { mode: "hang" }, { tool_use_id: undefined, tool_name: "apply_patch", tool_input: { command: patch } }, "codex");
   await until(() => cards().length === 2);
-  appendFileSync(join(DATA, "parallel.jsonl"), response("function_call_output", { call_id: "a", output: "done" }));
-  assert.equal(await a.closed, "");
   appendFileSync(join(DATA, "parallel.jsonl"), JSON.stringify({ type: "event_msg", payload: { type: "turn_aborted" } }) + "\n");
   assert.equal(await b.closed, "");
+  assert.equal(a.child.exitCode, null);
+  appendFileSync(join(DATA, "parallel.jsonl"), response("function_call_output", { call_id: "a", output: "done" }));
+  assert.equal(await a.closed, "");
   if (process.platform !== "win32") {
     const c = startHook("c", { mode: "hang" }, {}, "codex");
     await until(() => cards().length === 3);
