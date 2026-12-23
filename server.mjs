@@ -112,7 +112,7 @@ const workDir = (folder) => {
 // kills its MCP servers within half a second of exiting. The worker reports two lines on
 // stdout: alert()'s answer at once, then what will be spoken once it's recorded.
 function runAlert(status, opts) {
-  const since = performance.timeOrigin + performance.now();
+  const since = Date.now();
   const p = spawn(process.execPath, [fileURLToPath(import.meta.url), "--alert"], { detached: true, stdio: ["pipe", "pipe", "ignore"], env: process.env });
   p.unref();
   p.stdin.end(JSON.stringify({ status, opts: { ...opts, since } }));

@@ -30,7 +30,7 @@ writeFileSync(join(bin, "pw-dump"), answer("[]", micNode));
 chmodSync(join(helperDir, "media-in-use"), 0o755);
 chmodSync(join(bin, "pw-dump"), 0o755);
 
-const { alert, playbackState, loadConfig, loadHistory, saveConfig, updateConfig } = await import("../core.mjs");
+const { alert, playbackState, loadConfig, loadHistory, saveConfig, stopPlaying, updateConfig } = await import("../core.mjs");
 const base = { ...quiet, chime: false, cooldown_seconds: 0, sound: { headphones: "off" }, volume: { auto: false } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const file = (name) => fileURLToPath(new URL(name, import.meta.url));
@@ -108,6 +108,26 @@ test("Stop with quiet keeps a longer mute, and unmute resumes even forced playba
   await run(["test"]);
   assert.equal(playbackState().quietUntil, null);
   assert.equal(heard(), 4);
+  await run(["stop", "--quiet", "5"]);
+  await run(["on"]);
+  assert.equal(playbackState().quietUntil, null, "turning alerts on also ends quiet");
+});
+
+test("a lagging process clock does not affect Stop or the quiet deadline", async () => {
+  saveConfig({ ...base, enabled: false });
+  rmSync(join(RUNTIME, "stop.json"), { force: true });
+  stopPlaying();
+  const now = Object.getOwnPropertyDescriptor(performance, "now");
+  Object.defineProperty(performance, "now", { value: () => -3_600_000, configurable: true });
+  try {
+    assert.equal(alert("review", { source: "clock probe" }).reason, "voice alerts are switched off");
+    const r = stopPlaying({ quiet: true, minutes: 1 });
+    assert.ok(Date.parse(r.quietUntil) > Date.now() + 50_000);
+  } finally {
+    if (now) Object.defineProperty(performance, "now", now);
+    else delete performance.now;
+    await run(["unmute"]);
+  }
 });
 
 test("an unsafe shared playback folder cannot mute or break an alert", async () => {
