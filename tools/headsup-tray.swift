@@ -13,15 +13,47 @@ let kMaxLife: TimeInterval = 300, kGuardSec: TimeInterval = 0.5, kKeysLingerSec:
 let kMaxDetailChars = 16_384, kMaxDetailLayoutH: CGFloat = 12_000
 let kCardW: CGFloat = 412, kTrayW: CGFloat = 392, kRadius: CGFloat = 20
 
-let kLabels: [String: String] = [
-    "completed": "Task complete", "review": "Review", "feedback": "Feedback", "input": "Input needed",
-    "approval": "Approval", "question": "Question", "blocked": "Stuck", "error": "Error",
-    "tests_passed": "Tests passed", "tests_failed": "Tests failed", "deployed": "Deployed",
-    "deploy_failed": "Deploy failed", "pr_ready": "Pull request ready", "next_task": "Ready for next task",
-    "limit_warning": "Near usage limit", "limit_reached": "Usage limit hit", "sign_in": "Sign-in needed",
-    "long_task": "Long task started", "progress": "Progress update", "reminder": "Reminder",
-    "permission": "Permission", "plan": "Plan", "text": "Reply", "confirm": "Settings"
-]
+enum Lazy {
+    static let labels: [String: String] = [
+        "completed": "Task complete", "review": "Review", "feedback": "Feedback", "input": "Input needed",
+        "approval": "Approval", "question": "Question", "blocked": "Stuck", "error": "Error",
+        "tests_passed": "Tests passed", "tests_failed": "Tests failed", "deployed": "Deployed",
+        "deploy_failed": "Deploy failed", "pr_ready": "Pull request ready", "next_task": "Ready for next task",
+        "limit_warning": "Near usage limit", "limit_reached": "Usage limit hit", "sign_in": "Sign-in needed",
+        "long_task": "Long task started", "progress": "Progress update", "reminder": "Reminder",
+        "permission": "Permission", "plan": "Plan", "text": "Reply", "confirm": "Settings"
+    ]
+    static let isoFrac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    static let isoPlain = ISO8601DateFormatter()
+    static let clockFmt: DateFormatter = { let f = DateFormatter(); f.dateStyle = .none; f.timeStyle = .short; return f }()
+    static let keyMap: [String: (UInt32, String)] = {
+        let pairs: [(String, Int, String)] = [
+            ("a", kVK_ANSI_A, "A"), ("b", kVK_ANSI_B, "B"), ("c", kVK_ANSI_C, "C"), ("d", kVK_ANSI_D, "D"),
+            ("e", kVK_ANSI_E, "E"), ("f", kVK_ANSI_F, "F"), ("g", kVK_ANSI_G, "G"), ("h", kVK_ANSI_H, "H"),
+            ("i", kVK_ANSI_I, "I"), ("j", kVK_ANSI_J, "J"), ("k", kVK_ANSI_K, "K"), ("l", kVK_ANSI_L, "L"),
+            ("m", kVK_ANSI_M, "M"), ("n", kVK_ANSI_N, "N"), ("o", kVK_ANSI_O, "O"), ("p", kVK_ANSI_P, "P"),
+            ("q", kVK_ANSI_Q, "Q"), ("r", kVK_ANSI_R, "R"), ("s", kVK_ANSI_S, "S"), ("t", kVK_ANSI_T, "T"),
+            ("u", kVK_ANSI_U, "U"), ("v", kVK_ANSI_V, "V"), ("w", kVK_ANSI_W, "W"), ("x", kVK_ANSI_X, "X"),
+            ("y", kVK_ANSI_Y, "Y"), ("z", kVK_ANSI_Z, "Z"), ("0", kVK_ANSI_0, "0"), ("1", kVK_ANSI_1, "1"),
+            ("2", kVK_ANSI_2, "2"), ("3", kVK_ANSI_3, "3"), ("4", kVK_ANSI_4, "4"), ("5", kVK_ANSI_5, "5"),
+            ("6", kVK_ANSI_6, "6"), ("7", kVK_ANSI_7, "7"), ("8", kVK_ANSI_8, "8"), ("9", kVK_ANSI_9, "9"),
+            (".", kVK_ANSI_Period, "."), ("period", kVK_ANSI_Period, "."), ("dot", kVK_ANSI_Period, "."),
+            (",", kVK_ANSI_Comma, ","), ("/", kVK_ANSI_Slash, "/"), (";", kVK_ANSI_Semicolon, ";"),
+            ("'", kVK_ANSI_Quote, "'"), ("[", kVK_ANSI_LeftBracket, "["), ("]", kVK_ANSI_RightBracket, "]"),
+            ("\\", kVK_ANSI_Backslash, "\\"), ("-", kVK_ANSI_Minus, "-"), ("=", kVK_ANSI_Equal, "="),
+            ("`", kVK_ANSI_Grave, "`"), ("space", kVK_Space, "Space"), ("return", kVK_Return, "↩"), ("enter", kVK_Return, "↩"),
+            ("tab", kVK_Tab, "⇥"), ("escape", kVK_Escape, "⎋"), ("esc", kVK_Escape, "⎋"), ("delete", kVK_Delete, "⌫"),
+            ("backspace", kVK_Delete, "⌫"), ("up", kVK_UpArrow, "↑"), ("down", kVK_DownArrow, "↓"),
+            ("left", kVK_LeftArrow, "←"), ("right", kVK_RightArrow, "→"),
+            ("f1", kVK_F1, "F1"), ("f2", kVK_F2, "F2"), ("f3", kVK_F3, "F3"), ("f4", kVK_F4, "F4"),
+            ("f5", kVK_F5, "F5"), ("f6", kVK_F6, "F6"), ("f7", kVK_F7, "F7"), ("f8", kVK_F8, "F8"),
+            ("f9", kVK_F9, "F9"), ("f10", kVK_F10, "F10"), ("f11", kVK_F11, "F11"), ("f12", kVK_F12, "F12"),
+            ("f13", kVK_F13, "F13"), ("f14", kVK_F14, "F14"), ("f15", kVK_F15, "F15"), ("f16", kVK_F16, "F16"),
+            ("f17", kVK_F17, "F17"), ("f18", kVK_F18, "F18"), ("f19", kVK_F19, "F19"), ("f20", kVK_F20, "F20")
+        ]
+        return Dictionary(uniqueKeysWithValues: pairs.map { ($0.0, (UInt32($0.1), $0.2)) })
+    }()
+}
 
 func trim(_ s: String?) -> String { s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 
@@ -39,7 +71,7 @@ func appName(_ s: String?) -> String {
 func alertLabel(_ raw: String?) -> String {
     let s = trim(raw)
     if s.isEmpty { return "Alert" }
-    if let hit = kLabels[s.lowercased()] { return hit }
+    if let hit = Lazy.labels[s.lowercased()] { return hit }
     let t = s.replacingOccurrences(of: "_", with: " "); return t.prefix(1).uppercased() + t.dropFirst()
 }
 
@@ -120,11 +152,7 @@ struct StateFile: Decodable { let history: [HistoryRow]? }
 struct WaitingReq: Decodable { let v: Int?; let id, t, app, session, project, title, kind, need, status: String? }
 struct PlayLock: Decodable { let pid: Int32? }
 
-let kISOFrac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
-let kISOPlain = ISO8601DateFormatter()
-let kClockFmt: DateFormatter = { let f = DateFormatter(); f.dateStyle = .none; f.timeStyle = .short; return f }()
-
-func parseISO(_ s: String?) -> Date? { s.flatMap { kISOFrac.date(from: $0) ?? kISOPlain.date(from: $0) } }
+func parseISO(_ s: String?) -> Date? { s.flatMap { Lazy.isoFrac.date(from: $0) ?? Lazy.isoPlain.date(from: $0) } }
 func relTime(_ iso: String?, now: Date = Date()) -> String {
     guard let d = parseISO(iso) else { return "" }
     let s = max(0, Int(now.timeIntervalSince(d)))
@@ -308,34 +336,6 @@ enum ShortcutSpec: Equatable {
     var displayText: String? { if case .combo(_, _, let d) = self { return d }; return nil }
 }
 
-let kKeyMap: [String: (UInt32, String)] = {
-    let pairs: [(String, Int, String)] = [
-        ("a", kVK_ANSI_A, "A"), ("b", kVK_ANSI_B, "B"), ("c", kVK_ANSI_C, "C"), ("d", kVK_ANSI_D, "D"),
-        ("e", kVK_ANSI_E, "E"), ("f", kVK_ANSI_F, "F"), ("g", kVK_ANSI_G, "G"), ("h", kVK_ANSI_H, "H"),
-        ("i", kVK_ANSI_I, "I"), ("j", kVK_ANSI_J, "J"), ("k", kVK_ANSI_K, "K"), ("l", kVK_ANSI_L, "L"),
-        ("m", kVK_ANSI_M, "M"), ("n", kVK_ANSI_N, "N"), ("o", kVK_ANSI_O, "O"), ("p", kVK_ANSI_P, "P"),
-        ("q", kVK_ANSI_Q, "Q"), ("r", kVK_ANSI_R, "R"), ("s", kVK_ANSI_S, "S"), ("t", kVK_ANSI_T, "T"),
-        ("u", kVK_ANSI_U, "U"), ("v", kVK_ANSI_V, "V"), ("w", kVK_ANSI_W, "W"), ("x", kVK_ANSI_X, "X"),
-        ("y", kVK_ANSI_Y, "Y"), ("z", kVK_ANSI_Z, "Z"), ("0", kVK_ANSI_0, "0"), ("1", kVK_ANSI_1, "1"),
-        ("2", kVK_ANSI_2, "2"), ("3", kVK_ANSI_3, "3"), ("4", kVK_ANSI_4, "4"), ("5", kVK_ANSI_5, "5"),
-        ("6", kVK_ANSI_6, "6"), ("7", kVK_ANSI_7, "7"), ("8", kVK_ANSI_8, "8"), ("9", kVK_ANSI_9, "9"),
-        (".", kVK_ANSI_Period, "."), ("period", kVK_ANSI_Period, "."), ("dot", kVK_ANSI_Period, "."),
-        (",", kVK_ANSI_Comma, ","), ("/", kVK_ANSI_Slash, "/"), (";", kVK_ANSI_Semicolon, ";"),
-        ("'", kVK_ANSI_Quote, "'"), ("[", kVK_ANSI_LeftBracket, "["), ("]", kVK_ANSI_RightBracket, "]"),
-        ("\\", kVK_ANSI_Backslash, "\\"), ("-", kVK_ANSI_Minus, "-"), ("=", kVK_ANSI_Equal, "="),
-        ("`", kVK_ANSI_Grave, "`"), ("space", kVK_Space, "Space"), ("return", kVK_Return, "↩"), ("enter", kVK_Return, "↩"),
-        ("tab", kVK_Tab, "⇥"), ("escape", kVK_Escape, "⎋"), ("esc", kVK_Escape, "⎋"), ("delete", kVK_Delete, "⌫"),
-        ("backspace", kVK_Delete, "⌫"), ("up", kVK_UpArrow, "↑"), ("down", kVK_DownArrow, "↓"),
-        ("left", kVK_LeftArrow, "←"), ("right", kVK_RightArrow, "→"),
-        ("f1", kVK_F1, "F1"), ("f2", kVK_F2, "F2"), ("f3", kVK_F3, "F3"), ("f4", kVK_F4, "F4"),
-        ("f5", kVK_F5, "F5"), ("f6", kVK_F6, "F6"), ("f7", kVK_F7, "F7"), ("f8", kVK_F8, "F8"),
-        ("f9", kVK_F9, "F9"), ("f10", kVK_F10, "F10"), ("f11", kVK_F11, "F11"), ("f12", kVK_F12, "F12"),
-        ("f13", kVK_F13, "F13"), ("f14", kVK_F14, "F14"), ("f15", kVK_F15, "F15"), ("f16", kVK_F16, "F16"),
-        ("f17", kVK_F17, "F17"), ("f18", kVK_F18, "F18"), ("f19", kVK_F19, "F19"), ("f20", kVK_F20, "F20")
-    ]
-    return Dictionary(uniqueKeysWithValues: pairs.map { ($0.0, (UInt32($0.1), $0.2)) })
-}()
-
 func parseShortcut(_ raw: String) -> ShortcutSpec {
     let s = trim(raw).lowercased()
     if s.isEmpty || s == "auto" { return .combo(keyCode: UInt32(kVK_ANSI_Period), modifiers: UInt32(cmdKey | optionKey), display: "⌥⌘.") }
@@ -354,7 +354,7 @@ func parseShortcut(_ raw: String) -> ShortcutSpec {
         case "ctrl", "control", "⌃": if !addMod(controlKey) { return .invalid("duplicate modifier in \"\(raw)\"") }
         case "shift", "⇧": if !addMod(shiftKey) { return .invalid("duplicate modifier in \"\(raw)\"") }
         default:
-            guard key == nil, let found = kKeyMap[tok] else { return .invalid("unrecognized key \"\(tok)\" in \"\(raw)\"") }
+            guard key == nil, let found = Lazy.keyMap[tok] else { return .invalid("unrecognized key \"\(tok)\" in \"\(raw)\"") }
             key = found
         }
     }
@@ -975,7 +975,7 @@ struct TrayContentView: View {
         HStack(spacing: 10) {
             Circle().fill(pal.amber.su).frame(width: 7, height: 7)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Quiet until \(kClockFmt.string(from: until))").font(pal.uiFont(12.5, .semibold)).foregroundColor(pal.ink.su)
+                Text("Quiet until \(Lazy.clockFmt.string(from: until))").font(pal.uiFont(12.5, .semibold)).foregroundColor(pal.ink.su)
                 Text("Alerts are paused").font(pal.uiFont(11.5)).foregroundColor(pal.ink2.su)
             }
             Spacer(minLength: 4)

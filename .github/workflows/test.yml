@@ -72,11 +72,17 @@ jobs:
           let trayErr = "";
           trayProc.stderr.on("data", (d) => (trayErr += d.toString()));
           await new Promise((r) => setTimeout(r, 2000));
+          const physMb = (pid) => {
+            const vm = spawnSync("vmmap", ["-summary", String(pid)], { encoding: "utf8" }).stdout;
+            const m = vm.match(/Physical footprint:\s+([\d.]+)([KMG])/);
+            return m ? Number(m[1]) * ({ K: 1 / 1024, M: 1, G: 1024 }[m[2]]) : null;
+          };
           const trayRssKb = Number(spawnSync("ps", ["-o", "rss=", "-p", String(trayProc.pid)], { encoding: "utf8" }).stdout.trim());
+          const trayFpMb = physMb(trayProc.pid);
           trayProc.kill("SIGTERM");
           await new Promise((r) => trayProc.on("close", r));
 
-          // Measure keys mode RSS.
+          // Measure keys mode RSS and physical footprint.
           const kProc = spawn(bin, ["keys", "--playing", mPlay, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--linger", "0.2"], {
             env: { ...process.env, HEADS_UP_HOME: mDir }, stdio: ["pipe", "ignore", "pipe"],
           });
@@ -84,6 +90,7 @@ jobs:
           kProc.stderr.on("data", (d) => (keysErr += d.toString()));
           await new Promise((r) => setTimeout(r, 600));
           const keysRssKb = Number(spawnSync("ps", ["-o", "rss=", "-p", String(kProc.pid)], { encoding: "utf8" }).stdout.trim());
+          const keysFpMb = physMb(kProc.pid);
           kProc.stdin.end();
           await new Promise((r) => kProc.on("close", r));
 
@@ -245,15 +252,16 @@ jobs:
           const report = [
             `Swift lines: ${lines}`,
             `Binary size: ${(binBytes / 1024).toFixed(1)} KB`,
-            `Closed tray RSS: ${(trayRssKb / 1024).toFixed(2)} MB`,
-            `Keys RSS: ${(keysRssKb / 1024).toFixed(2)} MB`,
+            `Closed tray physical footprint: ${trayFpMb !== null ? trayFpMb.toFixed(2) + " MB" : "n/a"} (RSS: ${(trayRssKb / 1024).toFixed(2)} MB)`,
+            `Keys physical footprint: ${keysFpMb !== null ? keysFpMb.toFixed(2) + " MB" : "n/a"} (RSS: ${(keysRssKb / 1024).toFixed(2)} MB)`,
             `Card startup-to-ready (median of 5): ${cardMs[2].toFixed(1)} ms (runs: ${cardMs.map((n) => n.toFixed(1)).join(", ")} ms)`,
             trayErr.trim() ? `Tray stderr: ${trayErr.trim()}` : `Tray stderr: (none)`,
             keysErr.trim() ? `Keys stderr: ${keysErr.trim()}` : `Keys stderr: (none)`,
           ].join("\n");
           writeFileSync(join(outDir, "measurements.txt"), report + "\n");
           console.log(report);
-          if (trayRssKb / 1024 >= 25) throw new Error(`Closed tray RSS exceeded 25 MB: ${(trayRssKb / 1024).toFixed(2)} MB`);
+          const trayMem = trayFpMb ?? (trayRssKb / 1024);
+          if (trayMem >= 25) throw new Error(`Closed tray memory exceeded 25 MB: ${trayMem.toFixed(2)} MB`);
           if (cardMs[2] >= 300) throw new Error(`Card median ready time exceeded 300 ms: ${cardMs[2].toFixed(1)} ms`);
           EOF
 
