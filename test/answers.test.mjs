@@ -335,10 +335,10 @@ test("the folder line shows what is there, and a changed or cut folder gets no A
   config();
   writeFileSync(keyFile, "approved-v1");
   const ask = (cwd) => [hook({ cwd }, { decision: "accept" }), cards().at(-1)];
-  const [reply, card] = ask(join(DATA, "My Project"));
+  const [reply, card] = ask(`/${"a".repeat(255)}`);
   assert.ok(reply && card.accept);
   for (const [cwd, shown] of [["/tmp/a\u2800b", "/tmp/a⟦U+2800⟧b"], ["/tmp/a\nb", "/tmp/a⟦U+000A⟧b"], ["/tmp/x ", "/tmp/x⟦U+0020⟧"],
-    [`/${"a".repeat(1030)}`, `/${"a".repeat(1023)}`]]) {
+    [`/${"a".repeat(256)}`, `/${"a".repeat(255)}…`]]) {
     const [out, refused] = ask(cwd);
     assert.deepEqual([out, refused.accept, refused.cwd], [null, false, shown]);
   }

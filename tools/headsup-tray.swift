@@ -542,11 +542,11 @@ func linesBelow(_ lm: NSLayoutManager, _ tc: NSTextContainer, _ bottom: CGFloat)
 }
 
 final class EndScrollView: NSScrollView {
-    var box: CGFloat = 0; var onScroll: ((Int) -> Void)?
+    var onScroll: ((Int) -> Void)?
     // Every way of scrolling moves the clip view's bounds.
     @objc func moved() {
-        // Only the box at its real size says anything about what has been on screen.
-        guard window != nil, abs(contentView.bounds.height - box) <= 1, contentView.bounds.width > kCardW / 2,
+        // Skip the empty and tiny sizes of layout; after that, what is visible is what counts.
+        guard window != nil, contentView.bounds.height > 40, contentView.bounds.width > 200,
               let tv = documentView as? NSTextView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         lm.ensureLayout(for: tc)
         let below = linesBelow(lm, tc, contentView.bounds.maxY)
@@ -555,9 +555,9 @@ final class EndScrollView: NSScrollView {
 }
 
 struct DetailTextView: NSViewRepresentable {
-    let attributed: NSAttributedString; let overflows: Bool; let a11y: String; let box: CGFloat; let onScroll: (Int) -> Void
+    let attributed: NSAttributedString; let overflows: Bool; let a11y: String; let onScroll: (Int) -> Void
     func makeNSView(context: Context) -> NSScrollView {
-        let sv = EndScrollView(); sv.box = box; sv.onScroll = onScroll; sv.drawsBackground = false; sv.borderType = .noBorder
+        let sv = EndScrollView(); sv.onScroll = onScroll; sv.drawsBackground = false; sv.borderType = .noBorder
         sv.hasVerticalScroller = overflows; sv.autohidesScrollers = true; sv.scrollerStyle = .overlay
         let tv = NSTextView(); tv.drawsBackground = false; tv.isEditable = false; tv.isSelectable = true
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -808,7 +808,7 @@ class CardController: NSObject, ObservableObject {
                 window.contentView = hv; hv.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
                 if let sv = find(hv), let text = sv.documentView as? NSTextView {
                     text.sizeToFit(); text.scroll(NSPoint(x: 0, y: text.frame.height))
-                    meta["end"] = [sv.box, sv.contentView.bounds.minY, sv.contentView.bounds.height, sv.contentView.bounds.width, text.frame.height]
+                    meta["end"] = [sv.contentView.bounds.minY, sv.contentView.bounds.height, sv.contentView.bounds.width, text.frame.height]
                 }
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
                 meta["onAtEnd"] = acceptOn
@@ -897,7 +897,7 @@ struct CardContentView: View {
         let cwd = p.isConfirm ? "" : trim(p.cwd), hasFoot = info.overflows || !cwd.isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
-                DetailTextView(attributed: info.nsAttributed, overflows: info.overflows, a11y: p.isConfirm ? "Confirmation details" : "Command details", box: info.scrollHeight) { [weak ctrl] in ctrl?.scrolled($0) }
+                DetailTextView(attributed: info.nsAttributed, overflows: info.overflows, a11y: p.isConfirm ? "Confirmation details" : "Command details") { [weak ctrl] in ctrl?.scrolled($0) }
                     .frame(height: info.scrollHeight)
                 if info.overflows {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(pal.ink3.withAlphaComponent(0.38).su)
@@ -906,13 +906,19 @@ struct CardContentView: View {
             }
             if hasFoot {
                 Rectangle().fill(pal.divider.su).frame(height: 1)
-                HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     if info.overflows { Text(!info.shownWhole ? "Too long to show whole" : ctrl.moreLines == 0 ? "End" : "\(ctrl.moreLines) more line\(ctrl.moreLines == 1 ? "" : "s")").font(pal.uiFont(11, .medium)).foregroundColor(pal.amber.su).lineLimit(1).fixedSize() }
-                    // The folder wraps and is never cut.
-                    if !cwd.isEmpty { if info.overflows { Spacer(minLength: 4) }; Text(verbatim: "\u{200E}\u{202D}\(cwd)\u{202C}").font(pal.uiMono(10.5)).foregroundColor(pal.ink3.su).fixedSize(horizontal: false, vertical: true) }
+                    if !cwd.isEmpty { folderLines(cwd) }
                 }
             }
         }.padding(.horizontal, 13).padding(.top, 12).padding(.bottom, hasFoot ? 9 : 12).recessedWell(pal)
+    }
+
+    // Three lines and nothing cut: a long folder gets smaller type.
+    private func folderLines(_ cwd: String) -> some View {
+        let per = max(48, (cwd.count + 2) / 3)
+        let lines: [String] = stride(from: 0, to: cwd.count, by: per).map { "\u{200E}\u{202D}\(cwd.dropFirst($0).prefix(per))\u{202C}" }
+        return Text(verbatim: lines.joined(separator: "\n")).font(pal.uiMono(min(11, floor(340 / (CGFloat(per) * 0.62))))).foregroundColor(pal.ink3.su).fixedSize(horizontal: false, vertical: true)
     }
 
     private func optionsSection(_ opts: [CardOption]) -> some View {

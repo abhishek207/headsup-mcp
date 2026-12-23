@@ -59,9 +59,9 @@ async function answerRequest(input, agent) {
   const display = text ? { ask: "Reply to the agent?", detail: visible(paragraph) } : describeTool(tool, args, plain);
   const { detail } = display;
   const complete = detail.length <= 16_384;
-  const folder = typeof cwd === "string" ? visible(cwd).replaceAll("\n", "⟦U+000A⟧").slice(0, 1024).replace(/\p{Cs}$/u, "") : "";
+  const folder = typeof cwd === "string" ? visible(cwd).replaceAll("\n", "⟦U+000A⟧") : "";
   const accept = !text && !question && /^[\w.-]{1,170}$/.test(tool) && plain
-    && complete && folder === (cwd ?? "") && (!plan || planMatches(args)) && popupApproved(c);
+    && complete && folder === (cwd ?? "") && folder.length <= 256 && (!plan || planMatches(args)) && popupApproved(c);
   const questions = question ? args?.questions ?? [args] : [null];
   if (!Array.isArray(questions) || !questions.length || questions.length > 10
     || question && new Set(questions.map((q) => q?.question)).size !== questions.length) return null;
@@ -86,7 +86,7 @@ async function answerRequest(input, agent) {
     if (seconds < 1) return null;
     const ask = question ? cleanCard(label, 2000) : display.ask;
     const a = await showCard({ id: crypto.randomUUID(), app, kind, project: cleanCard(project, 160), title: cleanCard(title, 160),
-      cwd: folder, ask, detail: text || complete ? detail.slice(0, 16_384).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
+      cwd: folder.length > 256 ? `${folder.slice(0, 256).replace(/\p{Cs}$/u, "")}…` : folder, ask, detail: text || complete ? detail.slice(0, 16_384).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
       options, multi, seconds, theme: c.theme, accept: Boolean(accept), ...(complete ? {} : { detailComplete: false }), ...(plan && { decline: true }) }, waiting, deadline);
     if (!a || Date.now() >= deadline) return null;
     decision = a.decision;
