@@ -71,8 +71,13 @@ switch (cmd) {
       ? (await import("./tray.mjs")).setTray : null);
     break;
   case "tray": {
-    const { setTray, trayRunning } = await import("./tray.mjs");
     const action = process.argv[3] ?? "status";
+    if (action === "prune") {
+      const { listWaiting } = await import("./requests.mjs");
+      listWaiting();
+      break;
+    }
+    const { setTray, trayRunning } = await import("./tray.mjs");
     try {
       if (process.platform !== "darwin") throw new Error("Mac only for now.");
       if (!["on", "off", "status"].includes(action)) throw new Error("Use headsup tray on, off, or status.");

@@ -180,8 +180,9 @@ test("unconfirmed, oversized, malformed, second line, wrong id and crash cannot 
   assert.equal(hook({}, { decision: "accept" }), null);
   assert.equal(cards()[0].accept, false);
   writeFileSync(keyFile, "approved-v1");
-  assert.equal(hook({ tool_input: { command: "x".repeat(20_001) } }, { decision: "accept" }), null);
+  assert.equal(hook({ tool_input: { command: "x".repeat(17_000) } }, { decision: "accept" }), null);
   assert.equal(cards().at(-1).accept, false);
+  assert.equal(cards().at(-1).detailComplete, false);
   assert.equal(hook({ tool_input: null }, { decision: "accept" }), null);
   assert.equal(cards().at(-1).ask, "Allow Bash?");
   for (const reply of [
@@ -252,6 +253,17 @@ test("Codex cancellation uses its output event or appended abort, and stops on a
     c.child.stdout.destroy();
     assert.equal(await Promise.race([c.closed, sleep(1500, "still open")]), "");
   }
+});
+
+test("quiet time closes an open card without an answer", { skip: process.platform === "win32" }, async () => {
+  config();
+  const waiting = startHook("quiet", { mode: "hang" });
+  await until(() => cards().length === 1);
+  const { stopPlaying, resumePlayback } = await import("../core.mjs");
+  try {
+    stopPlaying({ quiet: true, minutes: 1 });
+    assert.equal(await waiting.closed, "");
+  } finally { resumePlayback(); waiting.child.kill(); }
 });
 
 test("timeout rejects even a valid-looking first line while the helper stays open", async () => {

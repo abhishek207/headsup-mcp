@@ -64,7 +64,7 @@ async function answerRequest(input, agent) {
   const text = event === "Stop", question = event === "PreToolUse" && questionTool.test(tool), plan = planTool.test(tool);
   if (text ? input.stop_hook_active || !last?.trim?.().endsWith("?") : !question && event !== "PermissionRequest") return null;
   if (agent === "codex" && (plan || (text && input.permission_mode === "plan")) || event === "PermissionRequest" && questionTool.test(tool)) return null;
-  const { loadConfig, popupBlocked, projectFor, sessionTitle } = await import("./core.mjs");
+  const { loadConfig, popupBlocked, projectFor, quietEnd, sessionTitle } = await import("./core.mjs");
   const { cleanCard, popupApproved, showCard } = await import("./popup.mjs");
   const c = loadConfig();
   if (!c.popup.enabled || popupBlocked(c)) return null;
@@ -73,12 +73,18 @@ async function answerRequest(input, agent) {
   const row = { transcript, card: true, callId: input.tool_use_id ?? input.call_id ?? null };
   try { row.offset = transcript && statSync(transcript, { throwIfNoEntry: false })?.size; } catch {}
   const empty = Buffer.alloc(0);
-  const waiting = () => { writeSync(1, empty); return row.offset == null || !advanced(row); };
+  let quietCheck = 0, quiet = false;
+  const waiting = () => {
+    writeSync(1, empty);
+    const now = Date.now();
+    if (now >= quietCheck) { quiet = Boolean(quietEnd(now)); quietCheck = now + 500; }
+    return !quiet && (row.offset == null || !advanced(row));
+  };
   const paragraph = text ? last.trim().split(/\n\s*\n/).at(-1) : "";
   const plain = args != null && Object.getPrototypeOf(args) === Object.prototype;
   const display = text ? { ask: "Reply to the agent?", detail: visible(paragraph) } : describeTool(tool, args, plain, cleanCard);
   const { detail } = display;
-  const complete = detail.length <= 20_000;
+  const complete = detail.length <= 16_384;
   const accept = !text && !question && /^[\w.-]{1,170}$/.test(tool) && plain
     && complete && (!plan || planMatches(args)) && popupApproved(c);
   const questions = question ? args?.questions ?? [args] : [null];
@@ -103,8 +109,8 @@ async function answerRequest(input, agent) {
     if (seconds < 1) return null;
     const ask = question ? cleanCard(label, 2000) : display.ask;
     const a = await showCard({ id: randomUUID(), app, kind, project: cleanCard(project, 160), title: cleanCard(title, 160),
-      cwd: cleanCard(cwd, 1024), ask, detail: text || complete ? detail.slice(0, 20_000).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
-      options, multi, seconds, theme: c.theme, accept: Boolean(accept), ...(plan && { decline: true }) }, waiting, deadline);
+      cwd: cleanCard(cwd, 1024), ask, detail: text || complete ? detail.slice(0, 16_384).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
+      options, multi, seconds, theme: c.theme, accept: Boolean(accept), ...(complete ? {} : { detailComplete: false }), ...(plan && { decline: true }) }, waiting, deadline);
     if (!a || Date.now() >= deadline) return null;
     decision = a.decision;
     if (decision === "choose") {

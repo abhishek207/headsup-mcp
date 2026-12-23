@@ -246,7 +246,7 @@ let stopCurrent = null;
 const stopState = (dir = playDir()) => dir ? readJson(stopFile(dir), null) : null;
 const stopId = (marker) => typeof marker?.id === "string" && /^[a-f0-9-]{36}$/.test(marker.id)
   ? marker.id : Number.isFinite(marker?.t) ? String(marker.t) : "initial";
-const quietEnd = (now = Date.now(), stop = stopState()) => Date.parse(stop?.quietUntil) > now ? stop.quietUntil : null;
+export const quietEnd = (now = Date.now(), stop = stopState()) => Date.parse(stop?.quietUntil) > now ? stop.quietUntil : null;
 const quietMessage = (until) => `Quiet until ${new Date(until).toLocaleString()}. Run headsup unmute to resume.`;
 export function resumePlayback() {
   const dir = playDir();
