@@ -109,8 +109,18 @@ function voiceIds(c) {
   const builtIn = builtinVoices();
   return [...builtIn, ...cleanCustomVoices(c.custom_voices, builtIn).map((v) => v.id)];
 }
+function shortcut(value) {
+  if (typeof value !== "string" || value.length > 32) return null;
+  const text = value.trim().toLowerCase();
+  if (["auto", "off"].includes(text)) return text;
+  const parts = text.split("+"), key = parts.pop();
+  return parts.length && new Set(parts).size === parts.length && /^[a-z0-9.]$/.test(key)
+    && parts.every((part) => ["cmd", "ctrl", "alt", "shift"].includes(part)) ? text : null;
+}
+
 const descriptions = {
   bool: "true or false",
+  shortcut: "auto, off, or modifiers plus a letter, digit or period, like ctrl+alt+s",
   time: "Time in HH:MM (24 hour)",
   date: "ISO 8601 date and time with a zone (YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS±HH:MM), or null",
 
@@ -151,6 +161,7 @@ const rows = [
   ["hooks.long_turn_seconds", 120, [30, 7200], "Seconds before a turn counts as long."],
   ["remind.enabled", true, "bool", "Repeat an unanswered question once."],
   ["remind.after_minutes", 5, [1, 60], "Minutes before the repeat."],
+  ["stop.shortcut", "auto", "shortcut", "Keyboard shortcut to stop alerts."],
   ["popup.enabled", false, "bool", "Show a Mac card when an agent needs an answer."],
   ["popup.seconds", 20, [5, 120], "Seconds to wait for a popup answer."],
   ["tray.enabled", false, "bool", "Show the Heads-up menu bar icon."],
@@ -203,6 +214,7 @@ DEFAULTS.wording ??= {};
 function adjust(row, value, voices) {
   const [name, fallback, allowed] = row;
   if (allowed === "bool") return fallback ? value !== false : value === true;
+  if (allowed === "shortcut") return value === undefined ? fallback : shortcut(value) ?? "off";
   if (allowed === "time") return time(value) ? value : fallback;
   if (allowed === "date") return value && date(value) ? new Date(Date.parse(str(value))).toISOString() : null;
   if (allowed === "voice") return voices.includes(value) ? value : voices.includes(fallback) ? fallback : voices[0];
@@ -441,6 +453,7 @@ const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function valid(row, value, voices) {
   const [, , allowed] = row;
   if (allowed === "bool") return typeof value === "boolean";
+  if (allowed === "shortcut") return shortcut(value) !== null;
   if (allowed === "time") return time(value);
   if (allowed === "date") return value === null || isoDate(value);
   if (allowed === "voice") return voices.includes(value);

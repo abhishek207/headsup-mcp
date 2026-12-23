@@ -328,3 +328,15 @@ test("config follows a working symlink and refuses a dangling one", (t) => {
     }
   } finally { rmSync(CONFIG_PATH); write({}); }
 });
+
+test("Stop shortcuts use the same validator in the CLI and settings", async () => {
+  write({});
+  const { patchConfig } = await import("../config.mjs");
+  assert.equal(loadConfig().stop.shortcut, "auto");
+  assert.equal(json("set", "stop.shortcut", "Ctrl+Alt+S").code, 0);
+  assert.equal(disk().stop.shortcut, "ctrl+alt+s");
+  assert.equal(json("get", "stop.shortcut").value, "ctrl+alt+s");
+  assert.equal(json("set", "stop.shortcut", "ctrl+ctrl+s").code, 1);
+  assert.throws(() => patchConfig(loadConfig(), { stop: { shortcut: "bad" } }), /stop\.shortcut/);
+  assert.equal(normalize({ stop: { shortcut: false } }).stop.shortcut, "off");
+});

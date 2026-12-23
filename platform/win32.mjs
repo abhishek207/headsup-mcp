@@ -9,8 +9,8 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { HELPER } from "../paths.mjs";
-import { MAC, clamp } from "./common.mjs";
+import { HELPER, ROOT } from "../paths.mjs";
+import { MAC, clamp, startKeys } from "./common.mjs";
 
 const run = promisify(execFile);
 const helper = (args, timeout = 5000, signal) => run(HELPER, args, { windowsHide: true, timeout, signal });
@@ -61,6 +61,7 @@ export async function play(file, signal) {
 }
 
 // No one-process player for streamed lines yet: they play as files (see core.mjs).
+export const stopKeys = (shortcut, playing) => startKeys(HELPER, ROOT, playing, ["--shortcut", shortcut]);
 export const playStream = () => null;
 
 export function openUrl(url) {

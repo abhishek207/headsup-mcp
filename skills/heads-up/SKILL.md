@@ -26,4 +26,6 @@ Keep code, paths, links, IDs, personal names and secrets out of the spoken field
 
 If the tool says the alert was skipped or used its built-in line, carry on without retrying.
 
+To stop alerts, use `headsup stop`. To change the stop shortcut at the user's request, use `headsup config set stop.shortcut <auto|off|combination>`.
+
 For settings requests, follow [SETTINGS.md](SETTINGS.md).

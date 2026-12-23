@@ -277,6 +277,11 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       listening = true;
       process.on("SIGUSR2", () => stopCurrent?.("you pressed Stop"));
     }
+    let keyStart, endKeys;
+    const startKeys = () => {
+      if (!keyStart && !why && c.stop.shortcut !== "off" && platform.stopKeys)
+        keyStart = setImmediate(() => { if (!why) endKeys = platform.stopKeys(c.stop.shortcut, PLAY_LOCK); });
+    };
     const unwatch = force ? () => {} : watchCalls(c, stop);
     // Stop pressed in another process: SIGUSR2 is instant; this catches it on Windows, too.
     const stopPoll = setInterval(() => stoppedSince(since) && stop("you pressed Stop"), 300);
@@ -306,7 +311,9 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
         const target = tuning === "off" ? file : await tunedFile(file, tuning, { ...opts, signal: child.signal });
         for (const f of new Set([target, file])) {
           if (why || !f) return;
-          if (await platform.play(f, child.signal).then(() => true, () => false)) return;
+          const playing = platform.play(f, child.signal);
+          startKeys();
+          if (await playing.then(() => true, () => false)) return;
         }
       };
       // Stop must not wait for the next sentence of a long line to be made.
@@ -335,6 +342,7 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
             if (out && !out.failed && pcm.every(Boolean)) {
               const all = Buffer.concat(pcm);
               out.write(all);
+              startKeys();
               began ||= Date.now();
               written += pcmSeconds(all);
               continue;
@@ -369,6 +377,8 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       if (why) it.return?.().catch(() => {});
       return why;
     } finally {
+      clearImmediate(keyStart);
+      endKeys?.();
       unwatch();
       clearInterval(stopPoll);
       stopCurrent = null;

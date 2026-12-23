@@ -23,6 +23,7 @@ export const {
   extraPath,
   play,
   playStream,
+  stopKeys,
   audioReady,
   screenLocked,
   getVolume,

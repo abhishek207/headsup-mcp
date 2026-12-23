@@ -7,8 +7,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { HELPER } from "../paths.mjs";
-import { MAC, clamp, readJson } from "./common.mjs";
+import { DATA, HELPER, ROOT } from "../paths.mjs";
+import { MAC, clamp, readJson, startKeys } from "./common.mjs";
 
 const run = promisify(execFile);
 
@@ -32,6 +32,7 @@ export const extraPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebr
 
 // signal: an AbortSignal that stops the clip mid-sentence (Stop, or a call starting).
 export const play = (file, signal) => run("afplay", [file], { signal });
+export const stopKeys = (_, playing) => startKeys(join(DATA, "bin", "headsup-tray"), ROOT, playing);
 export const openUrl = (url) => execFileSync("open", [url]);
 
 // One player for a whole streamed line: ffmpeg playing raw samples (16-bit mono, 44.1 kHz)
