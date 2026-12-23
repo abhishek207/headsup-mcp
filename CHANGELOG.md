@@ -7,14 +7,16 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 - On Mac, use a popup to answer a waiting Claude Code or Codex session. Installing Heads-up leaves popups and the menu bar icon off.
 - Heads-up can repeat an unanswered alert once. Existing reminder settings carry over.
 - After upgrading, Codex asks you to trust the changed Heads-up hooks again.
-- Stop clears speaking and waiting alerts across your Heads-up sessions, including sessions with separate settings. Press it twice within 10 seconds or use `headsup stop --quiet` to stay quiet for 10 minutes by default.
-- Stop also ends a 1.8 alert that uses the same settings folder. Saving settings from 1.8 resets settings that version doesn't know.
-- Use `headsup config` to inspect, edit and check settings. Broken files fall back to the last good settings. The settings page preserves changes made through the command and saves your theme.
-- Heads-up tracks sessions waiting for a permission decision or an answer until the session moves on.
-- Use Report a problem on the settings page to preview a diagnostic report before sharing it on GitHub.
-- On Windows, close local voice downloads before clearing their temporary files.
 
-- Settings recover safely from unreadable files, and pending requests follow new transcript entries.
+## 1.9.0 (2026-12-23)
+
+- Stop ends the alert that is playing and every alert waiting behind it, across all your sessions. Press it twice within 10 seconds, or use `headsup stop --quiet`, to stay quiet for 10 minutes. `stop.quiet_minutes` changes that time.
+- One settings file with one name per setting. Use `headsup config` to list, read, change and check settings, or ask your agent to do it. A broken file falls back to the last good settings, and the settings page keeps changes made elsewhere.
+- Report a problem on the settings page shows the exact text of a report before anything opens on GitHub.
+- Heads-up records which sessions wait for a permission decision or an answer, until the session moves on.
+- The recent list no longer loses alerts when several agents speak at the same moment.
+- Fixed: on Windows, replacing the free local voice could fail while its files were still open.
+- If an older Heads-up is still running, restart that app after you update: Stop from 1.9 ends a 1.8 alert in the same settings folder, but a 1.8 session that saves settings resets the ones it doesn't know.
 
 ## 1.8.0 (2026-12-23)
 
