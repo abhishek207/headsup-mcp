@@ -102,7 +102,7 @@ Check the manifests with `npm run validate`.
 
 Run `headsup install` after upgrading to build the helper. Open **Popup and menu bar** in settings to turn on cards or the Mac menu bar icon. Use `headsup tray on`, `headsup tray off`, or `headsup tray status` from the terminal.
 
-Cards work with voice alerts turned off. Accept needs separate confirmation in your Mac’s key store and applies to one request with the full input visible. The popup guards against accidents and websites. A program already running as you on this computer could get round it. In Codex, the terminal prompt appears after an unanswered card closes or its time runs out. Set `popup.seconds` to choose how long it waits.
+Cards work with voice alerts turned off. Accept needs separate confirmation in your Mac’s key store and applies to one request with the full input visible. The popup guards against accidents and websites. A program already running as you on this computer could get round it. As in a terminal, look-alike letters, or an accent typed as one character or two, can look the same on a card. In Codex, the terminal prompt appears after an unanswered card closes or its time runs out. Set `popup.seconds` to choose how long it waits.
 
 Use **Stop** on the card, in the menu bar, or on the settings page, or run `headsup stop`. Stop ends the current alert and clears the queue. Press again within 10 seconds for a quiet break. On Mac, use Command+Option+. while an alert plays or any time the menu bar icon is on. On Windows, use Ctrl+Alt+. during an alert. The shortcut stays available for 10 seconds after the last alert. Change it or turn it off in settings. On Windows, changes apply after that window.
 

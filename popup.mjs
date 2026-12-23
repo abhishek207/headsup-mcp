@@ -39,8 +39,12 @@ export function revokePopup() {
   if (mac() && process.env.HEADS_UP_NO_KEYCHAIN !== "1") secretDelete(service());
 }
 
-export const visible = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}⟦]/gu,
-  (c) => c === "\n" || c === " " ? c : `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
+const mark = (c) => `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⟧`;
+// Marks whatever draws nothing, and spaces that end a line (a line's two indent spaces are ours).
+export const visible = (text) => text
+  .replace(/[\p{C}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{16FE4}\u{13441}\u{13442}\u{1D159}⟦]/gu,
+    (c) => c === "\n" || c === " " ? c : mark(c))
+  .replace(/(?<!^ ?) +$/gm, (spaces) => mark(" ").repeat(spaces.length));
 
 // Friendly headlines are only for the agents' own tools, by exact name. The first key shows without a label.
 const shell = ["Run this command?", ["command", "cmd"]];
@@ -61,7 +65,7 @@ const field = (key, value) => {
 };
 const head = (value) => {
   const shown = show(value);
-  return shown.startsWith("\n") ? shown.slice(1) : /^[\w.-]+:( |$)/.test(shown) ? JSON.stringify(value) : shown;
+  return shown.startsWith("\n") ? shown.slice(1) : /^(?:"(?:\\.|[^"\\])*"|[\w.-]+):( |$)/.test(shown) ? JSON.stringify(value) : shown;
 };
 export function describeTool(tool, args, plain) {
   const name = cleanCard(tool, 170) || "this tool";

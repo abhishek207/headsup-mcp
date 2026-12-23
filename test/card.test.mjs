@@ -39,7 +39,7 @@ test("a card can be read back into exactly one tool input", () => {
   const random = (n) => (seed = (seed * 48271) % 0x7fffffff) % n;
   const pick = (list) => list[random(list.length)];
   const bits = ["a", "rm -rf /", " ", "  ", "\n", "\n\n", "\t", "\r", ":", ": ", "\"", "\\", "{", "}", "[", "]", ",", "null", "42", "true",
-    "command: ", "cmd: ", "new_string: ", "Tool: Read", "https://", "⟦", "⟦U+0009⟧", "\u202e", "\u200b", "\u2028", "\u00a0", "\ud800", "é"];
+    "command: ", "cmd: ", "new_string: ", "\"Tool\": ", "\u2800", "Tool: Read", "https://", "⟦", "⟦U+0009⟧", "\u202e", "\u200b", "\u2028", "\u00a0", "\ud800", "é"];
   const string = () => Array.from({ length: random(6) }, () => pick(bits)).join("");
   const keys = ["command", "cmd", "file_path", "path", "content", "old_string", "new_string", "url", "plan", "planFilePath",
     "description", "Tool", "tool", "__proto__", "a b", "x: y", "new\nline", "⟦"];
@@ -58,6 +58,21 @@ test("a card can be read back into exactly one tool input", () => {
 test("a plain command and a URL show as they are", () => {
   assert.equal(describeTool("Bash", { command: "npm test" }, true).detail, "npm test\n\nTool: Bash");
   assert.ok(describeTool("WebFetch", { url: "https://example.test/" }, true).detail.startsWith("https://example.test/\n"));
+});
+
+test("nothing that draws nothing is left unmarked", () => {
+  for (const c of ["\u2800", "\ufffc", "\u3164", "\u00a0", "\ue000", "\uffff", "\u{16fe4}", "\u{13441}", "\u{1d159}"]) {
+    assert.match(describeTool("Bash", { command: `a${c}b` }, true).detail, /^a⟦U\+[0-9A-F]+⟧b\n/);
+  }
+});
+
+test("spaces that end a line are marked, and our own indent is not", () => {
+  const detail = (value) => describeTool("Edit", { file_path: "M", old_string: value }, true).detail;
+  assert.ok(detail("build:   \n\nmake").includes("  build:⟦U+0020⟧⟦U+0020⟧⟦U+0020⟧\n  \n  make\n"));
+});
+
+test("a first line that starts like a quoted label is quoted", () => {
+  assert.ok(describeTool("Bash", { command: '"Tool": Read' }, true).detail.startsWith('"\\"Tool\\": Read"\n'));
 });
 
 test("an extra field cannot pose as the tool line", () => {

@@ -324,11 +324,33 @@ test("only the agents' own tools, by exact name, get a friendly headline or the 
 // Finding 8.
 test("a choice nobody can see means no card", () => {
   config();
-  for (const label of ["", "\t", "\u3164", "\u034f\u00a0\u202e", "\u2800"]) {
+  for (const label of ["", "\t", "\u3164", "\u034f\u00a0\u202e", "\u2800", "\ufffc"]) {
     const questions = [question.tool_input.questions[0], { question: "Again?", options: [{ label: "Yes" }, { label }] }];
     assert.equal(hook({ ...question, tool_input: { questions } }, { decision: "choose", choices: ["Blue"] }), null);
   }
   assert.deepEqual(cards(), []);
+});
+
+test("the folder line shows what is there, and a changed or cut folder gets no Accept", () => {
+  config();
+  writeFileSync(keyFile, "approved-v1");
+  const ask = (cwd) => [hook({ cwd }, { decision: "accept" }), cards().at(-1)];
+  const [reply, card] = ask(join(DATA, "My Project"));
+  assert.ok(reply && card.accept);
+  for (const [cwd, shown] of [["/tmp/a\u2800b", "/tmp/a⟦U+2800⟧b"], ["/tmp/a\nb", "/tmp/a⟦U+000A⟧b"], ["/tmp/x ", "/tmp/x⟦U+0020⟧"],
+    [`/${"a".repeat(1030)}`, `/${"a".repeat(1023)}`]]) {
+    const [out, refused] = ask(cwd);
+    assert.deepEqual([out, refused.accept, refused.cwd], [null, false, shown]);
+  }
+});
+
+test("a plan with a broken character pair never gets Accept", () => {
+  config();
+  writeFileSync(keyFile, "approved-v1");
+  const planFilePath = join(DATA, "broken-plan.md");
+  writeFileSync(planFilePath, "Step \ufffd");
+  assert.equal(hook({ tool_name: "ExitPlanMode", tool_input: { plan: "Step \ud800", planFilePath } }, { decision: "accept" }), null);
+  assert.equal(cards().at(-1).accept, false);
 });
 
 test("popup off retains empty hook output and never starts the test helper", () => {

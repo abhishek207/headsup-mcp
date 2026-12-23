@@ -535,12 +535,32 @@ class NoHyphenLayoutDelegate: NSObject, NSLayoutManagerDelegate {
     }
 }
 
+func linesBelow(_ lm: NSLayoutManager, _ tc: NSTextContainer, _ bottom: CGFloat) -> Int {
+    var below = 0
+    lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(for: tc)) { _, used, _, _, _ in if used.maxY > bottom + 1 { below += 1 } }
+    return below
+}
+
+final class EndScrollView: NSScrollView {
+    var box: CGFloat = 0; var onScroll: ((Int) -> Void)?
+    override func reflectScrolledClipView(_ clip: NSClipView) {
+        super.reflectScrolledClipView(clip)
+        // Only the box at its real size says anything about what has been on screen.
+        guard window != nil, abs(clip.bounds.height - box) <= 1, clip.bounds.width > kCardW - 80,
+              let tv = documentView as? NSTextView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+        lm.ensureLayout(for: tc)
+        let below = linesBelow(lm, tc, clip.bounds.maxY)
+        DispatchQueue.main.async { self.onScroll?(below) }
+    }
+}
+
 struct DetailTextView: NSViewRepresentable {
-    let attributed: NSAttributedString; let overflows: Bool; let a11y: String
+    let attributed: NSAttributedString; let overflows: Bool; let a11y: String; let box: CGFloat; let onScroll: (Int) -> Void
     func makeNSView(context: Context) -> NSScrollView {
-        let sv = NSScrollView(); sv.drawsBackground = false; sv.borderType = .noBorder
+        let sv = EndScrollView(); sv.box = box; sv.onScroll = onScroll; sv.drawsBackground = false; sv.borderType = .noBorder
         sv.hasVerticalScroller = overflows; sv.autohidesScrollers = true; sv.scrollerStyle = .overlay
         let tv = NSTextView(); tv.drawsBackground = false; tv.isEditable = false; tv.isSelectable = true
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
         tv.textContainerInset = .zero; tv.textContainer?.lineFragmentPadding = 0; tv.textContainer?.widthTracksTextView = true
         tv.layoutManager?.delegate = NoHyphenLayoutDelegate.shared; tv.setAccessibilityLabel(a11y)
@@ -639,12 +659,14 @@ struct ActionPill: View {
 
 // MARK: - Mode 1: Popup Card (SwiftUI Content + AppKit Panel & Safety)
 
-struct DetailInfo { let nsAttributed: NSAttributedString; let contentHeight, scrollHeight: CGFloat; let overflows, shownWhole: Bool }
+struct DetailInfo { let nsAttributed: NSAttributedString; let contentHeight, scrollHeight: CGFloat; let overflows, shownWhole, leftToRight: Bool }
+
+func cardScreen() -> NSScreen? { NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens.first }
 
 class CardController: NSObject, ObservableObject {
     let payload: CardPayload; let pal: Palette; let cli: CLIRunner; let offscreen: Bool
     let detailInfo: DetailInfo?; let effectiveAccept: Bool
-    @Published var replyOpen: Bool; @Published var replyText = ""; @Published var picked: Set<Int> = []; @Published var voiceStopped = false
+    @Published var moreLines = 0; @Published var endSeen = true; @Published var replyOpen: Bool; @Published var replyText = ""; @Published var picked: Set<Int> = []; @Published var voiceStopped = false
 
     var panel: FloatingPanel?; var hosting: NSHostingView<CardContentView>?; var editorView: NSTextView?
     var shownAt: TimeInterval = 0; var lockFd: Int32 = -1; var answered = false
@@ -660,6 +682,19 @@ class CardController: NSObject, ObservableObject {
             : payload.kind == "plan" ? (payload.decline == true ? ["accept", "decline", "change"] : ["accept", "change"]) : []
         return raw.filter { $0 != "accept" || effectiveAccept }
     }
+    var acceptOn: Bool { effectiveAccept && endSeen }
+    var offHint: String? {
+        if acceptOffLineShown {
+            return payload.isConfirm ? "Cannot confirm: full details could not be displayed."
+                : (payload.detailComplete == false || detailInfo?.shownWhole == false) ? "Accept is hidden because the full details cannot be shown here."
+                : "Accept is off. Turn it on in Settings."
+        }
+        return !replyOpen && effectiveAccept && !endSeen ? "Scroll to the end to accept" : nil
+    }
+    func scrolled(_ below: Int) {
+        moreLines = below
+        if below == 0 && !endSeen { endSeen = true; DispatchQueue.main.async { self.resizePanel() } }
+    }
     var buttonTitles: [String] {
         if replyOpen && !payload.isConfirm { return payload.kind == "text" ? ["Send"] : ["Send", "Back"] }
         if payload.kind == "question" { return payload.multi == true ? ["Send"] : [] }
@@ -671,19 +706,28 @@ class CardController: NSObject, ObservableObject {
         self.replyOpen = payload.kind == "text" || (!payload.isConfirm && openChange)
         self.duration = min(kMaxLife, max(0.05, payload.seconds ?? 60))
         if let raw = payload.detail, !trim(raw).isEmpty {
-            let textW = kCardW - 72, clipped = raw.count > kMaxDetailChars
+            let textW = kCardW - 75, clipped = raw.count > kMaxDetailChars
             let prose = payload.isConfirm || payload.kind == "text" || payload.kind == "plan"
             let shown = clipped ? String(raw.prefix(kMaxDetailChars)) + "\n… [too long to show in full]" : raw
             let nsAttr = NSMutableAttributedString(attributedString: safeAttributed(shown, pal: pal, font: prose ? pal.nsFont(13) : pal.nsMono(12), ink: payload.isConfirm ? pal.ink2 : pal.ink))
             let ps = NSMutableParagraphStyle(); ps.lineBreakMode = .byWordWrapping; ps.hyphenationFactor = 0; ps.lineSpacing = prose ? 2.5 : 1.5
             // A wrapped line must not start at the left edge, where the labels are.
             if payload.kind == "permission" || payload.kind == "plan" { ps.headIndent = 14 }
+            // A command reads left to right whatever letters it holds.
+            if payload.kind == "permission" {
+                ps.baseWritingDirection = .leftToRight
+                nsAttr.addAttribute(.writingDirection, value: [NSWritingDirection.leftToRight.rawValue | NSWritingDirectionFormatType.override.rawValue], range: NSRange(location: 0, length: nsAttr.length))
+            }
             nsAttr.addAttribute(.paragraphStyle, value: ps, range: NSRange(location: 0, length: nsAttr.length))
             let ts = NSTextStorage(attributedString: nsAttr), lm = NSLayoutManager(), tc = NSTextContainer(size: NSSize(width: textW, height: kMaxDetailLayoutH + 500))
             tc.lineFragmentPadding = 0; lm.delegate = NoHyphenLayoutDelegate.shared; lm.addTextContainer(tc); ts.addLayoutManager(lm); lm.ensureLayout(for: tc)
             let rawH = ceil(lm.usedRect(for: tc).height) + 4
-            let whole = !clipped && rawH <= kMaxDetailLayoutH, ch = min(rawH, kMaxDetailLayoutH), maxH: CGFloat = 152 * pal.scale
-            self.detailInfo = DetailInfo(nsAttributed: nsAttr, contentHeight: ch, scrollHeight: min(max(ceil(22 * pal.scale), ch), maxH), overflows: ch > maxH || !whole, shownWhole: whole)
+            let whole = !clipped && rawH <= kMaxDetailLayoutH, ch = min(rawH, kMaxDetailLayoutH), maxH = min(320 * pal.scale, (cardScreen()?.visibleFrame.height ?? 800) * 0.4)
+            let box = min(max(ceil(22 * pal.scale), ch), maxH)
+            var levels = [UInt8](repeating: 0, count: lm.numberOfGlyphs)
+            _ = lm.getGlyphs(in: NSRange(location: 0, length: levels.count), glyphs: nil, properties: nil, characterIndexes: nil, bidiLevels: &levels)
+            self.detailInfo = DetailInfo(nsAttributed: nsAttr, contentHeight: ch, scrollHeight: box, overflows: ch > maxH || !whole, shownWhole: whole, leftToRight: levels.allSatisfy { $0 % 2 == 0 })
+            let below = linesBelow(lm, tc, box); _moreLines = Published(initialValue: below); _endSeen = Published(initialValue: below == 0)
             self.effectiveAccept = payload.acceptRequested && whole
         } else { self.detailInfo = nil; self.effectiveAccept = payload.acceptRequested }
         super.init()
@@ -703,7 +747,7 @@ class CardController: NSObject, ObservableObject {
     }
     func finishQuietly() { guard !answered else { return }; answered = true; teardown(); exit(0) }
     func finishDecision(_ d: String, text: String? = nil, choices: [String]? = nil) {
-        if d == "accept", !effectiveAccept { return }
+        if d == "accept", !acceptOn { return }
         guard !answered else { return }; answered = true; teardown(); emitResponse(id: payload.cleanId, decision: d, text: text, choices: choices); exit(0)
     }
 
@@ -733,8 +777,7 @@ class CardController: NSObject, ObservableObject {
         deadlineTimer = scheduleTimer(after: duration) { [weak self] in self?.finishQuietly() }
         let hv = makeHostView()
         if showWindow {
-            let mouse = NSEvent.mouseLocation
-            let scr = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens.first
+            let scr = cardScreen()
             let vis = scr?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
             let oy = max(vis.minY + 12, vis.maxY - 12 - CGFloat(max(0, payload.slot ?? 0)) * (hv.frame.height + 12) - hv.frame.height)
             shownAt = ProcessInfo.processInfo.systemUptime
@@ -747,11 +790,21 @@ class CardController: NSObject, ObservableObject {
             }
         }
         if inspectUI {
-            let meta: [String: Any] = [
+            var meta: [String: Any] = [
+                "moreLines": moreLines, "acceptOn": acceptOn, "hint": offHint ?? "", "leftToRight": detailInfo?.leftToRight ?? true,
                 "kind": payload.kind, "acceptShown": effectiveAccept, "detailWhole": detailInfo?.shownWhole ?? true,
                 "acceptOffLine": acceptOffLineShown, "buttons": buttonTitles, "stopControl": !payload.isConfirm,
                 "readyMs": Int(round((ProcessInfo.processInfo.systemUptime - kStartUptime) * 1000))
             ]
+            if !showWindow && CommandLine.arguments.contains("--scroll-end") {
+                // For the offscreen test: scroll the real text box to its end, as a person would.
+                func find(_ v: NSView) -> EndScrollView? { (v as? EndScrollView) ?? v.subviews.lazy.compactMap(find).first }
+                let window = NSWindow(contentRect: hv.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                window.contentView = hv; hv.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+                if let text = find(hv)?.documentView { text.scroll(NSPoint(x: 0, y: text.frame.height)) }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+                meta["onAtEnd"] = acceptOn
+            }
             if let d = try? JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys]), let s = String(data: d, encoding: .utf8) { fputs(s + "\n", stderr); fflush(stderr) }
         }
     }
@@ -771,10 +824,7 @@ struct CardContentView: View {
                 if p.kind == "question", let opts = p.options { optionsSection(opts) }
                 if ctrl.replyOpen { replyBox }
                 actionsSection
-                if ctrl.acceptOffLineShown {
-                    let msg = p.isConfirm ? "Cannot confirm: full details could not be displayed."
-                        : (p.detailComplete == false || ctrl.detailInfo?.shownWhole == false) ? "Accept is hidden because the full details cannot be shown here."
-                        : "Accept is off. Turn it on in Settings."
+                if let msg = ctrl.offHint {
                     Text(msg).font(pal.uiFont(12)).foregroundColor(pal.ink3.su).fixedSize(horizontal: false, vertical: true)
                 }
             }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 18)
@@ -839,7 +889,7 @@ struct CardContentView: View {
         let cwd = p.isConfirm ? "" : trim(p.cwd), hasFoot = info.overflows || !cwd.isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
-                DetailTextView(attributed: info.nsAttributed, overflows: info.overflows, a11y: p.isConfirm ? "Confirmation details" : "Command details")
+                DetailTextView(attributed: info.nsAttributed, overflows: info.overflows, a11y: p.isConfirm ? "Confirmation details" : "Command details", box: info.scrollHeight) { [weak ctrl] in ctrl?.scrolled($0) }
                     .frame(height: info.scrollHeight)
                 if info.overflows {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(pal.ink3.withAlphaComponent(0.38).su)
@@ -849,8 +899,9 @@ struct CardContentView: View {
             if hasFoot {
                 Rectangle().fill(pal.divider.su).frame(height: 1)
                 HStack(spacing: 8) {
-                    if info.overflows { Text(info.shownWhole ? "More below · scroll" : "Too long to show whole").font(pal.uiFont(11, .medium)).foregroundColor(pal.amber.su).lineLimit(1) }
-                    if !cwd.isEmpty { if info.overflows { Spacer(minLength: 4) }; Text(cwd).font(pal.uiMono(10.5)).foregroundColor(pal.ink3.su).lineLimit(1).truncationMode(.tail) }
+                    if info.overflows { Text(!info.shownWhole ? "Too long to show whole" : ctrl.moreLines == 0 ? "End" : "\(ctrl.moreLines) more line\(ctrl.moreLines == 1 ? "" : "s")").font(pal.uiFont(11, .medium)).foregroundColor(pal.amber.su).lineLimit(1).fixedSize() }
+                    // The folder wraps and is never cut.
+                    if !cwd.isEmpty { if info.overflows { Spacer(minLength: 4) }; Text(verbatim: "\u{200E}\u{202D}\(cwd)\u{202C}").font(pal.uiMono(10.5)).foregroundColor(pal.ink3.su).fixedSize(horizontal: false, vertical: true) }
                 }
             }
         }.padding(.horizontal, 13).padding(.top, 12).padding(.bottom, hasFoot ? 9 : 12).recessedWell(pal)
@@ -897,7 +948,7 @@ struct CardContentView: View {
         } else if !ctrl.actionDecisions.isEmpty {
             HStack(spacing: 8) {
                 ForEach(Array(ctrl.actionDecisions.enumerated()), id: \.offset) { _, dec in
-                    if dec == "accept" { ActionPill(title: p.isConfirm ? "Allow" : "Accept", kind: .primary, pal: pal) { ctrl.guardedDecision("accept") } }
+                    if dec == "accept" { ActionPill(title: p.isConfirm ? "Allow" : "Accept", kind: .primary, pal: pal) { ctrl.guardedDecision("accept") }.disabled(!ctrl.acceptOn).opacity(ctrl.acceptOn ? 1 : 0.4) }
                     else if dec == "decline" { ActionPill(title: p.isConfirm ? "Not now" : "Decline", kind: .quiet, pal: pal) { ctrl.guardedDecision("decline") } }
                     else if dec == "change" && !p.isConfirm { ActionPill(title: "Change", kind: .quiet, pal: pal) { ctrl.openReply() } }
                 }; Spacer(minLength: 0)

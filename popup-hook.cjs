@@ -5,7 +5,7 @@ const { isAbsolute, join } = require("node:path");
 const questionTool = /^(AskUserQuestion|request_user_input)([._].*)?$|[._]request_user_input([._].*)?$/i;
 
 function planMatches({ plan, planFilePath: file }) {
-  if (typeof plan !== "string" || !plan.trim() || typeof file !== "string" || !isAbsolute(file)) return false;
+  if (typeof plan !== "string" || !plan.trim() || /\p{Cs}/u.test(plan) || typeof file !== "string" || !isAbsolute(file)) return false;
   const shown = Buffer.from(plan);
   if (shown.length > 80_000) return false;
   let fd;
@@ -59,12 +59,13 @@ async function answerRequest(input, agent) {
   const display = text ? { ask: "Reply to the agent?", detail: visible(paragraph) } : describeTool(tool, args, plain);
   const { detail } = display;
   const complete = detail.length <= 16_384;
+  const folder = typeof cwd === "string" ? visible(cwd).replaceAll("\n", "⟦U+000A⟧").slice(0, 1024).replace(/\p{Cs}$/u, "") : "";
   const accept = !text && !question && /^[\w.-]{1,170}$/.test(tool) && plain
-    && complete && (!plan || planMatches(args)) && popupApproved(c);
+    && complete && folder === (cwd ?? "") && (!plan || planMatches(args)) && popupApproved(c);
   const questions = question ? args?.questions ?? [args] : [null];
   if (!Array.isArray(questions) || !questions.length || questions.length > 10
     || question && new Set(questions.map((q) => q?.question)).size !== questions.length) return null;
-  const invisible = (label) => !/[^\s\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(cleanCard(label, 240));
+  const invisible = (label) => !/[^ \p{M}]/u.test(visible(cleanCard(label, 240)).replace(/⟦U\+[0-9A-F]+⟧/g, ""));
   if (question && questions.some((q) => Array.isArray(q?.options) && q.options.some((o) => invisible(o?.label)))) return null;
   let deadline;
   const app = process.env.CLAUDE_CODE_ENTRYPOINT === "t3-code" ? "t3" : agent;
@@ -85,7 +86,7 @@ async function answerRequest(input, agent) {
     if (seconds < 1) return null;
     const ask = question ? cleanCard(label, 2000) : display.ask;
     const a = await showCard({ id: crypto.randomUUID(), app, kind, project: cleanCard(project, 160), title: cleanCard(title, 160),
-      cwd: cleanCard(cwd, 1024), ask, detail: text || complete ? detail.slice(0, 16_384).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
+      cwd: folder, ask, detail: text || complete ? detail.slice(0, 16_384).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
       options, multi, seconds, theme: c.theme, accept: Boolean(accept), ...(complete ? {} : { detailComplete: false }), ...(plan && { decline: true }) }, waiting, deadline);
     if (!a || Date.now() >= deadline) return null;
     decision = a.decision;

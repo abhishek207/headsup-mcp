@@ -203,6 +203,22 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     assert.deepEqual(oversized.buttons, ["Decline", "Change"]);
   });
 
+  test("Accept waits for the end of long text, and a command reads left to right", async () => {
+    const inspect = async (id, kind, detail) => {
+      const r = await runCard(JSON.stringify({ v: 1, id, app: "claude-code", kind, ask: "Run?", detail, accept: true, seconds: 5 }) + "\n",
+        { args: ["--headless", "--inspect-ui", "--scroll-end"], closeStdin: false });
+      assert.equal(r.stdout, "");
+      return JSON.parse(r.stderr.trim().split("\n").pop());
+    };
+    const long = await inspect("long", "permission", Array.from({ length: 60 }, (_, i) => `step ${i}`).join("\n"));
+    assert.ok(long.moreLines > 20 && long.moreLines < 60, `moreLines ${long.moreLines}`);
+    assert.deepEqual([long.acceptOn, long.hint, long.onAtEnd], [false, "Scroll to the end to accept", true]);
+    const short = await inspect("short", "permission", "echo \u05d0\u05d1 123 && rm x");
+    assert.deepEqual([short.moreLines, short.acceptOn, short.hint, short.leftToRight], [0, true, "", true]);
+    // A reply is a sentence, so it keeps its own direction.
+    assert.equal((await inspect("reply", "text", "\u05d0\u05d1 123?")).leftToRight, false);
+  });
+
   test("tray exits cleanly when tray.enabled becomes false, stays under 25 MB, and allows only one instance", async () => {
     const dataDir = join(workDir, "tray-data");
     const runtimeDir = join(workDir, "tray-runtime");

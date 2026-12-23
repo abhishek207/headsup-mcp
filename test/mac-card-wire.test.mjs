@@ -16,11 +16,11 @@ test("real Swift card through the approval hook only approves Accept", { skip: p
   const config = (approval) => writeFileSync(join(DATA, "config.json"), JSON.stringify({
     popup: { enabled: true, seconds: 10 }, answer: { popup: approval }, calls: { mic: false, camera: false, focus: false },
   }));
-  function run(action) {
+  function run(action, command = "printf sample") {
     rmSync(log, { force: true });
     const input = {
       hook_event_name: "PermissionRequest", session_id: "native-card", tool_name: "Bash",
-      tool_input: { command: "printf sample", description: "Print an example" }, cwd: DATA,
+      tool_input: { command, description: "Print an example" }, cwd: DATA,
     };
     const result = spawnSync(process.execPath, ["--require", local("./fixtures/popup-preload.cjs"), local("../popup-hook.cjs"), "claude-code"], {
       input: JSON.stringify(input), encoding: "utf8", timeout: 14_000,
@@ -38,6 +38,8 @@ test("real Swift card through the approval hook only approves Accept", { skip: p
   deepEqual(run("change"), { behavior: "deny", message: "The user answered: Use the sample file." });
   equal(run("close"), null);
   equal(run("kill"), null);
+  // The end of this one was never on screen.
+  equal(run("accept", "printf sample\n".repeat(60)), null);
   config(false);
   equal(run("accept"), null);
 });
