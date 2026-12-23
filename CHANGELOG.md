@@ -8,7 +8,7 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 - Heads-up can repeat an unanswered alert once. Existing reminder settings carry over.
 - After upgrading, Codex asks you to trust the changed Heads-up hooks again.
 - Running the installer again now moves an installed Codex plugin to the new version.
-- An app still open on an older Heads-up no longer points the `headsup` command back at it.
+- From this version on, an app left open through a later update no longer points the `headsup` command back at its older copy.
 
 ## 1.9.0 (2026-12-23)
 
