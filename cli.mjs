@@ -131,12 +131,12 @@ switch (cmd) {
   }
   case "test": {
     const id = arg && Object.hasOwn(STATUSES, arg) ? arg : "completed";
-    const r = alert(id, { force: true, source: "cli test" });
+    const r = alert(id, { force: true, source: "cli test", since: performance.timeOrigin });
     if (!r.ok) {
       console.error(r.error);
       process.exit(1);
     }
-    if (!r.played) { console.log(r.reason); break; }
+    if (!r.played) { console.log(r.reason); await r.done; break; }
     console.log(`Playing "${r.line}"`);
     await r.done;
     break;
@@ -147,8 +147,8 @@ switch (cmd) {
       console.error('Usage: headsup say "The build is green."');
       process.exit(1);
     }
-    const r = alert("completed", { force: true, source: "cli test", message: words, project: projectFor(process.cwd()), title: sessionTitle() });
-    if (!r.played) { console.log(r.reason ?? r.error); break; }
+    const r = alert("completed", { force: true, source: "cli test", since: performance.timeOrigin, message: words, project: projectFor(process.cwd()), title: sessionTitle() });
+    if (!r.played) { console.log(r.reason ?? r.error); await r.done; break; }
     const p = await r.prepared;
     console.log(p.stopped ? "Stopped before speaking." : p.live ? `Playing "${p.line}"` : `Playing "${p.line}" (yours wasn't spoken: ${p.note})`);
     await r.done;

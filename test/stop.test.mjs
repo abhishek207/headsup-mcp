@@ -56,7 +56,7 @@ test("one Stop drops six waiting alerts, including say and test, across settings
   const queue = Array.from({ length: 5 }, (_, i) => run(i % 2 ? ["say", "Ready to go."] : ["test", "review"]));
   const rendering = run(["say", "Still preparing this line."], { HEADS_UP_TEST_RENDER: "1" });
   await until(() => playbackState().waiting === 6 && existsSync(join(DATA, "rendering")));
-  assert.match(await run(["stop"]), /^Stopped the alert and cleared the queue\. Press Stop again/);
+  assert.match(await run(["stop"]), /^Stopped the alert\. Dropped 6 waiting or recording alerts\. Press Stop again/);
   const results = await Promise.all([active, rendering, ...queue]);
   assert.equal(results[1], "Stopped before speaking.");
   assert.equal(heard(other), 1);
@@ -68,9 +68,18 @@ test("one Stop drops six waiting alerts, including say and test, across settings
   assert.equal(heard(), 1, "an alert started after one Stop still plays");
 });
 
+test("Stop counts a recording even before any sound plays", async () => {
+  rmSync(join(RUNTIME, "stop.json"), { force: true });
+  const rendering = run(["say", "Still preparing this line."], { HEADS_UP_TEST_RENDER: "1" });
+  await until(() => playbackState().waiting === 1);
+  assert.match(await run(["stop"]), /^Dropped 1 waiting or recording alert\. Press Stop again/);
+  assert.equal(await rendering, "Stopped before speaking.");
+});
+
 test("two simultaneous Stops start quiet time even while idle, including for forced alerts", async () => {
   rmSync(join(RUNTIME, "stop.json"), { force: true });
   const responses = await Promise.all([run(["stop"]), run(["stop"])]);
+  assert.ok(responses.every((s) => s.startsWith("No alerts to stop.")));
   assert.equal(responses.filter((s) => s.includes("Press Stop again")).length, 1);
   assert.equal(responses.filter((s) => s.includes("Quiet until")).length, 1);
   assert.ok(Date.parse(playbackState().quietUntil) > Date.now() + 9 * 60_000);

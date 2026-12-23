@@ -158,6 +158,7 @@ test("settings API: Stop answers whether anything was playing, and cross-site St
   assert.deepEqual(JSON.parse((await http("GET", "/api/playing")).body), { playing: false, waiting: 0, quietUntil: null });
   const first = JSON.parse((await post("/api/stop", {})).body);
   assert.equal(first.stopped, false);
+  assert.equal(first.dropped, 0);
   assert.equal(first.quietUntil, null);
   assert.match(first.message, /Press Stop again/);
   assert.equal((await post("/api/stop", {}, { origin: "https://evil.example" })).status, 403);

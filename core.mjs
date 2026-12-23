@@ -58,13 +58,20 @@ export function loadHistory() {
   return Array.isArray(history) ? history : [];
 }
 
-function updateHistory(change) {
-  try { withFileLock(`${STATE}.lock`, () => writeJson(STATE, { history: change(loadHistory()) }), 150); }
-  catch { /* History storage is best effort. */ }
+function updateHistory(change, until = Date.now() + 30_000) {
+  try { withFileLock(`${STATE}.lock`, () => writeJson(STATE, { history: change(loadHistory()) }), 0); }
+  catch (e) {
+    if (e.code === "EBUSY" && Date.now() < until) return sleep(35).then(() => updateHistory(change, until));
+  }
 }
 
 function record(entry) {
-  updateHistory((history) => [{ t: new Date().toISOString(), ...entry }, ...history].slice(0, 100));
+  const row = { t: new Date().toISOString(), ...entry };
+  return updateHistory((history) => {
+    const index = history.findIndex((h) => !h?.t || h.t <= row.t);
+    history.splice(index < 0 ? history.length : index, 0, row);
+    return history.slice(0, 100);
+  });
 }
 
 function inQuietHours({ start, end }, now = new Date()) {
@@ -137,7 +144,7 @@ export function alertVolume({ vol, muted }, limits, requested) {
 }
 
 // Shared per account (Mac helper uses ~/.headsup-playback, independent of HEADS_UP_HOME).
-// playing.lock is JSON {pid, id?, before?}; stop.json is JSON {t: Unix ms, quietUntil: ISO string|null}.
+// playing.lock is JSON {pid, id?, before?, speaking?}; stop.json is JSON {t: Unix ms, quietUntil: ISO string|null}.
 // <Unix ms>-<pid>-<uuid>.pending are empty files for queued/rendering alerts; id names the active one.
 const accountHome = (() => { try { return userInfo().homedir; } catch { return ""; } })();
 const RUNTIME = process.env.HEADS_UP_RUNTIME || (accountHome && join(accountHome, ".headsup-playback"));
@@ -203,9 +210,11 @@ export async function withPlayLock(fn, { waitMs = 180_000, cancelled, id } = {})
     await sleep(200);
   }
   try {
-    return await fn((before) => writeFileSync(PLAY_LOCK, JSON.stringify({ ...owner, before })));
+    return await fn((before, speaking) => {
+      try { writeFileSync(PLAY_LOCK, JSON.stringify({ ...owner, before, speaking })); } catch {}
+    });
   } finally {
-    rmSync(PLAY_LOCK, { force: true });
+    try { rmSync(PLAY_LOCK, { force: true }); } catch {}
   }
 }
 
@@ -227,43 +236,47 @@ export function stopPlaying({ quiet = false, minutes } = {}) {
   if (typeof quiet !== "boolean" || (minutes !== undefined && (!quiet || !Number.isInteger(minutes) || minutes < 0 || minutes > 240)))
     throw new ConfigValueError("Stop with quiet needs a whole number from 0 to 240 minutes.");
   if (!runtimeReady()) throw new Error("The shared playback folder is unavailable or isn't private.");
-  const { quietUntil, duration, player } = withFileLock(`${STOP}.lock`, () => {
+  const { quietUntil, duration, player, dropped } = withFileLock(`${STOP}.lock`, () => {
     const t = stopTime(), last = stopState(), c = loadConfig();
     const duration = c.stop.quiet_minutes;
     const amount = quiet || (last?.t <= t && t - last.t <= 10_000) ? minutes ?? duration : 0;
     let quietUntil = quietEnd(t, last);
     if (amount > 0) quietUntil = new Date(Math.max(Date.parse(quietUntil) || 0, Date.parse(c.muted_until) || 0, t + amount * 60_000)).toISOString();
     const player = activePlayer();
+    const dropped = waitingCount(player, last?.t, t);
     writeJson(STOP, { t, quietUntil });
-    return { quietUntil, duration, player };
+    return { quietUntil, duration, player, dropped };
   });
-  const stopped = Boolean(player);
+  const stopped = Boolean(player?.speaking);
   if (player?.pid === process.pid) stopCurrent?.();
-  const action = stopped ? "Stopped the alert and cleared the queue." : "Cleared the alert queue.";
+  const cleared = dropped ? `Dropped ${dropped} waiting or recording ${dropped === 1 ? "alert" : "alerts"}.` : "";
+  const action = [stopped ? "Stopped the alert." : "", cleared].filter(Boolean).join(" ") || "No alerts to stop.";
   const next = duration ? `Press Stop again within 10 seconds to stay quiet for ${duration} ${duration === 1 ? "minute" : "minutes"}.` : "Quiet time after a second Stop is off.";
-  return { stopped, quietUntil, message: `${action} ${quietUntil ? quietMessage(quietUntil) : next}` };
+  return { stopped, dropped, quietUntil, message: `${action} ${quietUntil ? quietMessage(quietUntil) : next}` };
 }
 
 const activePlayer = () => {
   const held = runtimeReady() && readJson(PLAY_LOCK, null);
   return held?.pid > 0 && alive(held.pid) ? held : null;
 };
-export const isPlaying = () => Boolean(activePlayer());
+export const isPlaying = () => Boolean(activePlayer()?.speaking);
 
-const stoppedSince = (t) => (stopState()?.t ?? 0) >= t;
-
-export function playbackState() {
-  const player = activePlayer(), stop = stopState();
+function waitingCount(player, after = 0, before = Infinity) {
   let waiting = 0;
   try {
     for (const name of runtimeReady() ? readdirSync(RUNTIME) : []) {
-      if (!name.endsWith(".pending") || name === player?.id) continue;
+      if (!name.endsWith(".pending") || (player?.speaking && name === player.id)) continue;
       const [since, pid] = name.split("-").map(Number);
-      if (pid > 0 && alive(pid)) waiting += Number(since > (stop?.t ?? 0));
+      if (pid > 0 && alive(pid)) waiting += Number(since > after && since <= before);
       else rmSync(join(RUNTIME, name), { force: true });
     }
   } catch { /* The shared folder can disappear. */ }
-  return { playing: Boolean(player), waiting, quietUntil: quietEnd(Date.now(), stop) };
+  return waiting;
+}
+
+export function playbackState() {
+  const player = activePlayer(), stop = stopState();
+  return { playing: Boolean(player?.speaking), waiting: waitingCount(player, stop?.t), quietUntil: quietEnd(Date.now(), stop) };
 }
 
 // The mic or camera opening while an alert speaks (dictation, a call): stop at once.
@@ -291,19 +304,25 @@ function watchCalls(c, stop) {
 // when a long line is still being made. Resolves to null, or to why it was stopped.
 // tune ("headphones" | "speakers"): test-only tone override (only with force); volume caps
 // always follow the real output device.
-const play = (items, c, requested, { since, force = false, tune = null, id }) =>
+const play = (items, c, requested, { cancelled, force = false, tune = null, id }) =>
   withPlayLock(async (remember) => {
-    if (stoppedSince(since)) return "you pressed Stop";
+    if (cancelled()) return "you pressed Stop";
     let before = null;
     let child = null;
     let why = null;
     let wake = null;
+    let speaking = false;
+    const markSpeaking = () => {
+      if (speaking) return;
+      speaking = true;
+      remember(before, true);
+    };
     const stop = (reason) => {
       why ??= reason;
       child?.abort();
       wake?.();
     };
-    stopCurrent = () => { if (stoppedSince(since)) stop("you pressed Stop"); };
+    stopCurrent = () => { if (cancelled()) stop("you pressed Stop"); };
     const unwatch = force ? () => {} : watchCalls(c, stop);
     // The marker works even when the player started from another plugin copy or settings folder.
     const stopPoll = setInterval(stopCurrent, 300);
@@ -333,6 +352,7 @@ const play = (items, c, requested, { since, force = false, tune = null, id }) =>
         const target = tuning === "off" ? file : await tunedFile(file, tuning, { ...opts, signal: child.signal });
         for (const f of new Set([target, file])) {
           if (why || !f) return;
+          markSpeaking();
           if (await platform.play(f, child.signal).then(() => true, () => false)) return;
         }
       };
@@ -361,6 +381,7 @@ const play = (items, c, requested, { since, force = false, tune = null, id }) =>
             const pcm = batch.map((x) => (typeof x === "number" ? silence(x) : pcmOf(readFileSync(x))));
             if (out && !out.failed && pcm.every(Boolean)) {
               const all = Buffer.concat(pcm);
+              markSpeaking();
               out.write(all);
               began ||= Date.now();
               written += pcmSeconds(all);
@@ -408,7 +429,7 @@ const play = (items, c, requested, { since, force = false, tune = null, id }) =>
         if (!now || same || louder) await setVolume(before.vol, before.muted).catch(() => {});
       }
     }
-  }, { id, cancelled: () => stoppedSince(since) });
+  }, { id, cancelled });
 
 // What one alert plays: the chime, then the clip (or a long line's pieces as they're
 // made), repeated with 300 ms between.
@@ -697,10 +718,14 @@ export function alert(status, { repeat = 1, volume, force = false, preview = fal
   // Record before synthesis so Stop can see that notify_user already alerted.
   const id = reason ? undefined : randomUUID();
   const row = { status, source, app, voice: useVoice, ...(project && { project }), ...(thread && { thread }), ...meta, detail: level };
-  record({ ...row, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
-  if (reason) return { ok: true, played: false, reason };
   const ticket = `${since}-${process.pid}-${id}.pending`;
-  try { if (runtimeReady()) writeFileSync(join(RUNTIME, ticket), "", { flag: "wx", mode: 0o600 }); } catch {}
+  try { if (id && runtimeReady()) writeFileSync(join(RUNTIME, ticket), "", { flag: "wx", mode: 0o600 }); } catch {}
+  const logged = record({ ...row, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
+  if (reason) return { ok: true, played: false, reason, done: logged };
+  const cancelled = () => {
+    const marker = stopState();
+    return marker?.t >= since || (!preview && quietEnd(Date.now(), marker));
+  };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
   const times = clamp(repeat, 1, 3, 1);
   // Recording starts now, in parallel with any alert still playing; playback waits its turn.
@@ -714,33 +739,35 @@ export function alert(status, { repeat = 1, volume, force = false, preview = fal
   let poll;
   const stopped = new Promise((ok) => {
     poll = setInterval(() => {
-      if (stoppedSince(since)) { ok({ stopped: "you pressed Stop" }); render.abort(); }
+      if (cancelled()) { ok({ stopped: "you pressed Stop" }); render.abort(); }
     }, 300);
   });
+  let described, stoppedLog;
   const prepared = Promise.race([recording, stopped]).then((p) => {
     if (!p.stream) clearInterval(poll);
     if (p.stopped) return p;
-    updateHistory((history) => {
+    const describe = () => updateHistory((history) => {
       const entry = history.find((h) => h?.id === id);
       if (entry) { entry.message = p.line; delete entry.id; }
       return history;
     });
+    described = logged ? logged.then(describe) : describe();
     return p;
   });
   queue = queue
     .then(async () => {
       const p = await prepared;
       const bell = c.chime ? chime() : null;
-      const stopped = p.stopped ?? await play(sequence(p, times, bell), c, vol, { since, force, tune, id: ticket });
-      if (stopped) record({ status, source, app, voice: useVoice, ...(project && { project }), result: "stopped", reason: stopped });
+      const stopped = p.stopped ?? await play(sequence(p, times, bell), c, vol, { cancelled, force, tune, id: ticket });
+      if (stopped) stoppedLog = record({ status, source, app, voice: useVoice, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`))
     .finally(() => {
       clearInterval(poll);
-      if (stoppedSince(since)) render.abort();
+      if (cancelled()) render.abort();
       try { if (runtimeReady()) rmSync(join(RUNTIME, ticket), { force: true }); } catch {}
     });
   const greet = namedGreeting ? projectGreeting(project, c) : GREETING;
   const line = `${greet} ${said && (c.live.enabled || force) ? said : textFor(status, c)}`;
-  return { ok: true, played: true, line, prepared, done: queue };
+  return { ok: true, played: true, line, prepared, done: queue.then(() => Promise.all([described ?? logged, stoppedLog])) };
 }
