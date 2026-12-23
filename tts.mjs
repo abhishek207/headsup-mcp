@@ -8,7 +8,7 @@
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import { LOCAL_VOICES, localReady, speakLocal, speakLocalParts } from "./local.mjs";
@@ -251,8 +251,18 @@ export const PAUSE_MS = PAUSE_S * 1000;
 
 // One piece of a streamed line, at the same loudness as a finished clip: WAV, 16-bit mono
 // at 44.1 kHz (the format the player streams, see pcmOf).
-export const levelClip = (file, out) =>
-  ffmpeg(["-y", "-loglevel", "error", "-i", file, "-af", `aresample=44100,${LOCAL_FX}loudnorm=I=-16:TP=-1.5:LRA=11`, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out]);
+export function levelClip([file, tail], out, joined) {
+  const fx = `aresample=44100,${LOCAL_FX}loudnorm=I=-16:TP=-1.5:LRA=11`;
+  const wav = ["-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out];
+  const input = ["-y", "-loglevel", "error", "-i", file];
+  if (!tail) return ffmpeg([...input, "-af", fx, ...wav]);
+  // Trim the internal edges and crossfade before applying one loudness pass.
+  // Write the joined raw WAV for the finished clip in the same ffmpeg process.
+  const trim = "silenceremove=start_periods=1:start_threshold=-50dB";
+  const filter = `[0:a]areverse,${trim},areverse[a];[1:a]${trim}[b];[a][b]acrossfade=d=0.005,asplit[raw][speech];[speech]${fx}[leveled]`;
+  return ffmpeg([...input, "-i", tail, "-filter_complex", filter,
+    "-map", "[raw]", "-c:a", "pcm_s16le", joined, "-map", "[leveled]", ...wav]);
+}
 
 // Pieces of one recording back to back, as WAV (a streamed line's sentences).
 export function concatClips(files, out) {
@@ -303,8 +313,8 @@ export function wavOf(pcm) {
 // soon as it's ready: { files, dir } (the caller removes dir). Fake TTS makes tones.
 export async function localParts(voiceId, texts, speed, onPart) {
   if (!fake()) return speakLocalParts(voiceId, texts, speed, onPart);
-  const dir = join(STREAM_DIR, `fake-${process.pid}-${Date.now()}`);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(STREAM_DIR, { recursive: true });
+  const dir = mkdtempSync(join(STREAM_DIR, "fake-"));
   const files = [];
   // HEADS_UP_FAKE_TTS_MS: milliseconds per character, to test a slow (busy) computer.
   const slow = Number(process.env.HEADS_UP_FAKE_TTS_MS) || 0;

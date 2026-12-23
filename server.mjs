@@ -10,12 +10,9 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { ROOT, STATUSES, TEMPLATES, agentInstructions, alert, detectorProblems, loadConfig, maxChars, projectFor, sessionTitle, textFor } from "./core.mjs";
-import { voiceInfo } from "./speech.mjs";
-import { words } from "./platform/index.mjs";
+import { ROOT, STATUSES, TEMPLATES, agentInstructions, alert, detectorProblems, loadConfig, projectFor, sessionKey, sessionTitle, textFor } from "./core.mjs";
 
 const config = loadConfig();
-const LOCAL = voiceInfo(config.voice, config)?.provider === "local"; // free, so Claude can say as much as it needs
 const PREPARE_WAIT_MS = 15_000; // how long the tool waits for a live line to be recorded
 // The user's instructions for agents, from the settings page. Read once, when the session starts.
 const USER_NOTE = agentInstructions(config);
@@ -26,6 +23,8 @@ const TOOL = {
     "Play a short spoken alert on the user's computer speakers so they can come back to it. " +
     "Call it once at the end of a turn (or when starting something long), picking the status that matches why you stopped:\n" +
     TEMPLATES.map((t) => `- ${t.id}: ${t.when} ("${textFor(t.id, config)}")`).join("\n") +
+    `\nThe user chose ${config.say.detail} alerts. ${config.say.detail === "detailed" ? "Include more when you have useful details." : "Leave more out."}` +
+    " No code, paths, links, IDs or secrets in spoken fields." +
     "\nTheir settings (off switch, mute, quiet hours, location lock, cooldown) may block it; a skipped alert is not an error, so don't retry." +
     (USER_NOTE ? "\n\n" + USER_NOTE : ""),
   inputSchema: {
@@ -39,18 +38,26 @@ const TOOL = {
         default: 1,
         description: "How many times to play the line (use 2 for something urgent).",
       },
+      where: {
+        type: "string",
+        description: 'Name the work as the user knows it, with its kind. Use their exact title when given, else a few words for the task. Never invent a title or give a path or ID. Example: "the checkout refunds thread".',
+      },
+      need: {
+        type: "string",
+        description: 'One first-person sentence with the exact ask and its options, or what finished and that you need nothing. Example: "I need you to choose instant refunds or nightly batches."',
+      },
+      why: {
+        type: "string",
+        description: 'One sentence about why it matters or what is waiting. Example: "The checkout change is waiting on this choice."',
+      },
+      more: {
+        type: "string",
+        description: 'What you did, the trade-offs and your recommendation. Example: "Both flows passed tests. I recommend batches because they cost less, though refunds will arrive later."',
+      },
       message: {
         type: "string",
         maxLength: 2000,
-        description:
-          `Optional: your own line, spoken instead of the status's fixed line when that line doesn't say enough ` +
-          `(e.g. "The migration ran, but two tables need your review. Should I roll back or keep going?"). ` +
-          `Plain sentences in first person, at most ${maxChars(config.voice, config)} characters (the user's setting): use that room to say ` +
-          `exactly what you need, such as which review, which decision and its options, or which input. ` +
-          (LOCAL ? `The user's voice runs on their ${words.machine} at no cost, so write the full script you want them to hear; it starts playing a few seconds after it's ready. ` : "") +
-          `No code, paths, links or ` +
-          `secrets, because it may go to the user's text-to-speech provider. Still pick the closest status: if the line can't be ` +
-          `recorded, the status's line plays instead.`,
+        description: 'Legacy single-line form when you cannot split the fields. No code, paths, links or secrets. Example: "I need your review of the refund options."',
       },
       folder: {
         type: "string",
@@ -67,7 +74,7 @@ const TOOL = {
         description: "Optional target volume %. Leave it out: volume is handled automatically within their safety caps.",
       },
     },
-    required: ["status"],
+    required: ["status", "where", "need"],
   },
 };
 
@@ -135,17 +142,20 @@ async function worker() {
   process.exit(0);
 }
 
-async function callTool(args = {}) {
-  const message = typeof args.message === "string" && args.message.trim() ? args.message : null;
-  const w = runAlert(args.status, { repeat: Number(args.repeat) || 1, volume: args.volume, project: projectFor(workDir(args.folder)), title: sessionTitle(), message });
+async function callTool(args) {
+  const { status, repeat, volume, folder, where, need, why, more, message } = args ?? {};
+  const w = runAlert(status, {
+    repeat: Number(repeat) || 1, volume, project: projectFor(workDir(folder)), title: sessionTitle(),
+    where, need, why, more, message, meta: sessionKey() ? { session: sessionKey() } : {},
+  });
   const r = (await w.first) ?? { ok: false, error: "the alert stopped before it started" };
   if (!r.ok) return { isError: true, content: [{ type: "text", text: r.error }] };
   if (!r.played) return { content: [{ type: "text", text: `Not played: ${r.reason}. This is the user's setting; don't retry.` }] };
-  if (!message) return { content: [{ type: "text", text: `Playing "${r.line}"` }] };
   // Wait for the recording so the answer says what was actually spoken.
   const p = await Promise.race([w.prepared, new Promise((ok) => setTimeout(() => ok(null), PREPARE_WAIT_MS).unref())]);
   if (!p) return { content: [{ type: "text", text: `Recording "${r.line}"; it plays when ready.` }] };
-  const text = p.live ? `Playing "${p.line}"` : `Playing "${p.line}" (your message wasn't spoken: ${p.note ?? "it couldn't be recorded"}; don't retry)`;
+  const sentWords = [need, message].some((value) => typeof value === "string" && value.trim());
+  const text = p.live || !sentWords ? `Playing "${p.line}"` : `Playing "${p.line}" (your message wasn't spoken: ${p.note ?? "it couldn't be recorded"}; don't retry)`;
   return { content: [{ type: "text", text }] };
 }
 
@@ -155,7 +165,7 @@ async function handle(msg) {
       return {
         protocolVersion: msg.params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "heads-up", version: "1.7.1" },
+        serverInfo: { name: "heads-up", version: "1.8.0" },
         // Claude Code puts server instructions in the agent's system prompt.
         ...(USER_NOTE && { instructions: USER_NOTE }),
       };

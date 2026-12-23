@@ -154,6 +154,7 @@ async function main() {
   const binDir = join(homedir(), ".local", "bin");
   const link = join(binDir, process.platform === "win32" ? "headsup.cmd" : "headsup");
   const linkShown = process.platform === "win32" ? "%USERPROFILE%\\.local\\bin\\headsup.cmd" : "~/.local/bin/headsup";
+  const first = !existsSync(link);
   const todo = [];
   const say = (mark, msg) => console.log(`${mark} ${msg}`);
   const act = (msg, fn) => {
@@ -297,6 +298,8 @@ async function main() {
     console.log("Out of the box, heads-up plays its built-in lines. To hear project names or the agent's own words, turn on the free local voice (headsup local install, or on that page) or add your ElevenLabs or Sarvam key there.");
   }
   if (todo.length) console.log(`\nClaude Code's command wasn't found. Run these yourself:\n  ${todo.join("\n  ")}`);
+  // Said once: on the first install, to a person at a terminal.
+  if (first && !dry && !uninstall && process.stdout.isTTY) console.log(`\nLike it? Star it on GitHub: https://github.com/${GITHUB}`);
 }
 
 // Whether a folder is on PATH (case-insensitive on Windows, trailing slashes ignored).

@@ -78,3 +78,11 @@ test("installer: runs when started through a symlinked folder (macOS /var is /pr
   const r = spawnSync(process.execPath, [join(link, "tools", "install.mjs"), "--dry-run"], { encoding: "utf8", env });
   assert.match(r.stdout, /Dry run: nothing was changed/);
 });
+
+test("installer: the star line needs a terminal", { skip: process.platform === "win32" && "HOME isn't used there" }, () => {
+  const home = join(DATA, "star-home");
+  const env = { ...process.env, HOME: home, HEADS_UP_HOME: join(DATA, "star-data"), CLAUDE_CONFIG_DIR: join(home, ".claude"), PATH: "/usr/bin:/bin" };
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, "..", "tools", "install.mjs")], { encoding: "utf8", env });
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stdout, /Star it on GitHub/);
+});

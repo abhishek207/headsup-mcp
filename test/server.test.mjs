@@ -35,11 +35,29 @@ test("MCP server: initialize, list, call", () => {
   const [tool] = out[2].result.tools;
   assert.equal(tool.name, "notify_user");
   assert.equal(tool.inputSchema.properties.status.enum.length, 20);
+  assert.deepEqual(tool.inputSchema.required, ["status", "where", "need"]);
+  assert.match(tool.description, /chose brief alerts\. Leave more out\./);
   assert.match(tool.inputSchema.properties.message.description, /no code, paths, links or secrets/i);
   assert.match(out[3].result.content[0].text, /^Not played: disabled by HEADS_UP_DISABLED=1\. .*don't retry/);
   assert.equal(out[4].result.isError, true);
   assert.equal(out[5].error.code, -32601);
   assert.deepEqual(out[6].result, {});
+});
+
+test("MCP server: structured and legacy requests both respect the configured level", () => {
+  writeFileSync(join(DATA, "config.json"), JSON.stringify({ say: { detail: "short" } }));
+  const call = (args) => {
+    rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "notify_user", arguments: { status: "review", ...args } } });
+    return JSON.parse(readFileSync(join(DATA, "state.json"), "utf8")).history[0];
+  };
+  const h = call({ where: "the refunds thread", need: "I need your review.", why: "Checkout is waiting.", more: "Both flows passed.", detail: "detailed" });
+  assert.equal(h.message, "This is the refunds thread. I need your review.");
+  assert.equal(h.detail, "short");
+  assert.equal(call({ message: "I need your review." }).message, "I need your review.");
+  writeFileSync(join(DATA, "config.json"), JSON.stringify({ say: { detail: "detailed" } }));
+  const out = rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  assert.match(out[1].result.tools[0].description, /chose detailed alerts\. Include more/);
+  writeFileSync(join(DATA, "config.json"), "{}");
 });
 
 test("MCP server: `headsup serve` (what the MCP registry's npx entry runs) is the same server, with nothing else on stdout", () => {

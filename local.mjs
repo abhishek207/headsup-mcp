@@ -365,7 +365,6 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
         let err = "";
         let buf = "";
         let memory = null;
-        let last = start; // when the model finished loading, then each piece: what each sentence took
         p.stdout.on("data", (d) => {
           buf += d;
           let nl;
@@ -374,10 +373,7 @@ function runSpeak(v, texts, speed = 1, onPart = () => {}) {
             buf = buf.slice(nl + 1);
             try {
               const m = JSON.parse(line);
-              const now = Date.now();
-              if (m.loaded) last = now;
-              if (Number.isInteger(m.part) && outs[m.part]) onPart(outs[m.part], m.part, (now - last) / 1000);
-              if (Number.isInteger(m.part)) last = now;
+              if (Number.isInteger(m.part) && outs[m.part]) onPart(outs[m.part], m.part, m.seconds);
               if (m.memory) memory = Number(m.memory) || null;
             } catch {
               // not ours
@@ -412,13 +408,13 @@ function speakMain() {
   };
   const tts = sherpa.createOfflineTts({ model: { kokoro, numThreads: THREADS, provider: "cpu", debug: 0 }, maxNumSentences: 1 });
   const speed = Math.min(1.5, Math.max(0.7, Number(job.speed) || 1));
-  process.stdout.write(JSON.stringify({ loaded: true }) + "\n"); // pieces are timed from here
   for (const [i, text] of job.texts.entries()) {
     if (job.parent && process.ppid !== job.parent) process.exit(1); // nobody left to play it
+    const start = performance.now();
     const audio = sherpa.offlineTtsGenerate(tts, { text, sid: job.sid, speed });
     if (!audio?.samples?.length) throw new Error("no audio came back");
     sherpa.writeWave(job.outs[i], { samples: audio.samples, sampleRate: audio.sampleRate });
-    process.stdout.write(JSON.stringify({ part: i }) + "\n"); // the parent can play it now
+    process.stdout.write(JSON.stringify({ part: i, seconds: (performance.now() - start) / 1000 }) + "\n");
   }
   // Peak memory of this process, for the settings page (maxRSS is in kilobytes).
   process.stdout.write(JSON.stringify({ memory: Math.round(process.resourceUsage().maxRSS / 1024) }) + "\n");

@@ -1,12 +1,12 @@
 import { DATA, quiet } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 const core = await import("../core.mjs");
-const { HARD_CAP, DEFAULTS, normalize, blockedReason, alertVolume, detectorProblems, spokenName, isProjectName, alert, withPlayLock } = core;
+const { HARD_CAP, HEADPHONE_TUNINGS, DEFAULTS, normalize, blockedReason, alertVolume, detectorProblems, spokenName, isProjectName, alert, withPlayLock } = core;
 // macOS Focus parsing reads files, so it runs on any system.
 const { activeFocus, focusReadable } = await import("../platform/darwin.mjs");
 const platform = await import("../platform/index.mjs");
@@ -19,7 +19,15 @@ test("normalize fills defaults for an empty config", () => {
   assert.equal(c.enabled, true);
   assert.equal(c.voice, DEFAULTS.voice);
   assert.deepEqual(c.volume, DEFAULTS.volume);
+  assert.deepEqual(c.sound, DEFAULTS.sound);
+  assert.equal(c.sound.headphones, "soft");
+  assert.deepEqual(HEADPHONE_TUNINGS, ["off", "light", "soft", "softest"]);
   assert.equal(Object.keys(c.statuses).length, 20);
+});
+
+test("normalize validates sound.headphones against HEADPHONE_TUNINGS", () => {
+  for (const t of HEADPHONE_TUNINGS) assert.equal(normalize({ sound: { headphones: t } }).sound.headphones, t);
+  for (const bad of ["loud", "high", "", null, 42, "__proto__"]) assert.equal(normalize({ sound: { headphones: bad } }).sound.headphones, "soft");
 });
 
 test("the settings guide covers every default field", () => {
@@ -114,15 +122,17 @@ test("guardrails: cooldown and hourly limit", () => {
   assert.equal(blockedReason("completed", normalize({ ...quiet, cooldown_seconds: 20 }), now), null, "skipped alerts don't start a cooldown");
 });
 
-test("alert volume: raise when quiet, cap headphones, cap requests", () => {
+test("alert volume: raise when quiet, cap speakers and headphones above max, cap requests", () => {
   const sp = DEFAULTS.volume.speakers;
   const hp = DEFAULTS.volume.headphones;
-  assert.equal(alertVolume({ vol: 30, muted: false }, sp, false), sp.target);
-  assert.equal(alertVolume({ vol: 10, muted: true }, sp, false), sp.target);
-  assert.equal(alertVolume({ vol: 70, muted: false }, sp, false), null);
-  assert.equal(alertVolume({ vol: 90, muted: false }, hp, true), hp.cap);
-  assert.equal(alertVolume({ vol: 20, muted: false }, hp, true), null);
-  assert.equal(alertVolume({ vol: 20, muted: false }, hp, true, 100), hp.cap);
+  assert.equal(alertVolume({ vol: 30, muted: false }, sp), sp.target);
+  assert.equal(alertVolume({ vol: 10, muted: true }, sp), sp.target);
+  assert.equal(alertVolume({ vol: 70, muted: false }, sp), null);
+  assert.equal(alertVolume({ vol: 95, muted: false }, sp), sp.cap, "speakers above cap are turned down for the alert");
+  assert.equal(alertVolume({ vol: 90, muted: false }, hp), hp.cap);
+  assert.equal(alertVolume({ vol: 20, muted: false }, hp), null);
+  assert.equal(alertVolume({ vol: 20, muted: false }, hp, 100), hp.cap);
+  assert.equal(alertVolume({ vol: 60, muted: false }, sp, 100), sp.cap);
 });
 
 function focusDb({ manual, schedule }) {
@@ -164,6 +174,21 @@ test("project names", () => {
   for (const n of ["Downloads", "scratch-1", "tmp", "0123456789abcdef0123", "2026-11-02", "2026-10", "2026-11-04-clips"]) assert.equal(isProjectName(n), false, n);
   assert.equal(isProjectName("Kosh"), true);
   assert.equal(isProjectName("brand-bakery-2026"), true);
+});
+
+test("project lookup reads repository and worktree metadata", () => {
+  const repo = join(DATA, "catalog");
+  const worktree = join(DATA, "worktree");
+  const gitdir = join(repo, ".git", "worktrees", "fix-refunds");
+  mkdirSync(gitdir, { recursive: true });
+  mkdirSync(join(repo, "nested"));
+  mkdirSync(join(worktree, "checkout"), { recursive: true });
+  writeFileSync(join(worktree, ".git"), `gitdir: ${gitdir}\n`);
+  writeFileSync(join(gitdir, "commondir"), "../..\n");
+  writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+  assert.equal(core.projectFor(join(repo, "nested")), "catalog");
+  assert.equal(core.projectFor(join(worktree, "checkout")), "catalog");
+  assert.equal(core.projectFor(join(DATA, "scratch")), null);
 });
 
 test("alert: unknown status is an error, a blocked one is recorded as skipped", () => {
@@ -232,4 +257,23 @@ test("agent instructions: plain text, capped, no control characters or keys, and
   assert.equal(core.agentInstructions(normalize({})), "");
   const note = core.agentInstructions(normalize({ agent_instructions: "Keep every line under 15 words." }));
   assert.match(note, /theirs win:\nKeep every line under 15 words\.$/);
+});
+
+test("config: names that every object inherits are ignored, not crashed on", () => {
+  const c = normalize({ wording: { constructor: "x", toString: "y", review: "Please look." }, project_names: { enabled: true } });
+  assert.deepEqual(c.wording, { review: "Please look." });
+  assert.equal(spokenName("constructor", c), "Constructor");
+});
+
+test("writing a file another program has open is tried again, other failures aren't", async () => {
+  const { writeJson } = await import("../paths.mjs");
+  const file = join(DATA, "busy.json");
+  let tries = 0;
+  writeJson(file, { ok: true }, (from, to) => {
+    if (++tries < 3) throw Object.assign(new Error("in use"), { code: "EPERM" });
+    renameSync(from, to);
+  });
+  assert.equal(tries, 3);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { ok: true });
+  assert.throws(() => writeJson(file, {}, () => { throw Object.assign(new Error("full"), { code: "ENOSPC" }); }), /full/);
 });

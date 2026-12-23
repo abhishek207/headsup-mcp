@@ -6,17 +6,20 @@
 // macOS, Linux and Windows.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { DATA, ROOT, claudeAppData } from "./paths.mjs";
+import { basename, dirname, join, resolve } from "node:path";
+import { DATA, ROOT, claudeAppData, writeJson } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
 import { MAC } from "./platform/common.mjs";
 import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo, withoutKeys } from "./speech.mjs";
 import { LOCAL_VOICES } from "./local.mjs";
+import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
+import { SAY_LEVELS, sayLine } from "./say.mjs";
 import { VOICE_PROVIDERS, cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
 
-export { DATA, ROOT };
+export { DATA, ROOT, HEADPHONE_TUNINGS, SAY_LEVELS };
 export const { words: PLATFORM_WORDS, getVolume, outputDevice, currentNetworks, idleSeconds, mediaInUse, focusReadable, activeFocus } = platform;
 const CONFIG = join(DATA, "config.json");
 const STATE = join(DATA, "state.json");
@@ -57,6 +60,8 @@ export const DEFAULTS = {
     speakers: { floor: 50, target: 65, cap: 80 },
     headphones: { floor: 15, target: 25, cap: 35 },
   },
+  // Playback-time tone softening for earphones/headphones ("off" | "light" | "soft" | "softest").
+  sound: { headphones: "soft" },
   // The user's own wording for an alert ({ review: "Your review is needed." }), recorded with their key.
   wording: {},
   // Voices added from the user's ElevenLabs account, Sarvam's speakers or the local voice (see normalize for the shape).
@@ -64,6 +69,8 @@ export const DEFAULTS = {
   // Claude's own lines (notify_user's message), spoken with the user's key or the local voice. Opt-in, like project names.
   // daily_chars caps everything recorded automatically per paid provider per day (0 = nothing new).
   live: { enabled: false, max_chars: 160, daily_chars: 1000, fast: false },
+  // How much a spoken line says (say.mjs), and whether it opens with the thread, channel, project or folder.
+  say: { detail: "brief", place: true },
   // The local voice: speaking speed (1 = normal), and the longest line Claude may say with it.
   // It's free, so the limit is only a guard against runaway text; live.max_chars is for paid voices.
   local: { speed: 1, max_chars: 1000 },
@@ -74,7 +81,7 @@ export const DEFAULTS = {
 
 const LIMITS = { wording_chars: 120, custom_voices: 30, agent_instructions: 1500 };
 export const AGENT_INSTRUCTIONS_MAX = LIMITS.agent_instructions;
-const label = (s, n) => String(s ?? "").replace(/[^\p{L}\p{N} .,'&()-]/gu, "").trim().slice(0, n);
+const label = (s, n) => String(s ?? "").replace(/[^\p{L}\p{M}\p{N} .,'&()-]/gu, "").trim().slice(0, n);
 
 // The id a library voice gets in config and in DATA folders: "el-<voice id>", "sarvam-<speaker>",
 // "local-<Kokoro voice>".
@@ -146,7 +153,7 @@ export function normalize(c = {}) {
       enabled: c.project_names?.enabled === true,
       aliases: Object.fromEntries(
         Object.entries(c.project_names?.aliases ?? {})
-          .map(([k, v]) => [String(k).slice(0, 80), String(v).replace(/[^\p{L}\p{N} .'&-]/gu, "").trim().slice(0, 40)])
+          .map(([k, v]) => [String(k).slice(0, 80), String(v).replace(/[^\p{L}\p{M}\p{N} .'&-]/gu, "").trim().slice(0, 40)])
           .filter(([, v]) => v),
       ),
       muted: [...new Set((Array.isArray(c.project_names?.muted) ? c.project_names.muted : []).map((s) => String(s).slice(0, 80)))],
@@ -162,9 +169,12 @@ export function normalize(c = {}) {
       speakers: cleanLimits(c.volume?.speakers, d.volume.speakers, HARD_CAP.speakers),
       headphones: cleanLimits(c.volume?.headphones, d.volume.headphones, HARD_CAP.headphones),
     },
+    sound: {
+      headphones: HEADPHONE_TUNINGS.includes(c.sound?.headphones) ? c.sound.headphones : d.sound.headphones,
+    },
     wording: Object.fromEntries(
       Object.entries(c.wording ?? {})
-        .filter(([id]) => id in STATUSES)
+        .filter(([id]) => Object.hasOwn(STATUSES, id))
         .map(([id, t]) => [id, cleanMessage(t, LIMITS.wording_chars)])
         .filter(([id, t]) => t && t !== TEMPLATES.find((x) => x.id === id).text),
     ),
@@ -174,6 +184,10 @@ export function normalize(c = {}) {
       max_chars: clamp(c.live?.max_chars, 40, 400, d.live.max_chars),
       daily_chars: clamp(c.live?.daily_chars, 0, 20000, d.live.daily_chars),
       fast: c.live?.fast === true,
+    },
+    say: {
+      detail: SAY_LEVELS.includes(c.say?.detail) ? c.say.detail : d.say.detail,
+      place: typeof c.say?.place === "boolean" ? c.say.place : d.say.place,
     },
     local: {
       // 0.7 to 1.5 in steps of 0.05
@@ -209,12 +223,6 @@ function readJson(path, fallback) {
   } catch {
     return fallback;
   }
-}
-
-function writeJson(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-  renameSync(tmp, path);
 }
 
 export function loadConfig() {
@@ -318,10 +326,10 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
 const setVolume = (vol, muted) => platform.setVolume(clamp(vol, 0, 100, 0), muted === undefined ? undefined : muted === true);
 
 // Returns the volume to use during the alert, or null to leave it alone.
-export function alertVolume({ vol, muted }, limits, headphones, requested) {
+export function alertVolume({ vol, muted }, limits, requested) {
   if (requested !== undefined) return Math.min(requested, limits.cap);
   if (muted || vol < limits.floor) return limits.target;
-  if (headphones && vol > limits.cap) return limits.cap;
+  if (vol > limits.cap) return limits.cap;
   return null;
 }
 
@@ -439,9 +447,11 @@ function watchCalls(c, stop) {
   return () => clearInterval(timer);
 }
 
-// items: clip paths and pauses (ms), played in order; an async iterable when a long
-// line is still being made. Resolves to null, or to why it was stopped.
-const play = (items, c, requested, { since = Date.now(), force = false } = {}) =>
+// items: clip paths (or { file, chime }) and pauses (ms), played in order; an async iterable
+// when a long line is still being made. Resolves to null, or to why it was stopped.
+// tune ("headphones" | "speakers"): test-only tone override (only with force); volume caps
+// always follow the real output device.
+const play = (items, c, requested, { since = Date.now(), force = false, tune = null } = {}) =>
   withPlayLock(async (remember) => {
     if (stoppedSince(since)) return "you pressed Stop";
     let before = null;
@@ -463,18 +473,34 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
     // Stop pressed in another process: SIGUSR2 is instant; this catches it on Windows, too.
     const stopPoll = setInterval(() => stoppedSince(since) && stop("you pressed Stop"), 300);
     try {
-      // No volume control on this system (Linux without pactl or wpctl, Windows without its
-      // helper): play at the volume the user already has, the way any system sound would.
-      const current = c.volume.auto || requested !== undefined ? await getVolume().catch(() => null) : null;
+      // Detect the output device once per alert (needed for headphone tuning even when
+      // volume.auto is off). Volume caps always follow the real device, never the override.
+      const needVol = c.volume.auto || requested !== undefined;
+      const override = force && (tune === "headphones" || tune === "speakers") ? tune : null;
+      const needDevice = needVol || (c.sound.headphones !== "off" && !override);
+      const [current, device] = await Promise.all([
+        needVol ? getVolume().catch(() => null) : null,
+        needDevice ? outputDevice().catch(() => ({ name: "unknown", headphones: true })) : null,
+      ]);
+      const realHeadphones = device ? device.headphones : true;
       if (current) {
-        const { headphones } = await outputDevice();
-        const vol = alertVolume(current, headphones ? c.volume.headphones : c.volume.speakers, headphones, requested);
+        const vol = alertVolume(current, realHeadphones ? c.volume.headphones : c.volume.speakers, requested);
         if (vol !== null) {
-          before = current;
+          before = { ...current, set: vol };
           remember(before);
           await setVolume(vol, false);
         }
       }
+      const tuning = (override ? override === "headphones" : realHeadphones) ? c.sound.headphones : "off";
+      // One file, softened for earphones. A clip that won't play doesn't stop the rest; a softened
+      // copy that won't play (a player that can't read WAV) is played as it was.
+      const playFile = async (file, opts) => {
+        const target = tuning === "off" ? file : await tunedFile(file, tuning, { ...opts, signal: child.signal });
+        for (const f of new Set([target, file])) {
+          if (why || !f) return;
+          if (await platform.play(f, child.signal).then(() => true, () => false)) return;
+        }
+      };
       // Stop must not wait for the next sentence of a long line to be made.
       const it = items[Symbol.asyncIterator]();
       const halted = new Promise((ok) => (wake = ok));
@@ -484,7 +510,7 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
       const playPieces = async (pieces) => {
         const pi = pieces[Symbol.asyncIterator]();
         child = new AbortController();
-        const out = platform.playStream(child.signal);
+        const out = platform.playStream(child.signal, headphoneFilter(tuning));
         let written = 0; // seconds handed to the player
         let began = 0;
         // If the next sentence is late, keep the player fed with silence: a player left
@@ -508,9 +534,9 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
             if (pcm.every(Boolean)) {
               const f = join(DATA, "cache", "stream", `batch-${process.pid}-${Date.now()}.wav`);
               writeFileSync(f, wavOf(Buffer.concat(pcm)));
-              await platform.play(f, child.signal).catch(() => {});
+              await playFile(f);
               rmSync(f, { force: true });
-            } else for (const x of batch) await (typeof x === "number" ? Promise.race([sleep(x), halted]) : platform.play(x, child.signal).catch(() => {}));
+            } else for (const x of batch) await (typeof x === "number" ? Promise.race([sleep(x), halted]) : playFile(x));
           }
           if (out && !why) await Promise.race([out.end(), halted]);
         } finally {
@@ -528,7 +554,7 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
         else if (item?.pieces) await playPieces(item.pieces);
         else {
           child = new AbortController();
-          await platform.play(item, child.signal).catch(() => {}); // a clip that won't play doesn't stop the rest
+          await playFile(item.file ?? item, { chime: item.chime });
           child = null;
         }
       }
@@ -538,18 +564,26 @@ const play = (items, c, requested, { since = Date.now(), force = false } = {}) =
       unwatch();
       clearInterval(stopPoll);
       stopCurrent = null;
-      if (before) await setVolume(before.vol, before.muted).catch(() => {});
+      if (before) {
+        // Put the volume back, unless the user changed it while the alert played. Turning a
+        // quieted alert up never leaves the computer quieter than it was.
+        const now = await getVolume().catch(() => null);
+        const same = now && !now.muted && Math.abs(now.vol - before.set) <= 3;
+        const louder = now && !now.muted && !before.muted && now.vol > before.set && now.vol < before.vol;
+        if (!now || same || louder) await setVolume(before.vol, before.muted).catch(() => {});
+      }
     }
   });
 
 // What one alert plays: the chime, then the clip (or a long line's pieces as they're
 // made), repeated with 300 ms between.
-async function* sequence(p, times, chime) {
-  if (chime) yield* [chime, 300];
+async function* sequence(p, times, bell) {
+  if (bell) yield* [{ file: bell, chime: true }, 300];
   let file = p.file;
   if (p.stream) {
     yield { pieces: p.stream };
     file = await p.done.catch(() => null); // the whole line, for repeats
+    if (!file) yield p.rescue; // it broke off partway: the stock line still says what's needed
   } else yield file;
   for (; file && times > 1; times--) yield* [300, file];
 }
@@ -600,6 +634,9 @@ const tidyTitle = (t) => {
   const s = typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   return s && !GENERIC_TITLE.test(s) ? s : null;
 };
+// The session an alert comes from, so the Stop hook can tell its own alerts from other sessions'.
+export const sessionKey = (env = process.env) => env.CLAUDE_CODE_HOST_SESSION_ID || env.CLAUDE_CODE_SESSION_ID || null;
+
 export function sessionTitle(env = process.env, sessionId = env.CLAUDE_CODE_SESSION_ID, home = homedir()) {
   const id = /^[\w-]{8,80}$/;
   try {
@@ -644,14 +681,28 @@ export function projectFor(cwd) {
   if (!cwd || cwd === homedir()) return null;
   let name = basename(cwd);
   try {
-    const common = execFileSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (common.endsWith("/.git")) name = basename(dirname(common));
+    let dir = realpathSync(cwd);
+    for (;;) {
+      let git = join(dir, ".git");
+      const marker = statSync(git, { throwIfNoEntry: false });
+      if (marker) {
+        if (marker.isFile() && marker.size < 8192) {
+          const pointer = readFileSync(git, "utf8").match(/^gitdir: (.+)/)?.[1].trim();
+          if (!pointer) break;
+          git = resolve(dir, pointer);
+        } else if (!marker.isDirectory()) break;
+        const commonFile = join(git, "commondir");
+        const commonInfo = statSync(commonFile, { throwIfNoEntry: false });
+        const common = commonInfo?.isFile() && commonInfo.size < 8192 ? resolve(git, readFileSync(commonFile, "utf8").trim()) : git;
+        if (basename(common) === ".git" && existsSync(join(common, "HEAD"))) name = basename(dirname(common));
+        break;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
   } catch {
-    // not a git repo
+    // Missing or unreadable Git metadata: use the folder name.
   }
   return isProjectName(name) ? name : null;
 }
@@ -661,7 +712,7 @@ export const isProjectName = (name) => Boolean(name) && !GENERIC_DIRS.test(name)
 
 // How a project's name is spoken: the user's alias, else "brand-bakery-hub" -> "Brand Bakery Hub".
 export function spokenName(project, c = loadConfig()) {
-  if (c.project_names.aliases[project]) return c.project_names.aliases[project];
+  if (Object.hasOwn(c.project_names.aliases, project)) return c.project_names.aliases[project];
   return project
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .split(/[-_.\s]+/)
@@ -671,7 +722,7 @@ export function spokenName(project, c = loadConfig()) {
 }
 
 const namesProject = (project, c) => Boolean(project && c.project_names.enabled && !c.project_names.muted.includes(project));
-const projectGreeting = (project, c) => `Hello from ${spokenName(project, c)}.`;
+const projectGreeting = (project, c) => cleanMessage(`Hello from ${spokenName(project, c)}.`, Infinity);
 const nameId = (project) => `hello-from-${slug(project)}`;
 
 // Whether "Hello from <project>." is already recorded in this voice (no credits needed).
@@ -731,10 +782,10 @@ export async function prepare(voice, status, { project = null, message = null, f
         const first = new Promise((ok) => (started = ok));
         let playing = false;
         const done = composeStream(voice, c, o, (x) => ((playing = true), started(), stream.push(x))).finally(() => stream.end());
-        done.catch(() => {}); // a failure after playback started just ends the line early
+        done.catch(() => {}); // after playback started, sequence plays the stock line instead
         try {
           await Promise.race([first, done]);
-          if (playing) return { stream, done, line, live: true, note };
+          if (playing) return { stream, done, line, live: true, note, rescue: fallback };
         } catch (e) {
           note ??= `recording failed (${String(e.message).slice(0, 120)})`;
           continue;
@@ -785,19 +836,30 @@ let queue = Promise.resolve();
 // The longest line Claude may say in a voice: the local voice's own limit, else the paid one.
 export const maxChars = (voice, c) => (voiceInfo(voice, c)?.provider === "local" ? c.local.max_chars : c.live.max_chars);
 
-export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, message = null, meta = {} } = {}) {
-  if (!(status in STATUSES)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
+export function alert(status, { repeat = 1, volume, force = false, source = "claude", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
+  if (!Object.hasOwn(STATUSES, status)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
   const c = loadConfig();
   const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
   if (!clipFor(voiceInfo(useVoice, c)?.fallback ?? useVoice, status)) return { ok: false, error: `Voice "${useVoice}" has no clip for "${status}".` };
-  // The chat's title goes first, so the user knows which one needs them: always with the
-  // free local voice, and with a paid one only when a line is being recorded anyway.
-  const thread = typeof title === "string" ? title.trim() : "";
-  const titled = thread && !(message ?? "").toLowerCase().includes(thread.toLowerCase()) && (message || voiceInfo(useVoice, c)?.provider === "local");
-  const text = titled ? `Thread: ${thread}. ${message ?? textFor(status, c)}` : message;
-  const said = text ? cleanMessage(text, maxChars(useVoice, c)) || null : null;
+  const thread = typeof title === "string" ? cleanMessage(title, 81) : "";
+  const free = voiceInfo(useVoice, c)?.provider === "local";
+  const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
+  const namedGreeting = namesProject(project, c);
+  const knownProject = free && project && !namedGreeting && !c.project_names.muted.includes(project) ? spokenName(project, c) : "";
+  const script = { detail: level, limit: maxChars(useVoice, c), place: c.say.place, title: thread };
+  const hook = source.startsWith("hook:");
+  // The voice or live switch may have changed since the hook queued this alert.
+  let said = !hook || (free && c.live.enabled) ? sayLine({ ...script, where, project: knownProject, need, why, more, message }) : "";
+  // Keep the existing local title for stock hook alerts. A missing hook payload
+  // falls back to the same status wording, even if a project is known.
+  const fallbackProject = hook ? "" : knownProject;
+  if (!said && c.say.place && free && (thread || fallbackProject)) {
+    said = sayLine({ ...script, project: fallbackProject, message: textFor(status, c) });
+  }
   const reason = force ? null : blockedReason(status, c);
-  record({ status, source, ...(project && { project }), ...(thread && { thread }), ...(said && { message: said }), ...meta, result: reason ? "skipped" : "played", ...(reason && { reason }) });
+  // Record before synthesis so Stop can see that notify_user already alerted.
+  const id = reason ? undefined : randomUUID();
+  record({ status, source, ...(project && { project }), ...(thread && { thread: title.trim() }), ...meta, detail: level, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
   if (reason) return { ok: true, played: false, reason };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
   const times = clamp(repeat, 1, 3, 1);
@@ -808,17 +870,26 @@ export function alert(status, { repeat = 1, volume, force = false, source = "cla
     line: STATUSES[status],
     live: false,
     note: e.message,
-  }));
+  })).then((p) => {
+    const history = loadHistory();
+    const entry = history.find((h) => h.id === id);
+    if (entry) {
+      entry.message = p.line;
+      delete entry.id;
+      writeJson(STATE, { history });
+    }
+    return p;
+  });
   const since = Date.now();
   queue = queue
     .then(async () => {
       const p = await prepared;
       const bell = c.chime ? chime() : null;
-      const stopped = await play(sequence(p, times, bell), c, vol, { since, force });
+      const stopped = await play(sequence(p, times, bell), c, vol, { since, force, tune });
       if (stopped) record({ status, source, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`));
-  const greet = namesProject(project, c) ? projectGreeting(project, c) : greeting;
+  const greet = namedGreeting ? projectGreeting(project, c) : greeting;
   const line = `${greet} ${said && (c.live.enabled || force) ? said : textFor(status, c)}`;
   return { ok: true, played: true, line, prepared, done: queue };
 }

@@ -48,10 +48,16 @@ const canStream = () =>
       return false;
     }
   })());
-export function playStream(signal) {
+export const playStreamArgs = (filter = null) => [
+  "-hide_banner", "-loglevel", "error",
+  "-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0",
+  "-f", "s16le", "-ar", "44100", "-ac", "1", "-i", "pipe:0",
+  ...(filter ? ["-af", filter] : []),
+  "-f", "audiotoolbox", "-",
+];
+export function playStream(signal, filter = null) {
   if (process.env.HEADS_UP_NO_STREAM === "1" || !canStream()) return null; // tests: never play for real
-  const args = ["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", "44100", "-ac", "1", "-i", "pipe:0", "-f", "audiotoolbox", "-"];
-  const p = spawn("ffmpeg", args, { stdio: ["pipe", "ignore", "ignore"], signal, killSignal: "SIGKILL" }); // SIGTERM would let it finish what it holds
+  const p = spawn("ffmpeg", playStreamArgs(filter), { stdio: ["pipe", "ignore", "ignore"], signal, killSignal: "SIGKILL" }); // SIGTERM would let it finish what it holds
   let failed = false;
   const closed = new Promise((ok) => p.on("close", (code) => ((failed = code !== 0), ok())));
   p.on("error", () => (failed = true));

@@ -7,7 +7,7 @@
 //   HELPER  the small native helper, built into DATA/bin so it survives plugin updates:
 //           the call detector on macOS, everything the OS needs on Windows, none on Linux
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,21 @@ export function claudeAppData(platform = process.platform, env = process.env, ho
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), "Claude");
 }
 mkdirSync(DATA, { recursive: true, mode: 0o700 }); // private: alert log, Claude's lines, settings
+
+// Writes JSON in one step, so no reader sees half a file. Windows refuses to replace a file
+// that another process has open at that moment, so it tries again for up to half a second.
+export function writeJson(path, data, rename = renameSync) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  for (let tries = 0; ; tries++) {
+    try {
+      return rename(tmp, path);
+    } catch (e) {
+      if (!/^(EPERM|EACCES|EBUSY)$/.test(e.code) || tries >= 25) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
 
 const HELPER_NAME = { darwin: "media-in-use", win32: "headsup-win.exe" }[process.platform] ?? null;
 export const HELPER = HELPER_NAME
