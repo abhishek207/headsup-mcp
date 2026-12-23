@@ -1,6 +1,6 @@
 {
   "name": "headsup-mcp",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "mcpName": "io.github.abhishek207/headsup-mcp",
   "description": "Spoken notifications on Mac, Linux and Windows (early) when Claude Code or Codex finishes a task or needs you.",
   "keywords": [
