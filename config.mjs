@@ -115,9 +115,9 @@ const descriptions = {
   date: "ISO 8601 date and time with a zone (YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS±HH:MM), or null",
 
   locations: "JSON list of locations with name and mac",
-  voices: "JSON list of up to 30 voices with provider and provider_id",
-  aliases: "JSON object of project names and spoken names (up to 40 characters)",
-  muted: "JSON list of project names (up to 80 characters each)",
+  voices: "JSON list of up to 30 unique voices with a provider and a text provider_id. Use a built-in fallback, and limit name to 40, accent to 30, and gender to 20 characters",
+  aliases: "JSON object with project names of 1 to 80 characters and speakable names up to 40 characters",
+  muted: "JSON list of unique project names of 1 to 80 characters",
 };
 const alertRows = TEMPLATES.flatMap(({ id, text }) => [
   [`alerts.${id}.enabled`, true, "bool", "Allow this alert.", `statuses.${id}`],
@@ -410,7 +410,7 @@ function valid(row, value, voices) {
     typeof v?.mac === "string" && MAC.test(v.mac) && (v.name === undefined || (typeof v.name === "string" && v.name.length <= 40)))
     && cleanLocations(value).length === value.length;
   if (allowed === "voices") return Array.isArray(value) && cleanCustomVoices(value).length === value.length && value.every((v) =>
-    [["name", 40], ["accent", 30], ["gender", 20]].every(([k, limit]) => v[k] === undefined || (typeof v[k] === "string" && v[k].length <= limit))
+    typeof v.provider_id === "string" && [["name", 40], ["accent", 30], ["gender", 20]].every(([k, limit]) => v[k] === undefined || (typeof v[k] === "string" && v[k].length <= limit))
     && (v.fallback === undefined || builtinVoices().includes(v.fallback)));
   if (typeof allowed === "number") return typeof value === "string" && value.length <= allowed &&
     (value === "" || (row[0].endsWith(".spoken_name") ? Boolean(alias(value))

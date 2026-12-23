@@ -106,11 +106,15 @@ test("hook: Claude's registered permission hook stores words and Notification us
   assert.equal(registration.command, 'node "${CLAUDE_PLUGIN_ROOT}/hook.mjs" claude-code --stash-permission');
   config();
   const before = historyLength();
-  const r = hook({ ...permission, args: ["claude-code", "--stash-permission"] });
+  const r = hook({ ...permission, session_title: "Fix error: missing file at 10:30 with auth:fixture", tool_use_id: "auth:fixture", args: ["claude-code", "--stash-permission"] });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, "");
   const pending = read("pending/test-session.json", {});
   assert.equal(pending.tool, "Bash");
+  const [request] = listWaiting();
+  assert.match(request.title, /error: missing file at 10:30/);
+  assert.doesNotMatch(request.title, /auth:fixture/);
+  assert.equal(request.callId, null);
   assert.doesNotMatch(JSON.stringify(pending), /npm test/);
   assert.equal(historyLength(), before);
   hook({ ...prompt, message: "Claude needs your permission to use Bash.", args: ["claude-code"] });

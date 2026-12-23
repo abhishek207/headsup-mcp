@@ -28,7 +28,7 @@ export function openRequest({ app, session, project = null, title = null, kind, 
   const id = `${session}.${randomUUID()}`;
   const file = join(DIR, `${id}.json`);
   const row = { v: 1, id, t: new Date().toISOString(), app, session, project, title, kind, tool, need,
-    transcript, callId, status: "waiting" };
+    transcript, callId: typeof callId === "string" && /^[\w-]{1,128}$/.test(callId) ? callId : null, status: "waiting" };
   try { row.offset = transcriptSize(transcript); } catch { row.offset = null; }
   try {
     mkdirSync(DIR, { recursive: true, mode: 0o700 });
