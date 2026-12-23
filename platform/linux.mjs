@@ -6,7 +6,7 @@
 
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { extname, join } from "node:path";
 import { promisify } from "node:util";
 import { C_LOCALE, MAC, clamp, has } from "./common.mjs";
@@ -18,6 +18,18 @@ const out = (cmd, args, timeout = 2000) => {
   const r = spawnSync(cmd, args, { encoding: "utf8", timeout, env: C_LOCALE(), stdio: ["ignore", "pipe", "pipe"] });
   return r.status === 0 ? r.stdout : null;
 };
+
+let privateGid;
+export function privateGroup(gid) {
+  const { gid: own, username } = userInfo();
+  if (gid !== own) return false;
+  return privateGid ??= (() => {
+    const [name, , , members] = (out("getent", ["group", String(gid)]) ?? "").trim().split(":");
+    const users = out("getent", ["passwd"]);
+    return name === username && members.split(",").every((m) => !m || m === username) &&
+      !!users && !users.split("\n").some((line) => { const [user, , , group] = line.split(":"); return +group === gid && user !== username; });
+  })();
+}
 
 export const words = {
   os: "Linux",

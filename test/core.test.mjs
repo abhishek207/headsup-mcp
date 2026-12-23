@@ -1,6 +1,6 @@
 import { DATA, RUNTIME, quiet } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -209,7 +209,13 @@ test("play lock: one at a time, and a dead holder's lock is taken over", async (
   assert.deepEqual(order, ["a+", "a-", "b"]);
   assert.equal(existsSync(lock), false);
 
-  writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 1 })); // no such process
+  for (const pid of [0, -1, 2 ** 22 + 1]) {
+    writeFileSync(lock, JSON.stringify({ pid }));
+    assert.equal(await withPlayLock(async () => "ran", { waitMs: 1000 }), "ran");
+  }
+  writeFileSync(lock, "");
+  const stale = new Date(Date.now() - 2100);
+  utimesSync(lock, stale, stale);
   assert.equal(await withPlayLock(async () => "ran", { waitMs: 1000 }), "ran");
   assert.equal(existsSync(lock), false);
 

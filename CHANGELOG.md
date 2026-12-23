@@ -5,6 +5,7 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 ## Unreleased
 
 - Stop clears speaking and waiting alerts across your Heads-up sessions, including sessions with separate settings. Press it twice within 10 seconds or use `headsup stop --quiet` to stay quiet for 10 minutes by default.
+- Stop also ends a 1.8 alert that uses the same settings folder. Saving settings from 1.8 resets settings that version doesn't know.
 - Use `headsup config` to inspect, edit and check settings. Broken files fall back to the last good settings. The settings page preserves changes made through the command and saves your theme.
 - Heads-up tracks sessions waiting for a permission decision or an answer until the session moves on.
 - Use Report a problem on the settings page to preview a diagnostic report before sharing it on GitHub.
