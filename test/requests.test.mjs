@@ -1,6 +1,6 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { appendFileSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeRequest, listWaiting, openRequest } from "../requests.mjs";
@@ -42,28 +42,51 @@ test("Codex task completion closes approval but leaves a Stop question waiting",
 
 test("request listing tolerates a missing transcript, expired rows and stale temp files", () => {
   const missing = open({ transcript: join(DATA, "missing.jsonl") });
+  const empty = join(DATA, "empty.jsonl");
+  writeFileSync(empty, "");
+  const gone = open({ transcript: empty });
+  rmSync(empty);
   const expired = open({ transcript: null });
   const file = (id) => join(DATA, "requests", `${id}.json`);
   writeFileSync(file(expired.id), JSON.stringify({ ...expired, t: at(Date.now() - 13 * 3600_000) }));
   writeFileSync(join(DATA, "requests", "abandoned.json.tmp"), "{");
   writeFileSync(join(DATA, "requests", "broken.json"), "{");
   assert.deepEqual(listWaiting().map((row) => row.id), [missing.id]);
-  assert.throws(() => readFileSync(file(expired.id)), { code: "ENOENT" });
+  for (const row of [expired, gone]) assert.throws(() => readFileSync(file(row.id)), { code: "ENOENT" });
   assert.equal(open({ session: "CON" }), null);
   closeRequest(session);
 });
 
 
-test("request scans from its opening offset, including a large result with coarse mtime", () => {
+test("request follows the newest unanswered pre-offset call through a large result", () => {
   const path = join(DATA, "append.jsonl");
   const tool = (id) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash" }] } });
   const result = (id, content = "") => ({ type: "user", timestamp: at(Date.now() + 1000), message: { content: [{ type: "tool_result", tool_use_id: id, content }] } });
   const append = (...entries) => appendFileSync(path, entries.map((row) => JSON.stringify(row)).join("\n") + "\n");
-  save(path, [tool("abandoned"), tool("earlier")], Date.now() - 1000);
+  save(path, [tool("abandoned"), tool("earlier"), tool("current"), tool("answered"), result("answered")], Date.now() - 1000);
   const row = open({ transcript: path });
   append(result("earlier"));
   assert.deepEqual(listWaiting().map((r) => r.id), [row.id]);
-  append(tool("current"), result("current", "x".repeat(70_000)));
+  append(result("current", "x".repeat(1_100_000)));
   utimesSync(path, 1, 1);
+  assert.deepEqual(listWaiting(), []);
+});
+
+test("request follows a line split at the opening offset and reads past oversized records", () => {
+  const path = join(DATA, "split.jsonl");
+  const progress = JSON.stringify({ type: "progress", text: "x".repeat(3_000_000) });
+  writeFileSync(path, progress.slice(0, 1000));
+  const row = open({ transcript: path, kind: "text", tool: null });
+  appendFileSync(path, progress.slice(1000) + "\n");
+  appendFileSync(path, JSON.stringify({ type: "progress" }) + "\n");
+  assert.deepEqual(listWaiting().map((r) => r.id), [row.id]);
+  appendFileSync(path, JSON.stringify({ type: "user", timestamp: at(Date.now() + 1000), message: { content: "Yes." } }) + "\n");
+  assert.deepEqual(listWaiting(), []);
+  const call = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "split", name: "Bash" }] } });
+  writeFileSync(path, call.slice(0, -2));
+  open({ transcript: path });
+  appendFileSync(path, call.slice(-2) + "\n" + JSON.stringify({
+    type: "user", timestamp: at(Date.now() + 1000), message: { content: [{ type: "tool_result", tool_use_id: "split" }] },
+  }) + "\n");
   assert.deepEqual(listWaiting(), []);
 });

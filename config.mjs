@@ -1,6 +1,6 @@
 // Settings schema, compatibility with older sessions and atomic file updates.
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, ROOT } from "./paths.mjs";
 import { installedModel, LOCAL_VOICES } from "./local.mjs";
@@ -91,7 +91,7 @@ const time = (v) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)
 const date = (v) => v !== null && Number.isFinite(Date.parse(str(v)));
 const projectName = (v) => typeof v === "string" && v.length >= 1 && v.length <= 80;
 const isoDate = (v) => {
-  const match = typeof v === "string" && v.match(/^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/);
+  const match = typeof v === "string" && v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/i);
   return match && date(v) && Number(match[3]) <= new Date(Date.UTC(Number(match[1]) + 400, Number(match[2]), 0)).getUTCDate();
 };
 const alias = (v) => str(v).replace(/[^\p{L}\p{M}\p{N} .'&-]/gu, "").trim().slice(0, 40);
@@ -290,14 +290,14 @@ export const configProblem = () => problem;
 function read(path) {
   let text;
   try {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (!stat && !lstatSync(path, { throwIfNoEntry: false })) return {};
+    if (!stat?.isFile()) return { error: "Config could not be read as a regular file.", unreadable: true };
     text = readFileSync(path, "utf8");
     const raw = JSON.parse(text.replace(/^\uFEFF/, ""));
     return isObject(raw) ? { text, raw } : { text, error: "Config must contain a JSON object." };
   } catch (e) {
     if (e instanceof SyntaxError) return { text, error: "Config contains invalid JSON." };
-    if (e.code === "ENOENT") {
-      try { if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return {}; } catch {}
-    }
     return { error: `Config could not be read (${e.code}).`, unreadable: true };
   }
 }
@@ -368,8 +368,11 @@ export function updateConfig(fn) {
     const after = normalize(edited);
     const text = jsonText(toFile(file.raw, after));
     const target = file.text === undefined ? CONFIG_PATH : realpathSync(CONFIG_PATH);
-    if (file.error && file.text !== undefined) atomicWrite(join(DATA, `config.broken-${Date.now()}-${randomUUID()}.json`), file.text);
-    atomicWrite(target, text);
+    if (file.text !== undefined && !statSync(target).isFile()) throw new Error("Config must be a regular file.");
+    const broken = file.error && file.text !== undefined && join(DATA, `config.broken-${Date.now()}-${randomUUID()}.json`);
+    if (broken) atomicWrite(broken, file.text);
+    try { atomicWrite(target, text); }
+    catch (e) { if (broken) rmSync(broken, { force: true }); throw e; }
     remember(text);
     if (file.error) for (const name of archives().slice(3)) rmSync(join(DATA, name), { force: true });
     problem = null;
@@ -572,8 +575,9 @@ function parseValue(text, allowed) {
 }
 
 export function configCommand(args) {
-  const prefixJson = args[0] === "--json";
-  const values = prefixJson ? args.slice(1) : [...args];
+  const values = [...args], prefix = values.indexOf("--json");
+  const prefixJson = prefix === 0 || prefix === 1;
+  if (prefixJson) values.splice(prefix, 1);
   const suffixJson = !values.includes("--") && values.at(-1) === "--json";
   if (suffixJson) values.pop();
   const json = prefixJson || suffixJson;

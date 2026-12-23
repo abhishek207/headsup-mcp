@@ -1,6 +1,6 @@
 // Atomic writes and short locks for the settings and alert history.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, lstatSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const pause = new Int32Array(new SharedArrayBuffer(4));
@@ -33,10 +33,10 @@ function release(path, owner) {
 
 function reap(path) {
   try {
-    const stat = statSync(path);
-    const [owner] = stat.isDirectory() ? readdirSync(path) : [];
-    if (!owner && Date.now() - stat.mtimeMs <= 5000) return;
+    const stat = lstatSync(path);
     if (!stat.isDirectory()) return rmSync(path);
+    const [owner] = readdirSync(path);
+    if (!owner && Date.now() - stat.mtimeMs <= 5000) return;
     const pid = Number(owner?.split("-")[0]);
     if (pid > 0) {
       try { process.kill(pid, 0); return; }

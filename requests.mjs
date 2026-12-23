@@ -47,52 +47,78 @@ export function closeRequest(idOrSession) {
   }
 }
 
-// A call or housekeeping row can be flushed after the hook. Look for an answer,
-// a completed turn (for permissions), or the result of an unambiguous tool call.
+// Keep at most one batch in memory. An oversized line may be skipped, but later lines still count.
+function* transcriptLines(fd, size, offset) {
+  let start = Math.max(0, offset - 128 * 1024);
+  const buffer = Buffer.allocUnsafe(Math.min(size - start, 2 * 1024 * 1024));
+  let skip = start > 0 && readSync(fd, buffer, 0, 1, start - 1) && buffer[0] !== 10;
+  while (start < size) {
+    const n = readSync(fd, buffer, 0, Math.min(buffer.length, size - start), start);
+    if (!n) break;
+    const end = buffer.lastIndexOf(10, n - 1) + 1;
+    if (end || start + n === size) {
+      const chunk = buffer.subarray(0, end || n);
+      for (let i = skip ? (chunk.indexOf(10) + 1 || chunk.length) : 0; i < chunk.length;) {
+        const j = chunk.indexOf(10, i);
+        const stop = j < 0 ? chunk.length : j;
+        yield [chunk.toString("utf8", i, stop), start + stop];
+        i = stop + 1;
+      }
+    }
+    skip = !end;
+    start += end || n;
+  }
+}
+
 function advanced(row, since) {
   if (!row.transcript) return false;
+  let fd;
   try {
     const size = transcriptSize(row.transcript);
-    if (size === null) return row.offset > 0;
-    const start = row.offset > size ? 0 : row.offset ?? 0;
-    if (size <= start) return false;
-    const buffer = Buffer.alloc(Math.min(size - start, 1024 * 1024));
-    const fd = openSync(row.transcript, "r");
-    let bytes;
-    try { bytes = readSync(fd, buffer, 0, buffer.length, start); } finally { closeSync(fd); }
-    const lines = buffer.toString("utf8", 0, bytes).split("\n");
-    const calls = new Set(row.callId ? [row.callId] : []);
-    const match = (id, name) => {
-      if (!row.callId && id && row.tool && (name === row.tool || (row.tool === "Bash" && name === "exec_command"))) calls.add(id);
+    if (size === null) return row.offset != null;
+    const offset = row.offset > size ? 0 : row.offset ?? 0;
+    if (size <= offset) return false;
+    fd = openSync(row.transcript, "r");
+    const pending = new Set();
+    let call = row.callId;
+    const match = (id, name, before) => {
+      if (call || typeof id !== "string" || !row.tool || (name !== row.tool && !(row.tool === "Bash" && name === "exec_command"))) return;
+      if (!before) call = id;
+      else {
+        pending.add(id);
+        if (pending.size > 64) pending.delete(pending.values().next().value);
+      }
     };
     const done = (id, after) => {
-      const current = calls.size === 1 && calls.has(id) && after;
-      calls.delete(id);
-      return current;
+      pending.delete(id);
+      return after && id && id === call;
     };
-    for (const line of lines) {
+    for (const [line, end] of transcriptLines(fd, size, offset)) {
       let entry;
       try { entry = JSON.parse(line); } catch { continue; }
       if (!entry || entry.isMeta || entry.isSidechain) continue;
-      const after = Date.parse(entry.timestamp) >= since;
+      const before = end <= offset;
+      if (!before && !call) call = [...pending].at(-1);
+      const after = !before && Date.parse(entry.timestamp) >= since;
       const p = entry.payload;
       const closed = row.kind !== "text" && ["task_complete", "turn_aborted"].includes(p?.type);
       if (after && entry.type === "event_msg" && (closed || ["task_started", "user_message"].includes(p?.type))) return true;
       if (entry.type === "response_item") {
         const output = ["function_call_output", "custom_tool_call_output"].includes(p?.type);
         if (output && done(p.call_id, after)) return true;
-        if (!output) match(p?.call_id, p?.name);
+        if (!output) match(p?.call_id, p?.name, before);
       }
       const content = entry.message?.content;
       if (entry.type === "user" && after && typeof content === "string") return true;
       if (!Array.isArray(content)) continue;
       if (entry.type === "user" && after && content.some((p) => p?.type === "text") && !content.some((p) => p?.type === "tool_result")) return true;
       for (const part of content) {
-        if (part?.type === "tool_use") match(part.id, part.name);
+        if (part?.type === "tool_use") match(part.id, part.name, before);
         if (part?.type === "tool_result" && done(part.tool_use_id, after)) return true;
       }
     }
-  } catch { /* Retry on the next read. */ }
+  } catch (e) { return e.code === "ENOENT" && row.offset != null; }
+  finally { if (fd !== undefined) closeSync(fd); }
   return false;
 }
 
