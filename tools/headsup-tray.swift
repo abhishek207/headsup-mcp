@@ -807,8 +807,9 @@ class CardController: NSObject, ObservableObject {
                 let window = NSWindow(contentRect: hv.frame, styleMask: .borderless, backing: .buffered, defer: false)
                 window.contentView = hv; hv.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
                 if let sv = find(hv), let text = sv.documentView as? NSTextView {
-                    text.sizeToFit(); text.scroll(NSPoint(x: 0, y: text.frame.height))
-                    meta["end"] = [sv.contentView.bounds.minY, sv.contentView.bounds.height, sv.contentView.bounds.width, text.frame.height]
+                    func state() -> [Double] { [sv.contentView.bounds.minY, sv.contentView.bounds.height, text.frame.minY, text.frame.height, sv.contentView.isFlipped ? 1 : 0].map { Double($0) } }
+                    meta["before"] = state(); text.sizeToFit(); meta["sized"] = state()
+                    text.scrollRangeToVisible(NSRange(location: text.string.utf16.count, length: 0)); meta["end"] = state()
                 }
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
                 meta["onAtEnd"] = acceptOn
