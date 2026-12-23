@@ -549,7 +549,8 @@ final class EndScrollView: NSScrollView {
         guard window != nil, contentView.bounds.height > 40, contentView.bounds.width > 200,
               let tv = documentView as? NSTextView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         lm.ensureLayout(for: tc)
-        let below = linesBelow(lm, tc, contentView.bounds.maxY)
+        // In the text's own coordinates: the text view does not sit at zero inside the box.
+        let below = linesBelow(lm, tc, contentView.documentVisibleRect.maxY)
         DispatchQueue.main.async { self.onScroll?(below) }
     }
 }
@@ -806,11 +807,7 @@ class CardController: NSObject, ObservableObject {
                 func find(_ v: NSView) -> EndScrollView? { (v as? EndScrollView) ?? v.subviews.lazy.compactMap(find).first }
                 let window = NSWindow(contentRect: hv.frame, styleMask: .borderless, backing: .buffered, defer: false)
                 window.contentView = hv; hv.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-                if let sv = find(hv), let text = sv.documentView as? NSTextView {
-                    func state() -> [Double] { [sv.contentView.bounds.minY, sv.contentView.bounds.height, text.frame.minY, text.frame.height, sv.contentView.isFlipped ? 1 : 0].map { Double($0) } }
-                    meta["before"] = state(); text.sizeToFit(); meta["sized"] = state()
-                    text.scrollRangeToVisible(NSRange(location: text.string.utf16.count, length: 0)); meta["end"] = state()
-                }
+                if let text = find(hv)?.documentView as? NSTextView { text.scrollRangeToVisible(NSRange(location: text.string.utf16.count, length: 0)) }
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
                 meta["onAtEnd"] = acceptOn
             }
