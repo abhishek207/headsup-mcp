@@ -18,6 +18,7 @@
 const platform = process.platform === "darwin" ? await import("./darwin.mjs") : process.platform === "win32" ? await import("./win32.mjs") : await import("./linux.mjs");
 
 export const {
+  privateGroup,
   words,
   chimes,
   extraPath,

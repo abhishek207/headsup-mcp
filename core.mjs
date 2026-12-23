@@ -6,7 +6,7 @@
 // macOS, Linux and Windows.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DATA, ROOT, claudeAppData } from "./paths.mjs";
@@ -152,24 +152,44 @@ export function alertVolume({ vol, muted }, limits, requested) {
 // playing.lock is JSON {pid, id?, before?, speaking?}; stop.json is JSON {id, t: Unix ms, quietUntil: ISO string|null}.
 // <pid>_<stop id>_<uuid>.pending are empty files for queued/rendering alerts; id names the active one.
 const accountHome = (() => { try { return userInfo().homedir; } catch { return ""; } })();
-const RUNTIME = process.env.HEADS_UP_RUNTIME || (accountHome && join(accountHome, ".headsup-playback"));
-const PLAY_LOCK = join(RUNTIME, "playing.lock"), STOP = join(RUNTIME, "stop.json");
-function runtimeReady() {
+const RUNTIME = (() => {
+  const path = process.env.HEADS_UP_RUNTIME || (accountHome && join(accountHome, ".headsup-playback"));
+  try { return path && join(realpathSync(dirname(path)), basename(path)); } catch { return ""; }
+})();
+const stopFile = (dir) => join(dir, "stop.json");
+const playbackLock = (dir) => join(dir, "playing.lock");
+const owned = (s) => s.isDirectory() && (!process.getuid || (s.uid === process.getuid() &&
+  !(s.mode & 0o002) && (!(s.mode & 0o020) || platform.privateGroup?.(s.gid))));
+function trustedParent(path) {
+  if (!process.getuid) return true;
+  for (;;) {
+    const s = statSync(path), parent = dirname(path);
+    if (!owned(s) && !(s.uid === 0 && (!(s.mode & 0o022) || (s.mode & 0o1000)))) return false;
+    if (parent === path) return true;
+    path = parent;
+  }
+}
+function localDir() {
   try {
-    if (!RUNTIME) return false;
-    if (process.getuid) {
-      const parent = lstatSync(dirname(RUNTIME));
-      if (!parent.isDirectory() || parent.uid !== process.getuid() || (parent.mode & 0o022)) return false;
+    const dir = realpathSync(DATA);
+    accessSync(dir, constants.W_OK | constants.X_OK);
+    return owned(statSync(dir)) ? dir : null;
+  } catch { return null; }
+}
+function playDir() {
+  try {
+    if (RUNTIME && trustedParent(dirname(RUNTIME))) {
+      if (!existsSync(RUNTIME)) try { mkdirSync(RUNTIME, { mode: 0o700 }); } catch (e) { if (e.code !== "EEXIST") throw e; }
+      const dir = lstatSync(RUNTIME);
+      accessSync(RUNTIME, constants.W_OK | constants.X_OK);
+      if (owned(dir) && (!process.getuid || (dir.mode & 0o777) === 0o700)) return RUNTIME;
     }
-    if (!lstatSync(RUNTIME, { throwIfNoEntry: false })) {
-      try { mkdirSync(RUNTIME, { mode: 0o700 }); } catch (e) { if (e.code !== "EEXIST") throw e; }
-    }
-    const dir = lstatSync(RUNTIME);
-    return dir.isDirectory() && (!process.getuid || (dir.uid === process.getuid() && (dir.mode & 0o777) === 0o700));
-  } catch { return false; }
+  } catch {}
+  return localDir();
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -178,112 +198,118 @@ const alive = (pid) => {
   }
 };
 
-async function takeOverStaleLock() {
-  // Rename first so only one process handles a given stale lock.
-  const mine = `${PLAY_LOCK}.${process.pid}.stale`;
-  try {
-    renameSync(PLAY_LOCK, mine);
-  } catch {
-    return; // someone else got it
-  }
-  const held = readJson(mine, null);
-  rmSync(mine, { force: true });
-  if (held?.before) await setVolume(held.before.vol, held.before.muted).catch(() => {});
-}
-
-export async function withPlayLock(fn, { waitMs = 180_000, cancelled, id } = {}) {
-  if (!runtimeReady()) return fn(() => {});
-  const owner = { pid: process.pid, id };
+export async function withPlayLock(fn, { waitMs = 180_000, cancelled, id, dir = playDir() } = {}) {
+  if (!dir) return fn(() => {});
+  const owner = { pid: process.pid, id }, lock = playbackLock(dir);
   const deadline = Date.now() + waitMs;
   for (;;) {
     if (cancelled?.()) return "you pressed Stop";
     try {
-      writeFileSync(PLAY_LOCK, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
-      break;
+      const acquired = withFileLock(`${lock}.guard`, () => {
+        const stat = lstatSync(lock, { throwIfNoEntry: false });
+        const held = stat?.isFile() ? readJson(lock, null) : null;
+        if (held ? alive(held.pid) : stat && Date.now() - stat.mtimeMs < 2000) return false;
+        if (stat) rmSync(lock, { force: true });
+        writeJson(lock, owner, (tmp, dest) => {
+          try { linkSync(tmp, dest); }
+          catch (e) {
+            if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(e.code)) throw e;
+            writeFileSync(dest, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
+          }
+          rmSync(tmp);
+        });
+        return held?.before ?? true;
+      });
+      if (acquired) {
+        if (acquired !== true) await setVolume(acquired.vol, acquired.muted).catch(() => {});
+        break;
+      }
     } catch (e) {
       if (["EACCES", "ENOENT", "ENOTDIR", "ENOSPC", "EPERM", "EROFS"].includes(e.code)) return fn(() => {});
-      if (e.code !== "EEXIST") throw e;
-    }
-    const held = readJson(PLAY_LOCK, null);
-    const age = Date.now() - (statSync(PLAY_LOCK, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-    // Unreadable for a minute means it was never finished being written.
-    if (held ? !alive(held.pid) : age > 60_000) {
-      await takeOverStaleLock();
-      continue;
+      if (!["EEXIST", "EBUSY"].includes(e.code)) throw e;
     }
     if (Date.now() > deadline) throw new Error("another alert is still playing");
     await sleep(200);
   }
   try {
     return await fn((before, speaking) => {
-      try { writeFileSync(PLAY_LOCK, JSON.stringify({ ...owner, before, speaking })); } catch {}
+      try { writeJson(lock, { ...owner, before, speaking }); } catch {}
     });
   } finally {
-    try { rmSync(PLAY_LOCK, { force: true }); } catch {}
+    try { rmSync(lock, { force: true }); } catch {}
   }
 }
 
 let stopCurrent = null;
 
-const stopState = () => runtimeReady() ? readJson(STOP, null) : null;
+const stopState = (dir = playDir()) => dir ? readJson(stopFile(dir), null) : null;
 const stopId = (marker) => typeof marker?.id === "string" && /^[a-f0-9-]{36}$/.test(marker.id)
   ? marker.id : Number.isFinite(marker?.t) ? String(marker.t) : "initial";
 const quietEnd = (now = Date.now(), stop = stopState()) => Date.parse(stop?.quietUntil) > now ? stop.quietUntil : null;
 const quietMessage = (until) => `Quiet until ${new Date(until).toLocaleString()}. Run headsup unmute to resume.`;
 export function resumePlayback() {
-  if (!runtimeReady()) return;
-  withFileLock(`${STOP}.lock`, () => {
-    const last = stopState();
-    if (last) writeJson(STOP, { ...last, quietUntil: null });
+  const dir = playDir();
+  if (dir) withFileLock(`${stopFile(dir)}.lock`, () => {
+    const last = stopState(dir);
+    if (last) writeJson(stopFile(dir), { ...last, pressed: null, quietUntil: null });
   });
 }
 
 export function stopPlaying({ quiet = false, minutes } = {}) {
-  if (typeof quiet !== "boolean" || (minutes !== undefined && (!quiet || !Number.isInteger(minutes) || minutes < 0 || minutes > 240)))
-    throw new ConfigValueError("Stop with quiet needs a whole number from 0 to 240 minutes.");
-  if (!runtimeReady()) throw new Error("The shared playback folder is unavailable or isn't private.");
-  const { quietUntil, duration, player, dropped } = withFileLock(`${STOP}.lock`, () => {
-    const last = stopState(), c = loadConfig(), t = Date.now();
-    const duration = c.stop.quiet_minutes;
-    const amount = quiet || (last?.t <= t && t - last.t <= 10_000) ? minutes ?? duration : 0;
+  const pressed = Date.now();
+  if (typeof quiet !== "boolean" || (minutes !== undefined && (!quiet || !Number.isInteger(minutes) || minutes < 1 || minutes > 240)))
+    throw new ConfigValueError("Stop with quiet needs a whole number from 1 to 240 minutes.");
+  const dir = playDir();
+  if (!dir) throw new Error("The playback folders are unavailable or aren't private.");
+  const { quietUntil, duration, player, stopped, dropped } = withFileLock(`${stopFile(dir)}.lock`, () => {
+    const last = stopState(dir), t = Date.now(), duration = loadConfig().stop.quiet_minutes;
+    const gap = last?.pressed == null ? Infinity : pressed - last.pressed;
     let quietUntil = quietEnd(t, last);
-    if (amount > 0) quietUntil = new Date(Math.max(Date.parse(quietUntil) || 0, Date.parse(c.muted_until) || 0, t + amount * 60_000)).toISOString();
-    const player = activePlayer();
-    const dropped = waitingCount(player, last);
-    writeJson(STOP, { id: randomUUID(), t, quietUntil });
-    return { quietUntil, duration, player, dropped };
+    if (!quiet && Math.abs(gap) < 1000 / 3) return { quietUntil, duration, stopped: false, dropped: 0 };
+    const amount = quiet || (gap >= 0 && gap <= 10_000) ? minutes ?? duration : 0;
+    if (amount > 0) quietUntil = new Date(Math.max(Date.parse(quietUntil) || 0, t + amount * 60_000)).toISOString();
+    const local = localDir(), player = activePlayer(dir), legacy = dir === local ? player : activePlayer(local);
+    const stopped = (player?.speaking && player.id?.split("_")[1] === stopId(last)) ||
+      (!legacy?.id && legacy?.started > (stopState(local)?.t ?? 0));
+    const dropped = waitingCount(dir, player, last);
+    writeJson(stopFile(dir), { id: randomUUID(), t, pressed, quietUntil });
+    if (local && dir !== local) try { writeJson(stopFile(local), { t }); } catch {}
+    return { quietUntil, duration, player, stopped: Boolean(stopped), dropped };
   });
-  const stopped = Boolean(player?.speaking);
   if (player?.pid === process.pid) stopCurrent?.();
   const cleared = dropped ? `Dropped ${dropped} waiting or recording ${dropped === 1 ? "alert" : "alerts"}.` : "";
   const action = [stopped ? "Stopped the alert." : "", cleared].filter(Boolean).join(" ") || "No alerts to stop.";
   const next = duration ? `Press Stop again within 10 seconds to stay quiet for ${duration} ${duration === 1 ? "minute" : "minutes"}.` : "Quiet time after a second Stop is off.";
-  return { stopped, dropped, quietUntil, message: `${action} ${quietUntil ? quietMessage(quietUntil) : next}` };
+  return { stopped, dropped, quietUntil, message: `${action} ${quietUntil ? quietMessage(quietUntil) : next}${dir === RUNTIME ? "" : " Stop reached this settings folder only."}` };
 }
 
-const activePlayer = () => {
-  const held = runtimeReady() && readJson(PLAY_LOCK, null);
-  return held?.pid > 0 && alive(held.pid) ? held : null;
+const activePlayer = (dir = playDir()) => {
+  try {
+    const file = dir && playbackLock(dir), stat = file && lstatSync(file, { throwIfNoEntry: false });
+    const held = stat?.isFile() && readJson(file, null);
+    return alive(held?.pid) ? { ...held, started: stat.mtimeMs } : null;
+  } catch { return null; }
 };
-export const isPlaying = () => Boolean(activePlayer()?.speaking);
+const speaks = (player) => Boolean(player && (player.speaking || !player.id));
+export const isPlaying = () => speaks(activePlayer()) || speaks(activePlayer(localDir()));
 
-function waitingCount(player, stop) {
+function waitingCount(dir, player, stop) {
   let waiting = 0;
   const generation = stopId(stop);
   try {
-    for (const name of runtimeReady() ? readdirSync(RUNTIME) : []) {
+    for (const { name } of dir ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()) : []) {
       if (!name.endsWith(".pending") || (player?.speaking && name === player.id)) continue;
       const [pid, marker] = name.split("_");
       if (Number(pid) > 0 && alive(Number(pid))) waiting += Number(marker === generation);
-      else rmSync(join(RUNTIME, name), { force: true });
+      else try { rmSync(join(dir, name), { force: true }); } catch {}
     }
   } catch { /* The shared folder can disappear. */ }
   return waiting;
 }
 
 export function playbackState() {
-  const player = activePlayer(), stop = stopState();
-  return { playing: Boolean(player?.speaking), waiting: waitingCount(player, stop), quietUntil: quietEnd(Date.now(), stop) };
+  const dir = playDir(), player = activePlayer(dir), stop = stopState(dir);
+  return { playing: speaks(player) || speaks(activePlayer(localDir())), waiting: waitingCount(dir, player, stop), quietUntil: quietEnd(Date.now(), stop) };
 }
 
 // The mic or camera opening while an alert speaks (dictation, a call): stop at once.
@@ -311,7 +337,7 @@ function watchCalls(c, stop) {
 // when a long line is still being made. Resolves to null, or to why it was stopped.
 // tune ("headphones" | "speakers"): test-only tone override (only with force); volume caps
 // always follow the real output device.
-const play = (items, c, requested, { cancelled, force = false, tune = null, id }) =>
+const play = (items, c, requested, { cancelled, force = false, tune = null, id, dir }) =>
   withPlayLock(async (remember) => {
     if (cancelled()) return "you pressed Stop";
     let before = null;
@@ -329,7 +355,7 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
       child?.abort();
       wake?.();
     };
-    stopCurrent = () => { if (cancelled()) stop("you pressed Stop"); };
+    stopCurrent = () => { if (!why && cancelled()) stop("you pressed Stop"); return why; };
     let keyStart, endKeys;
     const startKeys = () => {
       if (!keyStart && !why && c.stop.shortcut !== "off" && platform.stopKeys)
@@ -348,12 +374,15 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
         needVol ? getVolume().catch(() => null) : null,
         needDevice ? outputDevice().catch(() => ({ name: "unknown", headphones: true })) : null,
       ]);
+      if (stopCurrent()) return why;
       const realHeadphones = device ? device.headphones : true;
       if (current) {
         const vol = alertVolume(current, realHeadphones ? c.volume.headphones : c.volume.speakers, requested);
         if (vol !== null) {
-          before = { ...current, set: vol };
-          remember(before);
+          const restore = { ...current, set: vol };
+          remember(restore);
+          if (stopCurrent()) return why;
+          before = restore;
           await setVolume(vol, false);
         }
       }
@@ -363,8 +392,9 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
       const playFile = async (file, opts) => {
         const target = tuning === "off" ? file : await tunedFile(file, tuning, { ...opts, signal: child.signal });
         for (const f of new Set([target, file])) {
-          if (why || !f) return;
+          if (stopCurrent() || !f) return;
           markSpeaking();
+          if (stopCurrent()) return;
           const playing = platform.play(f, child.signal);
           startKeys();
           if (await playing.then(() => true, () => false)) return;
@@ -377,6 +407,7 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
       // the platform has one, so there's no gap between sentences; else what's ready is
       // joined into one file, so a slow computer pays a player's start-up as rarely as it can.
       const playPieces = async (pieces) => {
+        if (stopCurrent()) return;
         const pi = pieces[Symbol.asyncIterator]();
         child = new AbortController();
         const out = platform.playStream(child.signal, headphoneFilter(tuning));
@@ -385,17 +416,18 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
         // If the next sentence is late, keep the player fed with silence: a player left
         // with nothing to play can drop what comes after.
         const keep = out && setInterval(() => {
-          if (began && written - (Date.now() - began) / 1000 < 0.35) (out.write(silence(200)), (written += 0.2));
+          if (!stopCurrent() && began && written - (Date.now() - began) / 1000 < 0.35) (out.write(silence(200)), (written += 0.2));
         }, 100);
         try {
           while (!why) {
             const next = await Promise.race([pi.next(), halted]);
-            if (why || !next || next.done) break;
+            if (stopCurrent() || !next || next.done) break;
             const batch = [next.value, ...pieces.drain()];
             const pcm = batch.map((x) => (typeof x === "number" ? silence(x) : pcmOf(readFileSync(x))));
             if (out && !out.failed && pcm.every(Boolean)) {
               const all = Buffer.concat(pcm);
               markSpeaking();
+              if (stopCurrent()) break;
               out.write(all);
               startKeys();
               began ||= Date.now();
@@ -409,7 +441,7 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
               rmSync(f, { force: true });
             } else for (const x of batch) await (typeof x === "number" ? Promise.race([sleep(x), halted]) : playFile(x));
           }
-          if (out && !why) await Promise.race([out.end(), halted]);
+          if (out && !stopCurrent()) await Promise.race([out.end(), halted]);
         } finally {
           clearInterval(keep);
           if (why) pi.return?.().catch(() => {});
@@ -419,7 +451,7 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
       };
       while (!why) {
         const next = await Promise.race([it.next(), halted]);
-        if (why || !next || next.done) break;
+        if (stopCurrent() || !next || next.done) break;
         const item = next.value;
         if (typeof item === "number") await Promise.race([sleep(item), halted]);
         else if (item?.pieces) await playPieces(item.pieces);
@@ -446,7 +478,7 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id }
         if (!now || same || louder) await setVolume(before.vol, before.muted).catch(() => {});
       }
     }
-  }, { id, cancelled });
+  }, { id, cancelled, dir });
 
 // What one alert plays: the chime, then the clip (or a long line's pieces as they're
 // made), repeated with 300 ms between.
@@ -712,7 +744,7 @@ export const maxChars = (voice, c) => (voiceInfo(voice, c)?.provider === "local"
 
 export function alert(status, { repeat = 1, volume, force = false, preview = false, since = Date.now(), source = "claude", app = "other", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
   if (!Object.hasOwn(STATUSES, status)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
-  const stop = stopState();
+  const dir = playDir(), stop = stopState(dir);
   const c = loadConfig();
   const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
   if (!clipFor(voiceInfo(useVoice, c)?.fallback ?? useVoice, status)) return { ok: false, error: `Voice "${useVoice}" has no clip for "${status}".` };
@@ -737,12 +769,13 @@ export function alert(status, { repeat = 1, volume, force = false, preview = fal
   const id = reason ? undefined : randomUUID();
   const row = { status, source, app, voice: useVoice, ...(project && { project }), ...(thread && { thread }), ...meta, detail: level };
   const ticket = `${process.pid}_${stopId(stop)}_${id}.pending`;
-  try { if (id && runtimeReady()) writeFileSync(join(RUNTIME, ticket), "", { flag: "wx", mode: 0o600 }); } catch {}
+  try { if (id && dir) writeFileSync(join(dir, ticket), "", { flag: "wx", mode: 0o600 }); } catch {}
   const logged = record({ ...row, ...(said && { message: said }), ...(id && { id }), result: reason ? "skipped" : "played", ...(reason && { reason }) });
   if (reason) return { ok: true, played: false, reason, done: logged };
   const cancelled = () => {
-    const marker = stopState();
-    return (marker && stopId(marker) !== stopId(stop)) || (!preview && quietEnd(Date.now(), marker));
+    const current = playDir(), marker = stopState(current), now = Date.now();
+    return (current === dir ? marker && stopId(marker) !== stopId(stop) : marker?.t > since && marker.t <= now) ||
+      (!preview && quietEnd(now, marker));
   };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
   const times = clamp(repeat, 1, 3, 1);
@@ -776,14 +809,14 @@ export function alert(status, { repeat = 1, volume, force = false, preview = fal
     .then(async () => {
       const p = await prepared;
       const bell = c.chime ? chime() : null;
-      const stopped = p.stopped ?? await play(sequence(p, times, bell), c, vol, { cancelled, force, tune, id: ticket });
+      const stopped = p.stopped ?? await play(sequence(p, times, bell), c, vol, { cancelled, force, tune, id: ticket, dir });
       if (stopped) stoppedLog = record({ status, source, app, voice: useVoice, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`))
     .finally(() => {
       clearInterval(poll);
       if (cancelled()) render.abort();
-      try { if (runtimeReady()) rmSync(join(RUNTIME, ticket), { force: true }); } catch {}
+      try { if (dir) rmSync(join(dir, ticket), { force: true }); } catch {}
     });
   const greet = namedGreeting ? projectGreeting(project, c) : GREETING;
   const line = `${greet} ${said && (c.live.enabled || force) ? said : textFor(status, c)}`;

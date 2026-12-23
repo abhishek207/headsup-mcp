@@ -240,7 +240,7 @@
   .mute-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
   .mute-head b { font-size: 14px; font-weight: 600; }
   .mute-head span { font-size: 13px; color: var(--ink-2); }
-  .segmented { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .segmented { display: grid; grid-template-columns: repeat(3, 1fr); }
   .segmented button { height: 32px; font-size: 13px; }
   .segmented button:hover:not(:disabled) { background: var(--glass-strong); }
   .segmented button:disabled { opacity: .4; cursor: default; }
@@ -268,8 +268,11 @@
   a.btn { text-decoration: none; }
   .banner { grid-column: 1 / -1; min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px; border-radius: 22px; }
   .stop-bar { align-items: center; }
+  .stop-bar[data-mode="speaking"] { position: sticky; top: 12px; z-index: 20; background: var(--glass-strong); }
   .stop-bar[data-mode="speaking"] .lamp { background: var(--accent); box-shadow: 0 0 0 5px var(--accent-soft), var(--lamp-glow); }
   .banner-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+  #stopQuietBtn { height: 34px; font-size: 13px; font-weight: 500; color: var(--ink-2); background: transparent; border-color: var(--divider); box-shadow: none; }
+  #stopQuietBtn:hover { color: var(--ink); background: var(--glass-strong); }
   .banner-body { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
   .banner-body .text { min-width: 0; flex: 1; }
   .banner .lamp { margin-top: 5px; background: var(--amber); box-shadow: 0 0 0 5px var(--amber-soft), var(--amber-glow); }
@@ -454,14 +457,13 @@
     .row { flex-wrap: wrap; }
     .row .controls { justify-content: flex-start; width: 100%; }
     input[type=range] { flex: 1; width: auto; }
-    .segmented { grid-template-columns: repeat(2, 1fr); border-radius: 18px; }
     .row-head .segmented { width: 100%; }
     .segmented.cols-3 { grid-template-columns: repeat(3, 1fr); border-radius: 999px; }
     .segmented.cols-4 { grid-template-columns: repeat(4, 1fr); border-radius: 999px; }
     .segmented button[role="radio"] { padding: 0 6px; }
     .example-box { flex-direction: column; align-items: flex-start; }
     .banner { flex-direction: column; align-items: flex-start; }
-    .stop-bar { align-items: stretch; }
+    .stop-bar { align-items: stretch; padding: 12px 16px; gap: 10px; }
     .stop-bar .banner-actions .btn { flex: 1; }
     dialog.dialog { padding: 18px; }
     .dialog-actions .btn { flex: 1; }
@@ -520,7 +522,6 @@
         <button data-mute="15">15 min</button>
         <button data-mute="60">1 hour</button>
         <button data-mute="240">4 hours</button>
-        <button data-mute="0" id="unmuteBtn">Unmute</button>
       </div>
     </div>
 
@@ -1012,16 +1013,24 @@ async function play(id, voice, preview = true) {
 // While an alert speaks (from any session), Play test turns into Stop.
 const PLAY_ICON = '<svg viewBox="0 0 10 12" aria-hidden="true"><path d="M0 0l10 6-10 6z" fill="currentColor"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" rx="2" fill="currentColor"/></svg>';
-let stopAgainUntil = 0, playbackEpoch = 0;
+let stopAgainUntil = 0, playbackEpoch = 0, lastStopAt = 0;
+function revealBehindStop(el) {
+  const bar = $("#stopBar");
+  if (bar.hidden || bar.dataset.mode !== "speaking" || !el || el === document.body || bar.contains(el)) return;
+  const bounds = el.getBoundingClientRect?.(), barBounds = bar.getBoundingClientRect?.();
+  if (bounds?.bottom > barBounds?.top && bounds.top < barBounds.bottom + 12) scrollBy(0, bounds.top - barBounds.bottom - 12);
+}
 function showPlaying(on) {
   S.playing = on;
   const b = $("#testBtn"), bar = $("#stopBar"), waiting = S.waiting || 0, active = Boolean(on || waiting > 0);
   b.innerHTML = (on ? STOP_ICON : PLAY_ICON) + (on ? "Stop" : "Play test");
   b.setAttribute("aria-label", on ? "Stop the alert that's speaking" : "Play a test alert");
+  b.classList?.toggle("primary", !on);
   const until = [S.quietUntil, S.config.muted_until].filter(Boolean).sort().at(-1), quiet = Date.parse(until) > Date.now();
   const again = !quiet && stopAgainUntil > Date.now();
   const prev = bar.contains(document.activeElement) ? document.activeElement : null;
   bar.hidden = !active && !quiet && !again;
+  if (document.documentElement) document.documentElement.style.scrollPaddingTop = active ? (bar.offsetHeight || 130) + 24 + "px" : "";
   if (bar.hidden) return prev && $("#stateTitle").focus();
   const mins = S.config.stop?.quiet_minutes ?? 10;
   bar.dataset.mode = active ? "speaking" : "quiet";
@@ -1035,9 +1044,12 @@ function showPlaying(on) {
   $("#stopQuietBtn").textContent = `Stop and stay quiet (${mins} min)`;
   $("#resumeBtn").hidden = !quiet || active;
   if (prev?.hidden) (active || again ? $("#stopBtn") : $("#resumeBtn")).focus();
+  if (active) revealBehindStop(document.activeElement);
 }
 async function stopNow(quiet = false) {
   const requested = Date.now();
+  if (!quiet && requested - lastStopAt < 1000 / 3) return;
+  lastStopAt = requested;
   playbackEpoch++;
   try {
     const r = await api("/api/stop", quiet ? { quiet: true } : {});
@@ -1068,7 +1080,7 @@ function stateView() {
   const c = S.config, here = S.here.location;
   if (!c.enabled) return ["off", "Off", "Claude's alerts are skipped until you turn them back on."];
   const b = S.blocked;
-  if (b?.startsWith("muted")) return ["amber", "Muted", "Alerts resume at " + clock(c.muted_until) + "."];
+  if (b?.startsWith("muted")) return ["amber", "Muted", "Paused by mute or Stop."];
   if (b === "not at a saved location") return ["amber", "Silent here", "This network isn't one of your saved locations."];
   if (b?.startsWith("location lock")) return ["amber", "Silent", "Location lock is on, but no locations are saved yet."];
   if (b?.startsWith("quiet hours")) return ["amber", "Quiet hours", "Alerts resume at " + c.quiet_hours.end + "."];
@@ -1136,9 +1148,8 @@ function render() { keepFocus(() => {
   $("#stateText").textContent = text;
   $("#powerBtn").textContent = c.enabled ? "Turn off" : "Turn on";
   showPlaying(Boolean(S.playing));
-  const muted = c.muted_until && new Date(c.muted_until) > new Date();
-  $("#muteText").textContent = muted ? "Until " + clock(c.muted_until) : "Not muted";
-  $("#unmuteBtn").disabled = !muted;
+  const muted = Date.parse([S.quietUntil, c.muted_until].filter(Boolean).sort().at(-1)) > Date.now();
+  $("#muteText").textContent = muted ? "Mute duration" : "Not muted";
 
   const net = S.here.networks[0];
   $("#factLocation").textContent = S.here.location ?? (net ? "Unsaved network" : "Offline");
@@ -1567,8 +1578,9 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.id === "sayText") $("#sayBtn").click();
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target.id === "agentText" && agentDirty()) saveAgents();
   if (e.key === "Escape" && e.target.id === "wordingText") { editing = null; render(); }
-  else if (e.key === "Escape" && !$("#reportDialog").open && !e.target.matches?.("input, textarea") && (S?.playing || S?.waiting > 0 || Date.now() < stopAgainUntil)) stopNow();
+  else if (e.key === "Escape" && !e.repeat && !$("#reportDialog").open && !e.target.matches?.("input, textarea") && (S?.playing || S?.waiting > 0 || Date.now() < stopAgainUntil)) stopNow();
 });
+document.addEventListener("focusin", (e) => revealBehindStop(e.target));
 const THEMES = ["auto", "light", "dark"];
 let themeMigrated = false, migratingTheme = null;
 const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
@@ -1716,7 +1728,7 @@ document.addEventListener("click", (e) => {
   }
   if (b.id === "stopBtn") return stopNow();
   if (b.id === "stopQuietBtn") return stopNow(true);
-  if (b.id === "resumeBtn") return save({ muted_until: null });
+  if (b.id === "resumeBtn") return save({ muted_until: null }).then((ok) => { if (ok) lastStopAt = 0; });
   if (b.id === "testBtn") return S.playing ? stopNow() : play(wave.id);
   if (b.id === "powerBtn") return save(() => ({ enabled: !S.config.enabled }));
   if (b.dataset.mute !== undefined) {
