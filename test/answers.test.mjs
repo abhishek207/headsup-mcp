@@ -51,7 +51,9 @@ const hook = (event, reply, app = "claude-code") => {
   assert.equal(p.status, 0, p.stderr || p.error?.message);
   return p.stdout ? JSON.parse(p.stdout) : null;
 };
-function cards() {
+// The fake card also notes when its input closes. A killed card can do that late, during the next test.
+const cards = () => rows().filter((c) => !c.eof);
+function rows() {
   try { return readFileSync(cardFile, "utf8").trim().split("\n").map(JSON.parse); } catch { return []; }
 }
 async function until(predicate) {
@@ -303,7 +305,7 @@ test("the card's input closes as soon as the hook is killed", async () => {
   const p = startHook("killed", { mode: "hang" });
   await until(() => cards().length === 1);
   p.child.kill("SIGKILL");
-  await until(() => cards().some((c) => c.eof));
+  await until(() => rows().some((c) => c.eof));
 });
 
 // Finding 5.
