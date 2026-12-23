@@ -17,9 +17,14 @@
 // app use one (an app that is still using it has no stop time yet).
 
 using System;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -130,6 +135,69 @@ static class HeadsUpWin {
     [DllImport("advapi32.dll")]
     static extern void CredFree(IntPtr credential);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Message {
+        public IntPtr Window;
+        public uint Id;
+        public UIntPtr WParam;
+        public IntPtr LParam;
+        public uint Time, X, Y, Private;
+    }
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out Message msg, IntPtr window, uint first, uint last, uint remove);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+    static bool PlayerAlive(string path) {
+        try {
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var text = new StreamReader(file)) {
+                var match = Regex.Match(text.ReadToEnd(), @"""pid""\s*:\s*(\d+)");
+                using (var player = Process.GetProcessById(int.Parse(match.Groups[1].Value)))
+                    return !player.HasExited && player.ProcessName.StartsWith("node", StringComparison.OrdinalIgnoreCase);
+            }
+        } catch { return false; }
+    }
+
+    static int Keys(string[] args) {
+        if (args.Length != 9 || args[1] != "--node" || args[3] != "--cli" || args[5] != "--playing" || args[7] != "--shortcut") return 2;
+        var keys = (args[8] == "auto" ? "ctrl+alt+." : args[8]).Split('+');
+        var key = keys[keys.Length - 1].ToUpperInvariant();
+        if (keys.Length < 2 || !Regex.IsMatch(key, @"\A[A-Z0-9.]\z")) return 2;
+        uint mods = 0x4000; // MOD_NOREPEAT
+        for (int i = 0; i < keys.Length - 1; i++) {
+            int bit = Array.IndexOf(new[] { "alt", "ctrl", "shift" }, keys[i]);
+            if (bit < 0 || (mods & (1u << bit)) != 0) return 2;
+            mods |= 1u << bit;
+        }
+        bool first;
+        using (var mutex = new Mutex(true, @"Local\HeadsUpStopShortcut", out first)) {
+            if (!first) return 0;
+            if (!RegisterHotKey(IntPtr.Zero, 1, mods, key == "." ? 0xBEu : key[0])) {
+                Console.Error.WriteLine("The Stop shortcut could not be registered.");
+                return 1;
+            }
+            try {
+                Message msg;
+                PeekMessage(out msg, IntPtr.Zero, 0, 0, 0);
+                Console.WriteLine(GetCurrentThreadId());
+                var eof = Task.Factory.StartNew(() => Console.In.ReadToEnd());
+                var clock = Stopwatch.StartNew();
+                while (true) {
+                    if (!eof.IsCompleted || PlayerAlive(args[6])) clock.Restart();
+                    else if (clock.ElapsedMilliseconds >= 10000) break;
+                    while (PeekMessage(out msg, IntPtr.Zero, 0x0312, 0x0312, 1)) {
+                        if (msg.WParam != (UIntPtr)1) continue;
+                        var start = new ProcessStartInfo(args[2], "\"" + args[4] + "\" stop") { UseShellExecute = false, CreateNoWindow = true };
+                        try { using (Process.Start(start)) {} } catch {}
+                    }
+                    Thread.Sleep(100);
+                }
+            } finally { UnregisterHotKey(IntPtr.Zero, 1); }
+        }
+        return 0;
+    }
+
     static int Main(string[] args) {
         try {
             string command = args.Length > 0 ? args[0] : "";
@@ -140,6 +208,7 @@ static class HeadsUpWin {
                 case "media": return Media();
                 case "dnd": return Dnd();
                 case "idle": return Idle();
+                case "keys": return Keys(args);
                 case "cred-read": return args.Length > 1 ? CredReadCommand(args[1]) : Usage();
                 case "cred-write": return args.Length > 2 ? CredWriteCommand(args[1], args[2]) : Usage();
                 case "cred-delete": return args.Length > 1 ? (CredDelete(args[1], GenericCredential, 0) ? 0 : 1) : Usage();

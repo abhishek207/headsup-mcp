@@ -99,14 +99,18 @@ export function detectorProblems(c = loadConfig(), probe = probeDetectors()) {
 // The reason an alert is skipped while Focus (macOS) or Do Not Disturb (Linux, Windows) is on.
 export const focusReason = (name) => (name === platform.words.focus ? `${name} is on` : `${platform.words.focus} is on (${name})`);
 
+export const popupBlocked = (c) => platform.screenLocked?.() || blockedReason(null, c);
+
 // Returns null if the alert may play, otherwise the reason it is blocked.
 export function blockedReason(status, c = loadConfig(), now = Date.now()) {
-  if (process.env.HEADS_UP_DISABLED === "1") return "disabled by HEADS_UP_DISABLED=1";
-  if (!c.enabled) return "voice alerts are switched off";
-  if (process.env.HEADS_UP_ASSUME_AUDIO !== "1" && !platform.audioReady()) return "no sound output on this machine (a remote or headless session)";
+  if (status !== null) {
+    if (process.env.HEADS_UP_DISABLED === "1") return "disabled by HEADS_UP_DISABLED=1";
+    if (!c.enabled) return "voice alerts are switched off";
+    if (process.env.HEADS_UP_ASSUME_AUDIO !== "1" && !platform.audioReady()) return "no sound output on this machine (a remote or headless session)";
+  }
   const mutedUntil = Math.max(Date.parse(c.muted_until) || 0, Date.parse(quietEnd(now)) || 0);
   if (mutedUntil > now) return `muted until ${hhmm(mutedUntil)}`;
-  if (!c.statuses[status]) return `the "${status}" alert is switched off`;
+  if (status !== null && !c.statuses[status]) return `the "${status}" alert is switched off`;
   if (c.quiet_hours.enabled && inQuietHours(c.quiet_hours, new Date(now))) return `quiet hours (${c.quiet_hours.start}–${c.quiet_hours.end})`;
   if (c.location_lock) {
     if (!c.locations.length) return "location lock is on but no locations are saved";
@@ -121,6 +125,7 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
     if (m && c.calls.camera && m.camera) return "you're on a call (camera in use)";
     if (m && c.calls.mic && m.mic) return "you're on a call (microphone in use)";
   }
+  if (status === null) return null;
   if (c.away.enabled) {
     const idle = idleSeconds();
     if (idle !== null && idle < c.away.idle_seconds) return `you're at the keyboard (active ${Math.round(idle)}s ago)`;
@@ -182,6 +187,7 @@ function playDir() {
   } catch {}
   return localDir();
 }
+export function playbackPath(dir = playDir()) { return dir ? playbackLock(dir) : null; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -240,7 +246,7 @@ let stopCurrent = null;
 const stopState = (dir = playDir()) => dir ? readJson(stopFile(dir), null) : null;
 const stopId = (marker) => typeof marker?.id === "string" && /^[a-f0-9-]{36}$/.test(marker.id)
   ? marker.id : Number.isFinite(marker?.t) ? String(marker.t) : "initial";
-const quietEnd = (now = Date.now(), stop = stopState()) => Date.parse(stop?.quietUntil) > now ? stop.quietUntil : null;
+export const quietEnd = (now = Date.now(), stop = stopState()) => Date.parse(stop?.quietUntil) > now ? stop.quietUntil : null;
 const quietMessage = (until) => `Quiet until ${new Date(until).toLocaleString()}. Run headsup unmute to resume.`;
 export function resumePlayback() {
   const dir = playDir();
@@ -351,6 +357,11 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id, 
       wake?.();
     };
     stopCurrent = () => { if (!why && cancelled()) stop("you pressed Stop"); return why; };
+    let keyStart, endKeys;
+    const startKeys = () => {
+      if (dir && !keyStart && !why && c.stop.shortcut !== "off" && platform.stopKeys)
+        keyStart = setImmediate(() => { if (!why) endKeys = platform.stopKeys(c.stop.shortcut, playbackPath(dir)); });
+    };
     const unwatch = force ? () => {} : watchCalls(c, stop);
     // The marker works even when the player started from another plugin copy or settings folder.
     const stopPoll = setInterval(stopCurrent, 300);
@@ -385,7 +396,9 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id, 
           if (stopCurrent() || !f) return;
           markSpeaking();
           if (stopCurrent()) return;
-          if (await platform.play(f, child.signal).then(() => true, () => false)) return;
+          const playing = platform.play(f, child.signal);
+          startKeys();
+          if (await playing.then(() => true, () => false)) return;
         }
       };
       // Stop must not wait for the next sentence of a long line to be made.
@@ -417,6 +430,7 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id, 
               markSpeaking();
               if (stopCurrent()) break;
               out.write(all);
+              startKeys();
               began ||= Date.now();
               written += pcmSeconds(all);
               continue;
@@ -451,6 +465,8 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id, 
       if (why) it.return?.().catch(() => {});
       return why;
     } finally {
+      clearImmediate(keyStart);
+      endKeys?.();
       unwatch();
       clearInterval(stopPoll);
       stopCurrent = null;

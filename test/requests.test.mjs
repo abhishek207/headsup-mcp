@@ -15,7 +15,7 @@ const save = (path, rows, timestamp) => {
 
 test("a growing Claude transcript only closes a permission after clear progress", () => {
   const path = join(DATA, "claude.jsonl");
-  const row = open({ transcript: path });
+  const row = open({ transcript: path, callId: "shell" });
   const t = Date.parse(row.t);
   const tool = (id, name) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name }] } });
   const result = (id) => ({ type: "user", timestamp: at(t + 1000), message: { content: [{ type: "tool_result", tool_use_id: id }] } });
@@ -58,13 +58,13 @@ test("request listing tolerates a missing transcript, expired rows and stale tem
 });
 
 
-test("request follows the newest unanswered pre-offset call through a large result", () => {
+test("request follows the native call ID through a large result", () => {
   const path = join(DATA, "append.jsonl");
   const tool = (id) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash" }] } });
   const result = (id, content = "") => ({ type: "user", timestamp: at(Date.now() + 1000), message: { content: [{ type: "tool_result", tool_use_id: id, content }] } });
   const append = (...entries) => appendFileSync(path, entries.map((row) => JSON.stringify(row)).join("\n") + "\n");
   save(path, [tool("abandoned"), tool("earlier"), tool("current"), tool("answered"), result("answered")], Date.now() - 1000);
-  const row = open({ transcript: path });
+  const row = open({ transcript: path, callId: "current" });
   append(result("earlier"));
   assert.deepEqual(listWaiting().map((r) => r.id), [row.id]);
   append(result("current", "x".repeat(1_100_000)));
@@ -84,7 +84,7 @@ test("request follows a line split at the opening offset and reads past oversize
   assert.deepEqual(listWaiting(), []);
   const call = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "split", name: "Bash" }] } });
   writeFileSync(path, call.slice(0, -2));
-  open({ transcript: path });
+  open({ transcript: path, callId: "split" });
   appendFileSync(path, call.slice(-2) + "\n" + JSON.stringify({
     type: "user", timestamp: at(Date.now() + 1000), message: { content: [{ type: "tool_result", tool_use_id: "split" }] },
   }) + "\n");

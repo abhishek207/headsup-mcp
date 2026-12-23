@@ -5,7 +5,8 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 15 }] }
     ],
     "PermissionRequest": [
-      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code --stash-permission", "async": true, "timeout": 15 }] }
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code --stash-permission", "async": true, "timeout": 15 }] },
+      { "hooks": [{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/popup-hook.cjs","claude-code"],"timeout":135,"onFailure":"continue"}] }
     ],
     "Notification": [
       {
@@ -17,7 +18,9 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 3 }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 15 }] }
-    ]
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" claude-code", "async": true, "timeout": 15 }] },
+      { "hooks": [{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/popup-hook.cjs","claude-code"],"timeout":135,"onFailure":"continue"}] }
+    ],
+    "PreToolUse": [{ "matcher": "^AskUserQuestion$", "hooks": [{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/popup-hook.cjs","claude-code"],"timeout":135,"onFailure":"continue"}] }]
   }
 }

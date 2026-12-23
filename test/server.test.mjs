@@ -1,7 +1,7 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -178,6 +178,11 @@ test("MCP server: the folder argument names the project the work happened in", (
   assert.equal(call({}), "kosh");
   assert.equal(call({ folder: worked }), "brand-bakery-hub");
   for (const bad of ["brand-bakery-hub", join(DATA, "missing"), dirname(SERVER), 42]) assert.equal(call({ folder: bad }), "kosh", `ignored: ${bad}`);
+});
+
+const missingPackageFiles = () => json("package.json").files.filter((f) => !existsSync(new URL(`../${f}`, import.meta.url)));
+test("package: every listed file exists", () => {
+  assert.deepEqual(missingPackageFiles(), []);
 });
 
 test("package: every root module ships, and the dev tools don't", () => {

@@ -1,6 +1,6 @@
 {
   "name": "headsup-mcp",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "mcpName": "io.github.abhishek207/headsup-mcp",
   "description": "Spoken notifications on Mac, Linux and Windows (early) when Claude Code or Codex finishes a task or needs you.",
   "keywords": [
@@ -80,6 +80,11 @@
     "local.mjs",
     "paths.mjs",
     "requests.mjs",
+    "tools/headsup-tray.swift",
+    "popup-hook.cjs",
+    "tray.mjs",
+    "remind.mjs",
+    "popup.mjs",
     "report.mjs",
     "say.mjs",
     "server.mjs",

@@ -581,11 +581,34 @@
             <label class="switch"><input type="checkbox" data-k="hooks.long_turn" aria-label="When a long task finishes"><span></span></label>
           </div>
         </div>
-        <div class="row">
-          <div class="text"><div class="title">Remind me when Claude is waiting</div><div class="desc">Plays Reminder after Claude has waited on you for about a minute.</div></div>
-          <div class="controls"><label class="switch"><input type="checkbox" data-k="hooks.idle_reminder" aria-label="Remind me when Claude is waiting"><span></span></label></div>
-        </div>
       </div>
+    </section>
+
+    <section>
+      <h2>Stop shortcut</h2>
+      <div class="group" id="stopKeys"><div class="row"><div class="text"><div class="title" id="stopKeysDefault"></div><div class="desc">Type auto, off, or a shortcut like ctrl+alt+s.</div></div>
+        <div class="controls"><input class="field" size="14" maxlength="32" data-k="stop.shortcut" aria-label="Stop shortcut"><button class="btn" id="stopKeysOff">Off</button></div></div></div>
+      <p class="lede" id="stopKeysLinux" hidden>Linux has no built-in Heads-up shortcut. Bind <code>headsup stop</code> in your desktop settings.<br>GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.<br>KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.</p>
+    </section>
+
+    <section id="popup">
+      <h2>Popup and menu bar</h2>
+      <p class="lede" id="popupPlatform"></p>
+      <div class="group" id="popupMac">
+        <div class="row"><div class="title">Show a popup when an agent needs an answer</div>
+          <div class="controls"><input class="field" type="number" min="5" max="120" data-k="popup.seconds" aria-label="Popup seconds"><span class="unit">seconds</span>
+            <label class="switch"><input type="checkbox" data-k="popup.enabled" aria-label="Show a popup"><span></span></label></div></div>
+        <div class="row"><div class="text"><div class="title">Approve actions from popups</div></div>
+          <label class="switch"><input type="checkbox" id="popupApproval" aria-label="Approve actions from popups"><span></span></label></div>
+        <div class="row"><div class="title">Menu bar icon</div>
+          <div class="controls"><input class="field" type="number" min="1" max="50" data-k="tray.count" aria-label="Recent alerts"><span class="unit">alerts</span>
+            <label class="switch"><input type="checkbox" id="trayEnabled" aria-label="Menu bar icon"><span></span></label></div></div>
+        <div class="row"><div class="title">Start the menu bar icon at login</div>
+          <label class="switch"><input type="checkbox" id="trayLogin" aria-label="Start at login"><span></span></label></div>
+      </div>
+      <div class="group"><div class="row"><div class="title">Repeat unanswered questions once</div>
+        <div class="controls"><input class="field" type="number" min="1" max="60" data-k="remind.after_minutes" aria-label="Reminder minutes"><span class="unit">minutes</span>
+          <label class="switch"><input type="checkbox" data-k="remind.enabled" aria-label="Repeat unanswered questions once"><span></span></label></div></div></div>
     </section>
 
     <section id="words">
@@ -1107,6 +1130,18 @@ function render() { keepFocus(() => {
   document.querySelectorAll("[data-word]").forEach((el) => { if (S.words[el.dataset.word]) el.textContent = S.words[el.dataset.word]; });
   $('[data-k="calls.focus"]').setAttribute("aria-label", "Silent " + S.words.focusWhen.charAt(0).toLowerCase() + S.words.focusWhen.slice(1));
   const c = S.config;
+  $("#stopKeysLinux").hidden = S.words.os !== "Linux";
+  $("#stopKeys").hidden = !$("#stopKeysLinux").hidden;
+  $("#stopKeysOff").disabled = c.stop.shortcut === "off";
+  $("#stopKeysDefault").textContent = S.popup.mac ? "Automatic: Command+Option+." : "Automatic: Ctrl+Alt+.";
+  $("#popupMac").hidden = !S.popup.mac;
+  $("#popupPlatform").textContent = !S.popup.mac ? "Popup and menu bar are Mac only for now." : S.popup.warning ?? (S.popup.ready ? "" : "Install the Mac helper to use the popup and menu bar.");
+  $("#popupApproval").checked = c.answer.popup;
+  $("#popupApproval").disabled = !S.popup.ready && !c.answer.popup;
+  $("#trayEnabled").checked = S.popup.running;
+  $("#trayEnabled").disabled = !S.popup.ready && !S.popup.running;
+  $("#trayLogin").checked = c.tray.start_at_login;
+  $("#trayLogin").disabled = !S.popup.running;
   const [tone, title, text] = stateView();
   $("#panel").dataset.tone = tone;
   $("#stateTitle").textContent = title;
@@ -1491,8 +1526,17 @@ function fill(el) {
   el.style.setProperty("--fill", ((el.value - el.min) / (el.max - el.min)) * 100 + "%");
 }
 
-document.addEventListener("change", (e) => {
+document.addEventListener("change", async (e) => {
   const el = e.target;
+  if (["popupApproval", "trayEnabled", "trayLogin"].includes(el.id)) {
+    el.disabled = true;
+    try {
+      await savePromise;
+      S = el.id === "popupApproval" ? await api("/api/popup-approval", { enabled: el.checked })
+        : await api("/api/tray", { enabled: $("#trayEnabled").checked, start_at_login: $("#trayLogin").checked });
+    } catch (e) { toast(e.message); }
+    return render();
+  }
   if (el.name === "voice") return save({ voice: el.value }, el);
   if (el.dataset.alias !== undefined) {
     const val = el.value.trim();
@@ -1621,6 +1665,7 @@ $("#reportSubmit").addEventListener("click", (e) => {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
+  if (b.id === "stopKeysOff") return edit("stop.shortcut", "off", b);
   if (b.id === "checkConfigBtn") {
     if (b.ariaBusy === "true") return;
     b.ariaBusy = "true";

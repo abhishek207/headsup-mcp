@@ -2,6 +2,23 @@
 
 Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC).
 
+## 1.10.0 (2026-12-23)
+
+- New on Mac: answer a waiting Claude Code or Codex session from a popup card. Accept, decline, pick an option or type a change, and the answer goes back to that session. Accept stays off until you turn it on yourself on the settings page, and it applies to one request at a time.
+- New on Mac: a menu bar icon with the last alerts, who is waiting for you, and Stop. You choose how many alerts it shows (`tray.count`).
+- Both are off until you turn them on under Popup and menu bar on the settings page. Run `headsup install` after you update, because it builds the Mac program they need.
+- Stop has a keyboard shortcut you can change: Command+Option+. on Mac and Ctrl+Alt+. on Windows (`stop.shortcut`).
+- An unanswered question can be repeated once, after five minutes. On for new installs. Existing settings keep what you had.
+- Running the installer again now moves an installed Codex plugin to the new version. Codex then asks you to trust the Heads-up hooks again.
+- From this version on, an app still open on an older Heads-up doesn't point the `headsup` command back at it.
+
+Good to know:
+
+- In Codex, the prompt in the terminal appears only after the card closes or its time runs out. `popup.seconds` sets how long that is.
+- The repeat covers questions, not permission requests.
+- Linux has no built-in Stop shortcut. Bind `headsup stop` to a key in your desktop's settings.
+- Antigravity (agy) has no popup, because it has no hook for permission requests. Voice alerts work there as before.
+
 ## 1.9.0 (2026-12-23)
 
 - Stop ends the alert that is playing and every alert waiting behind it, across all your sessions. Press it twice within 10 seconds, or use `headsup stop --quiet`, to stay quiet for 10 minutes. `stop.quiet_minutes` changes that time.

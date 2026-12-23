@@ -104,7 +104,7 @@ export function permissionWords(tool, input) {
   if (/^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/i.test(tool)) return approval("edit a file");
   if (/^(WebFetch|web_fetch)$/i.test(tool)) return approval("open a web page");
   if (/^ExitPlanMode$/i.test(tool)) return { need: "The plan is ready and I need your approval." };
-  if (/^(AskUserQuestion|request_user_input)$/i.test(tool)) {
+  if (/^(AskUserQuestion|request_user_input)([._].*)?$|[._]request_user_input([._].*)?$/i.test(tool)) {
     const q = Array.isArray(input?.questions) ? input.questions.find((item) => phrase(item?.question)) : input;
     const question = phrase(q?.question);
     if (!question) return null;

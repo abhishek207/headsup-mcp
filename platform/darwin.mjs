@@ -7,8 +7,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { HELPER } from "../paths.mjs";
-import { MAC, clamp, readJson } from "./common.mjs";
+import { DATA, HELPER, ROOT } from "../paths.mjs";
+import { MAC, clamp, readJson, startKeys } from "./common.mjs";
 
 const run = promisify(execFile);
 
@@ -32,6 +32,7 @@ export const extraPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebr
 
 // signal: an AbortSignal that stops the clip mid-sentence (Stop, or a call starting).
 export const play = (file, signal) => run("afplay", [file], { signal });
+export const stopKeys = (_, playing) => startKeys(join(DATA, "bin", "headsup-tray"), ROOT, playing, ["--data", DATA]);
 export const openUrl = (url) => execFileSync("open", [url]);
 
 // One player for a whole streamed line: ffmpeg playing raw samples (16-bit mono, 44.1 kHz)
@@ -71,6 +72,11 @@ export function playStream(signal, filter = null) {
   };
 }
 // A Mac always has an output device; afplay plays even with no one logged in at the screen.
+export function screenLocked() {
+  const { stdout, status } = spawnSync("/usr/sbin/ioreg", ["-n", "Root", "-d", "1"], { encoding: "utf8", timeout: 500 });
+  return status !== 0 || !/"kCGSSessionOnConsoleKey"\s*=\s*Yes/.test(stdout) || /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(stdout);
+}
+
 export const audioReady = () => true;
 
 const osa = async (script) => (await run("osascript", ["-e", script])).stdout.trim();
@@ -177,14 +183,14 @@ export function activeFocus(now = new Date(), db = FOCUS_DB) {
 // process list; everything in that command line is checked first, so nothing can add a
 // second command.
 export function secretRead(service) {
-  const r = spawnSync("security", ["find-generic-password", "-a", process.env.USER, "-s", service, "-w"], { encoding: "utf8" });
+  const r = spawnSync("/usr/bin/security", ["find-generic-password", "-a", process.env.USER, "-s", service, "-w"], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() || null : null;
 }
 
 export function secretSave(service, label, key) {
   if (!/^[\w.@-]+$/.test(process.env.USER ?? "")) throw new Error("Couldn't save to the Keychain: unusual account name");
   if (!/^[\w .-]+$/.test(`${service}${label}`)) throw new Error("Couldn't save to the Keychain");
-  const r = spawnSync("security", ["-i"], {
+  const r = spawnSync("/usr/bin/security", ["-i"], {
     input: `add-generic-password -U -a "${process.env.USER}" -s "${service}" -l "${label}" -w "${key}"\n`,
     encoding: "utf8",
   });
@@ -192,7 +198,7 @@ export function secretSave(service, label, key) {
 }
 
 export function secretDelete(service) {
-  spawnSync("security", ["delete-generic-password", "-a", process.env.USER, "-s", service]);
+  spawnSync("/usr/bin/security", ["delete-generic-password", "-a", process.env.USER, "-s", service]);
 }
 
 export const secretDeleteHint = (service) => `security delete-generic-password -s ${service}`;

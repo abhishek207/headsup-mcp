@@ -46,7 +46,7 @@ function reap(path) {
   } catch {}
 }
 
-export function withFileLock(path, fn, waitMs = 1500) {
+export function takeFileLock(path, waitMs = 1500) {
   const owner = `${process.pid}-${randomUUID()}`, candidate = `${path}.${owner}`;
   mkdirSync(join(candidate, owner), { recursive: true, mode: 0o700 });
   const until = Date.now() + waitMs;
@@ -58,7 +58,11 @@ export function withFileLock(path, fn, waitMs = 1500) {
       if (Date.now() >= until) throw Object.assign(new Error("File is busy. Try again."), { code: "EBUSY" });
       Atomics.wait(pause, 0, 0, 5);
     }
-    try { return fn(); }
-    finally { release(path, owner); }
+    return () => release(path, owner);
   } finally { release(candidate, owner); }
+}
+
+export function withFileLock(path, fn, waitMs) {
+  const unlock = takeFileLock(path, waitMs);
+  try { return fn(); } finally { unlock(); }
 }

@@ -67,8 +67,25 @@ switch (cmd) {
     break;
   }
   case "config":
-    process.exitCode = configCommand(process.argv.slice(3));
+    process.exitCode = configCommand(process.argv.slice(3), process.platform === "darwin"
+      ? (await import("./tray.mjs")).setTray : null);
     break;
+  case "tray": {
+    const action = process.argv[3] ?? "status";
+    if (action === "prune") {
+      const { listWaiting } = await import("./requests.mjs");
+      listWaiting();
+      break;
+    }
+    const { setTray, trayRunning } = await import("./tray.mjs");
+    try {
+      if (process.platform !== "darwin") throw new Error("Mac only for now.");
+      if (!["on", "off", "status"].includes(action)) throw new Error("Use headsup tray on, off, or status.");
+      if (action !== "status") setTray(action === "on", loadConfig().tray.start_at_login);
+      console.log(trayRunning() ? "Menu bar icon is on." : "Menu bar icon is off.");
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
+    break;
+  }
   case "on":
   case "off":
   case "unmute": {
@@ -114,7 +131,7 @@ switch (cmd) {
     const reason = blockedReason("completed", { ...c, away: { ...c.away, enabled: false } });
     console.log(`Alerts:   ${reason ? `blocked (${reason})` : "active"}`);
     console.log(`Away:     ${c.away.enabled ? `speaks after ${c.away.idle_seconds}s without keyboard or mouse input` : "off"}`);
-    console.log(`Hooks:    permission ${c.hooks.permission ? "on" : "off"}, long tasks ${c.hooks.long_turn ? `on (${Math.round(c.hooks.long_turn_seconds / 60)} min)` : "off"}, reminder ${c.hooks.idle_reminder ? "on" : "off"}`);
+    console.log(`Hooks:    permission ${c.hooks.permission ? "on" : "off"}, long tasks ${c.hooks.long_turn ? `on (${Math.round(c.hooks.long_turn_seconds / 60)} min)` : "off"}, reminder ${c.remind.enabled ? "on" : "off"}`);
     console.log(`Voice:    ${c.custom_voices.find((v) => v.id === c.voice)?.name ?? c.voice}`);
     console.log(`Live:     ${c.live.enabled ? `on, up to ${c.live.max_chars} characters a line, ${c.live.daily_chars} a day` : "off"}`);
     console.log(`Keys:     ElevenLabs ${keySource("elevenlabs") ?? "none"}, Sarvam ${keySource("sarvam") ?? "none"}`);

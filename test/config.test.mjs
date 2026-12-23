@@ -30,7 +30,7 @@ test("1.8 config with Windows line endings loads unchanged and saves 1.8-compati
   };
   writeFileSync(CONFIG_PATH, "\uFEFF" + JSON.stringify(old, null, 2).replaceAll("\n", "\r\n"));
   const c = loadConfig();
-  assert.deepEqual(c, normalize(old));
+  assert.deepEqual(c, normalize({ ...old, remind: { enabled: false } }));
   assert.equal(c.theme, "auto");
   assert.equal(c.statuses.review, false);
   assert.equal(c.wording.review, "Please take a look.");
@@ -70,7 +70,7 @@ test("canonical names win and extra data survives at every depth", () => {
   assert.deepEqual(c.project_names.muted, []);
   assert.equal(c.project_names.aliases.app, "New");
   assert.equal(Object.getOwnPropertyDescriptor(c.project_names.aliases, "__proto__").value, "Safe");
-  assert.equal(c.answer, undefined);
+  assert.deepEqual(c.answer, { popup: false });
   assert.equal({}.extra, undefined);
   const mismatch = json("check");
   assert.equal(mismatch.code, 1);
@@ -95,7 +95,7 @@ test("canonical names win and extra data survives at every depth", () => {
 
 test("CLI lists, gets, sets and resets with tracking, validation and legacy names", () => {
   write({});
-  assert.deepEqual(json().settings, []);
+  assert.deepEqual(json().settings.map(({ name, value }) => [name, value]), [["remind.enabled", false]]);
   const listed = new Set(json("list").settings.map((r) => r.name));
   const leaves = (value, path = "") => {
     if (value === null || typeof value !== "object" || Array.isArray(value) || !Object.keys(value).length) return [path];
@@ -112,7 +112,7 @@ test("CLI lists, gets, sets and resets with tracking, validation and legacy name
   assert.ok(listed.has("local.model"));
   assert.deepEqual(json("get", "theme"), { code: 0, name: "theme", value: "auto" });
   assert.deepEqual(json("set", "theme", "dark"), { code: 0, name: "theme", old: "auto", value: "dark" });
-  assert.equal(json().settings[0].name, "theme");
+  assert.ok(json().settings.some((row) => row.name === "theme"));
   assert.equal(json("reset", "theme").value, "auto");
   assert.match(json("set", "cooldown_seconds", "5000").error, /0 to 3600/);
   assert.match(json("set", "cooldown_second", "1").error, /Did you mean cooldown_seconds/);
@@ -164,6 +164,13 @@ test("check names malformed fields, conflicting volume limits and reserved names
   assert.equal(disk().local.model, undefined);
   assert.equal(json("set", "live.enabled", "true").value, true);
   rmSync(local, { recursive: true, force: true });
+});
+
+test("status shows the unanswered reminder as it is set", () => {
+  for (const [enabled, word] of [[true, "on"], [false, "off"]]) {
+    write({ remind: { enabled } });
+    assert.match(cli("status").stdout, new RegExp(`Hooks:.*reminder ${word}\\n`));
+  }
 });
 
 test("a broken file preserves off and mute, falls back safely, and keeps three originals", () => {
@@ -327,4 +334,21 @@ test("config follows a working symlink and refuses a dangling one", (t) => {
       assert.match(configProblem().message, /regular file/);
     }
   } finally { rmSync(CONFIG_PATH); write({}); }
+});
+
+test("Stop shortcuts use the same validator in the CLI and settings", async () => {
+  write({});
+  const { patchConfig } = await import("../config.mjs");
+  assert.equal(loadConfig().stop.shortcut, "auto");
+  assert.equal(json("set", "stop.shortcut", "Ctrl+Alt+S").code, 0);
+  assert.equal(disk().stop.shortcut, "ctrl+alt+s");
+  assert.equal(json("get", "stop.shortcut").value, "ctrl+alt+s");
+  assert.equal(json("set", "stop.shortcut", "ctrl+ctrl+s").code, 1);
+  assert.equal(json("set", "stop.shortcut", "alt+opt+s").code, 1);
+  if (process.platform !== "win32") assert.equal(json("set", "stop.shortcut", "cmd+opt+.").code, 0);
+  assert.equal(json("set", "stop.shortcut", "ctrl+alt+s").code, 0);
+  assert.throws(() => patchConfig(loadConfig(), { stop: { shortcut: "shift+s" } }), /stop\.shortcut/);
+  if (process.platform === "win32") assert.equal(normalize({ stop: { shortcut: "cmd+s" } }).stop.shortcut, "off");
+  assert.throws(() => patchConfig(loadConfig(), { stop: { shortcut: "bad" } }), /stop\.shortcut/);
+  assert.equal(normalize({ stop: { shortcut: false } }).stop.shortcut, "off");
 });

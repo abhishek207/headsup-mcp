@@ -1,5 +1,6 @@
 // Small helpers the platform modules share.
 
+import { spawn } from "node:child_process";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
@@ -36,3 +37,14 @@ export const has = (cmd) => which(cmd) !== null;
 
 // Command output in English, whatever the user's language, so it can be parsed.
 export const C_LOCALE = () => ({ ...process.env, LC_ALL: "C", LANG: "C" });
+
+export function startKeys(program, root, playing, extra = []) {
+  try {
+    const child = spawn(program, ["keys", "--node", process.execPath, "--cli", join(root, "cli.mjs"), "--playing", playing, ...extra],
+      { detached: true, windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+    child.unref();
+    return () => child.stdin.destroy();
+  } catch { return () => {}; }
+}

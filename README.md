@@ -23,7 +23,6 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
 - **Polite by default**
   - Away detection (off by default): silent if you used the keyboard or mouse in the last 60 seconds. It's off because with several sessions open you're usually typing in another one when this one needs you; switch it on in settings.
   - Calls and Focus: silent while a microphone or camera is in use, or while a macOS Focus or your desktop's Do Not Disturb is on. If the mic or camera comes on while an alert is speaking (dictation, a call), it stops at once.
-  - Stop: `headsup stop`, or the Stop button on the settings page, ends the alert mid-sentence (and drops any waiting behind it). Bind `headsup stop` to a key with a macOS Shortcut (or your desktop's keyboard shortcuts) if you want one keypress.
   - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
   - Quiet hours, a gap between alerts, and an hourly limit.
 - **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
@@ -88,10 +87,33 @@ If Heads-up saves you a wait, a star helps other people find it.
 | Manifest | `.claude-plugin/plugin.json` (MCP server inline) | `.codex-plugin/plugin.json` |
 | MCP server `heads-up` | `server.mjs` | `server.mjs` via `.codex-plugin/mcp.json` |
 | Skill | `skills/heads-up/SKILL.md` | same |
-| Hooks | `hooks/hooks.json`: prompt, permission request, notification, stop | `hooks/codex.json`: prompt, permission request, stop |
+| Hooks | Prompt, permission, selected tools, notification, stop, session end | Prompt, permission, selected tools, stop, session end |
 | Marketplace | `.claude-plugin/marketplace.json` | same file (Codex reads it) |
 
 Check the manifests with `npm run validate`.
+
+### Popup, menu bar and Stop
+
+| Mac popup | What you can answer |
+|---|---|
+| Claude Code, including T3 Code sessions that run the hooks | Permissions, questions and plans with the full plan visible |
+| Codex | Permissions and questions. Use Codex for plan approval. |
+| Antigravity (agy) | No permission hook is available. Voice alerts through MCP still work. |
+
+Run `headsup install` after upgrading to build the helper. Open **Popup and menu bar** in settings to turn on cards or the Mac menu bar icon. Use `headsup tray on`, `headsup tray off`, or `headsup tray status` from the terminal.
+
+Cards work with voice alerts turned off. Accept needs separate confirmation in your Mac’s key store and applies to one request with the full input visible. The popup guards against accidents and websites. A program already running as you on this computer could get round it. As in a terminal, look-alike letters, or an accent typed as one character or two, can look the same on a card. In Codex, the terminal prompt appears after an unanswered card closes or its time runs out. Set `popup.seconds` to choose how long it waits.
+
+Use **Stop** on the card, in the menu bar, or on the settings page, or run `headsup stop`. Stop ends the current alert and clears the queue. Press again within 10 seconds for a quiet break. On Mac, use Command+Option+. while an alert plays or any time the menu bar icon is on. On Windows, use Ctrl+Alt+. during an alert. The shortcut stays available for 10 seconds after the last alert. Change it or turn it off in settings. On Windows, changes apply after that window.
+
+On Linux, bind `headsup stop` yourself.
+
+- GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts.
+- KDE: System Settings → Keyboard → Shortcuts → Add New → Command or Script.
+
+[Mac popup cards](docs/images/mac-card-permission.png) · [Mac plans](docs/images/mac-card-plan.png) · [Menu bar in light mode](docs/images/mac-tray-waiting-light.png) · [Menu bar in dark mode](docs/images/mac-tray-waiting-dark.png)
+
+On a new install, an unanswered question can repeat once after five minutes. Existing values for `hooks.idle_reminder` carry over to `remind.enabled`. Existing settings without a reminder preference keep reminders off.
 
 ### Other MCP clients
 
@@ -239,7 +261,7 @@ Yes. The terminal installer adds the Heads-up plugin if Codex is installed. Open
 
 ### Do I need to write a Claude Code notification hook myself?
 
-No. The Heads-up plugin ships three Claude Code hooks. `UserPromptSubmit` marks the start of a turn, `Notification` handles prompts for permission or input, and `Stop` checks how long the turn ran so it can announce the end of a long turn. The hooks run automatically in interactive sessions.
+No. The Heads-up plugin ships its own Claude Code hooks. Among them, `UserPromptSubmit` marks the start of a turn, `Notification` handles prompts for permission or input, and `Stop` checks how long the turn ran so it can announce the end of a long turn. The hooks run automatically in interactive sessions.
 
 ### Does it work on Windows and Linux?
 

@@ -103,6 +103,7 @@ test("hook: Codex's approval request alerts approval and leaves the decision to 
 test("hook: Claude's registered permission hook stores words and Notification uses them once", async () => {
   const registration = JSON.parse(readFileSync(new URL("../hooks/hooks.json", import.meta.url))).hooks.PermissionRequest[0].hooks[0];
   assert.equal(registration.async, true);
+  assert.equal(registration.timeout, 15);
   assert.equal(registration.command, 'node "${CLAUDE_PLUGIN_ROOT}/hook.mjs" claude-code --stash-permission');
   config();
   const before = historyLength();
@@ -152,10 +153,12 @@ test("both registered apps open and close requests, including prototype names", 
     }
 
     await event("PermissionRequest", { tool_name: "ExitPlanMode" });
+    // Neither has a call id, so the newer request replaces the older one.
     assert.deepEqual(listWaiting().map((r) => r.kind), ["plan"]);
     assert.notEqual(listWaiting()[0].id, row.id);
     await event("Stop", { last_assistant_message: "Should I stage the change?" });
-    assert.deepEqual(listWaiting().map((r) => [r.kind, r.need]), [["text", "Should I stage the change?"]]);
+    assert.deepEqual(listWaiting().map((r) => r.kind), ["text"]);
+    assert.equal(listWaiting().find((r) => r.kind === "text").need, "Should I stage the change?");
     await event("UserPromptSubmit");
     assert.deepEqual(listWaiting(), []);
     await event("PermissionRequest", permission, "constructor");

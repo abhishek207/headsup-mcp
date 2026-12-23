@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// Hook entry for heads-up (Claude Code and Codex), so key alerts don't depend on
-// the model remembering to call notify_user. Registered by the plugin (hooks/):
-//   UserPromptSubmit   note when the turn started
-//   Notification       Claude Code: permission prompt -> "approval"; idle -> "reminder" (off by default)
-//   PermissionRequest  Codex plays "approval"; Claude Code only saves words for Notification
-//   Stop               turn ran longer than hooks.long_turn_seconds -> "completed" (or "input")
-// Background sessions (claude -p, SDK workers) are ignored. Playback runs in a
-// detached child so the hook returns at once.
+// Automatic alerts and request history. Playback runs in a detached child.
 
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -62,7 +55,7 @@ if (headless && process.env.HEADS_UP_ALLOW_HEADLESS !== "1") {
   log(`${tag} ignored: background session`);
   process.exit(0);
 }
-if (event !== "Notification" && !playing) closeRequest(sessionId);
+if (["UserPromptSubmit", "SessionEnd"].includes(event)) closeRequest(sessionId);
 if (event === "SessionEnd") process.exit(0);
 if (event === "UserPromptSubmit") {
   writeTurns((turns) => { turns[session] = new Date().toISOString(); });
@@ -76,15 +69,17 @@ const cwd = typeof input.cwd === "string" ? input.cwd : null;
 function request(kind, tool, need) {
   if (!sessionId) return;
   const title = input.session_title ?? loadHistory().find((row) => row?.session === sessionId && row.thread)?.thread;
-  openRequest({ app, session: sessionId, project: projectFor(cwd),
+  // A request without a call id can't be seen to finish, so the next one in its session replaces it.
+  for (const row of requests.listWaiting()) if (row.session === sessionId && !row.callId) closeRequest(row.id);
+  return openRequest({ app, session: sessionId, project: projectFor(cwd),
     title: cleanTitle(title) || null,
-    kind, tool, need: cleanMessage(need, 360), callId: input.tool_use_id ?? input.call_id, transcript: input.transcript_path });
+    kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path, callId: input.tool_use_id ?? input.call_id });
 }
 
 // Detached child: read any saved permission, run the guardrails and play.
 if (playing) {
-  const { id, options, pending, cwd, sessionId } = input;
-  const saved = pending && await unstash(sessionId, pending.message);
+  const { id, options, pending, cwd, sessionId, requestId } = input;
+  const saved = pending?.live && await unstash(sessionId, pending.message);
   const r = alert(id, {
     ...options,
     app: input.app ?? "other",
@@ -93,6 +88,15 @@ if (playing) {
     title: sessionTitle(process.env, sessionId ?? process.env.CLAUDE_CODE_SESSION_ID),
     meta: { entrypoint, ...(sessionId && { session: sessionId }) },
   });
+  if (r.played && sessionId && ["approval", "input"].includes(id) && loadConfig().remind.enabled) {
+    const tool = typeof pending?.message === "string" && pending.message.match(/permission to use ([\w.-]+)/)?.[1]?.replace(/\.+$/, "");
+    const rows = requests.listWaiting().filter((row) => row.session === sessionId && (requestId ? row.id === requestId
+      : options.source === "hook:Notification" && row.kind !== "text" && (!tool || row.tool === tool)));
+    if (rows.length === 1 && rows[0].offset != null && (rows[0].kind === "text" || rows[0].kind === "question" && rows[0].callId)) {
+      const { startReminder } = await import("./remind.mjs");
+      if (requests.reminderMark(rows[0].id, "due", id)) startReminder();
+    }
+  }
   if (r.done) await r.done;
   process.exit(0);
 }
@@ -134,7 +138,6 @@ function stash(session, words) {
   } catch (e) { storageError(e); }
 }
 
-// The prompt's words, if they're fresh and about the tool the notification names.
 async function unstash(session, message) {
   const file = pendingFile(session);
   for (let i = 0; i < 5 && !existsSync(file); i++) await delay(80); // both hooks start together
@@ -151,7 +154,7 @@ async function unstash(session, message) {
   }
 }
 
-function play(id, parts, pending) {
+function play(id, parts, pending, requestId) {
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--play"], {
     detached: true,
     stdio: ["pipe", "ignore", "ignore"],
@@ -164,6 +167,7 @@ function play(id, parts, pending) {
     id,
     app,
     pending,
+    requestId,
     sessionId,
     cwd,
     options: {
@@ -177,42 +181,38 @@ function play(id, parts, pending) {
   child.unref();
 }
 
-// Whether a logged alert came from this session. Agents that don't say which session they are
-// (Codex) are matched by project.
 const sameSession = (h) => (h.session ? [sessionKey(), sessionId].includes(h.session) : (h.project ?? null) === projectFor(cwd));
 
-// Which alert a Notification maps to, or null. Falls back to the message text
-// for Claude Code versions that don't send notification_type.
 function notificationAlert({ notification_type: type, message = "" }) {
   const text = typeof message === "string" ? message : "";
-  const kind = typeof type === "string" ? type : /permission/i.test(text) ? "permission_prompt" : /waiting for your input/i.test(text) ? "idle_prompt" : "";
+  const kind = typeof type === "string" ? type : /permission/i.test(text) ? "permission_prompt" : "";
   if (kind === "permission_prompt") return c.hooks.permission ? "approval" : null;
   if (/^elicitation_(url_)?dialog$|^agent_needs_input$/.test(kind)) return c.hooks.permission ? "input" : null;
-  if (kind === "idle_prompt") return c.hooks.idle_reminder ? "reminder" : null;
   return null;
 }
 
 if (event === "Notification") {
   const id = notificationAlert(input);
   log(`${tag} type=${input.notification_type ?? "-"} -> ${id ?? "no alert"}`);
-  if (id) play(id, null, id !== "reminder" && liveLocal && sessionId ? { message: input.message } : null);
+  if (id) play(id, null, { message: input.message, live: liveLocal && Boolean(sessionId) });
 } else if (event === "PermissionRequest") {
   const id = c.hooks.permission ? "approval" : null;
   const tool = typeof input.tool_name === "string" && /^[\w.-]{1,170}$/.test(input.tool_name) ? input.tool_name : null;
   const words = permissionWords(tool, input.tool_input);
-  const kind = /^(AskUserQuestion|request_user_input)$/i.test(tool) ? "question" : /^ExitPlanMode$/i.test(tool) ? "plan" : "permission";
-  request(kind, tool, words?.need ?? "I need your approval.");
+  const kind = /^(AskUserQuestion|request_user_input)([._].*)?$|[._]request_user_input([._].*)?$/i.test(tool) ? "question" : /^ExitPlanMode$/i.test(tool) ? "plan" : "permission";
+  const row = request(kind, tool, words?.need ?? "I need your approval.");
   const parts = id && liveLocal ? words : null;
   if (args.includes("--stash-permission")) {
     stash(sessionId, parts && { tool: input.tool_name, ...parts });
   } else {
     log(`${tag} tool=${input.tool_name ?? "-"} -> ${id ?? "no alert"}`);
-    if (id) play(id, parts);
+    if (id) play(id, parts, null, row?.id);
   }
 } else if (event === "Stop") {
   const last = input.last_assistant_message;
   const words = typeof last === "string" && last.includes("?") ? stopWords(last) : null;
-  if (words?.status === "input") request("text", null, words.need);
+  if (words?.status !== "input" || input.stop_hook_active) closeRequest(sessionId);
+  const row = words?.status === "input" && input.stop_hook_active !== true ? request("text", null, words.need) : null;
   stash(sessionId, null); // answered or not, no prompt is open any more
   let start;
   writeTurns((turns) => { if (Object.hasOwn(turns, session)) start = turns[session]; delete turns[session]; });
@@ -228,6 +228,6 @@ if (event === "Notification") {
     const isQuestion = typeof last === "string" && last.trim().endsWith("?");
     const id = parts?.status ?? (isQuestion ? "input" : "completed");
     log(`${tag} turn ${secs}s -> ${id}`);
-    play(id, parts);
+    play(id, parts, null, row?.id);
   }
 }

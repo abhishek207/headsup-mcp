@@ -109,8 +109,19 @@ function voiceIds(c) {
   const builtIn = builtinVoices();
   return [...builtIn, ...cleanCustomVoices(c.custom_voices, builtIn).map((v) => v.id)];
 }
+function shortcut(value) {
+  if (typeof value !== "string" || value.length > 32) return null;
+  const text = value.trim().toLowerCase();
+  if (["auto", "off"].includes(text)) return text;
+  const parts = text.split("+"), key = parts.pop();
+  const modifiers = process.platform === "win32" ? ["ctrl", "alt", "shift"] : ["cmd", "ctrl", "alt", "opt", "shift"];
+  return parts.some((part) => part !== "shift") && new Set(parts.map((p) => p === "opt" ? "alt" : p)).size === parts.length && /^[a-z0-9.]$/.test(key)
+    && parts.every((part) => modifiers.includes(part)) ? text : null;
+}
+
 const descriptions = {
   bool: "true or false",
+  shortcut: "auto, off, or modifiers plus a letter, digit or period, like ctrl+alt+s",
   time: "Time in HH:MM (24 hour)",
   date: "ISO 8601 date and time with a zone (YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS±HH:MM), or null",
 
@@ -150,7 +161,15 @@ const rows = [
   ["hooks.permission", true, "bool", "Speak when an agent requests permission."],
   ["hooks.long_turn", true, "bool", "Speak when a long turn ends."],
   ["hooks.long_turn_seconds", 120, [30, 7200], "Seconds before a turn counts as long."],
-  ["hooks.idle_reminder", false, "bool", "Speak when an agent is waiting."],
+  ["remind.enabled", true, "bool", "Repeat an unanswered question once."],
+  ["remind.after_minutes", 5, [1, 60], "Minutes before the repeat."],
+  ["stop.shortcut", "auto", "shortcut", "Keyboard shortcut to stop alerts."],
+  ["popup.enabled", false, "bool", "Show a Mac card when an agent needs an answer."],
+  ["popup.seconds", 20, [5, 120], "Seconds to wait for a popup answer."],
+  ["tray.enabled", false, "bool", "Show the Heads-up menu bar icon."],
+  ["tray.start_at_login", false, "bool", "Start the menu bar icon at login."],
+  ["tray.count", 10, [1, 50], "Number of recent alerts in the menu bar."],
+  ["answer.popup", false, "bool", "Offer approval buttons after confirmation on the settings page."],
   ["volume.auto", true, "bool", "Adjust volume while an alert plays."],
   ...volumeRows,
   ["sound.headphones", "soft", HEADPHONE_TUNINGS, "Soften the sound in headphones."],
@@ -184,6 +203,7 @@ const pathOf = (row) => row[5] ?? row[6];
 const memoryPath = (row) => row[7] ?? pathOf(row);
 const memoryRows = rows.filter(([name]) => name !== modelName).concat(legacyProjects);
 const setting = new Map([...rows, ...legacyProjects].flatMap((row) => [[row[0], row], ...(row[4] ? [[row[4], row]] : [])]));
+setting.set("hooks.idle_reminder", setting.get("remind.enabled"));
 const numeric = (allowed) => Array.isArray(allowed) && typeof allowed[0] === "number";
 const limits = ([lo, hi, step = 1]) => `Number from ${lo} to ${hi} (${step === 1 ? "whole numbers" : `steps of ${step}`})`;
 const allowedText = (a, voices = []) => a === "voice" ? voices.join(", ") : numeric(a) ? limits(a) : Array.isArray(a) ? a.join(", ")
@@ -196,6 +216,7 @@ DEFAULTS.wording ??= {};
 function adjust(row, value, voices) {
   const [name, fallback, allowed] = row;
   if (allowed === "bool") return fallback ? value !== false : value === true;
+  if (allowed === "shortcut") return value === undefined ? fallback : shortcut(value) ?? "off";
   if (allowed === "time") return time(value) ? value : fallback;
   if (allowed === "date") return value && date(value) ? new Date(Date.parse(str(value))).toISOString() : null;
   if (allowed === "voice") return voices.includes(value) ? value : voices.includes(fallback) ? fallback : voices[0];
@@ -234,6 +255,9 @@ export function normalize(c = {}) {
 }
 
 function fromFile(raw) {
+  const legacy = get(raw, ["hooks", "idle_reminder"]);
+  if (get(raw, ["remind", "enabled"]) === undefined)
+    raw = { ...raw, remind: { ...raw.remind, enabled: legacy === true } };
   if (!raw.alerts && !raw.projects && !Object.hasOwn(raw, "say_project_names")) return raw;
   const c = { ...raw, statuses: { ...raw.statuses }, wording: { ...raw.wording }, project_names: { ...raw.project_names } };
   for (const [id, alert] of entries(raw.alerts)) {
@@ -256,6 +280,7 @@ function fromFile(raw) {
 
 const projectKeys = (c) => new Set([...Object.keys(c.project_names.aliases), ...c.project_names.muted]);
 function toFile(raw, c) {
+  if (isObject(raw.hooks)) delete raw.hooks.idle_reminder;
   const file = raw;
   for (const row of memoryRows) {
     const path = memoryPath(row);
@@ -349,13 +374,14 @@ function readConfig() {
 }
 
 export function loadConfig() {
-  return normalize(fromFile(readConfig().raw));
+  const file = readConfig();
+  return normalize(file.missing ? {} : fromFile(file.raw));
 }
 
 export function inspectConfig() {
-  const { raw } = readConfig();
+  const { raw, missing } = readConfig();
   const problems = problem ? [{ name: "config.json", message: problem.message }] : checkFile(raw);
-  return { config: normalize(fromFile(raw)), recovery: problem, problems };
+  return { config: normalize(missing ? {} : fromFile(raw)), recovery: problem, problems };
 }
 
 // The callback runs synchronously under the lock. It may edit or replace the config.
@@ -363,7 +389,7 @@ export function updateConfig(fn) {
   return withFileLock(LOCK, () => {
     const file = current();
     if (file.unreadable) throw new Error(file.error);
-    const before = normalize(fromFile(file.raw));
+    const before = normalize(file.missing ? {} : fromFile(file.raw));
     const edited = fn(before, { hasTheme: Object.hasOwn(file.raw, "theme") }) ?? before;
     if (!isObject(edited) || typeof edited.then === "function") throw new Error("Settings changes must return an object or edit the existing settings synchronously.");
     const after = normalize(edited);
@@ -384,6 +410,9 @@ export function updateConfig(fn) {
 // Keep the full-form save API. Use updateConfig for changes to specific fields.
 export function saveConfig(c) {
   return updateConfig((before) => {
+    c = { ...c, answer: before.answer };
+    const legacy = get(c, ["hooks", "idle_reminder"]);
+    if (typeof legacy === "boolean") c.remind = { ...c.remind, enabled: legacy };
     if (!problem) return { ...c, theme: c.theme ?? before.theme };
     for (const row of memoryRows) {
       const path = memoryPath(row);
@@ -402,10 +431,13 @@ export function patchConfig(c, patch) {
       k, isObject(v) ? merge(own(before, k), v) : v,
     ])) };
   }
+  const legacy = get(patch, ["hooks", "idle_reminder"]);
   const next = fromFile(merge(c, patch));
+  if (typeof legacy === "boolean" && get(patch, ["remind", "enabled"]) === undefined) next.remind.enabled = legacy;
   for (const { name, row, value, error } of fieldsIn(patch)) {
     if (error) throw new ConfigValueError(`${name}: ${error}`);
-    validateEdit(row, value, next);
+    if (row[0] !== "answer.popup") validateEdit(row, value, next);
+    else throw new ConfigValueError(ANSWER_HELP);
   }
   validateVolume(next);
   return next;
@@ -423,6 +455,7 @@ const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function valid(row, value, voices) {
   const [, , allowed] = row;
   if (allowed === "bool") return typeof value === "boolean";
+  if (allowed === "shortcut") return shortcut(value) !== null;
   if (allowed === "time") return time(value);
   if (allowed === "date") return value === null || isoDate(value);
   if (allowed === "voice") return voices.includes(value);
@@ -489,6 +522,7 @@ function fieldsIn(file) {
     add(pathOf(row), row);
     if (row[4]) add(memoryPath(row), row);
   }
+  paths.set('["hooks","idle_reminder"]', setting.get("remind.enabled"));
   function* visit(o, prefix) {
     for (const [k, value] of entries(o)) {
       const path = [...prefix, k];
@@ -496,7 +530,7 @@ function fieldsIn(file) {
       const key = JSON.stringify(path);
       const row = paths.get(key);
       const error = path[0] === "projects" && path.length === 2 && !projectName(k) ? "Project names must have 1 to 80 characters."
-        : reserved(name) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
+        : reserved(name) && name !== "answer.popup" && !(name === "answer" && own(value, "popup") !== undefined) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
         : row ? null : parents.has(key) ? (!isObject(value) && "Use a JSON object.") : "Unknown setting.";
       if (row || error) yield { name, row, value, error };
       else yield* visit(value, path);
@@ -575,7 +609,7 @@ function parseValue(text, allowed) {
   return text;
 }
 
-export function configCommand(args) {
+export function configCommand(args, setTray) {
   const values = [...args], prefix = values.indexOf("--json");
   const prefixJson = prefix === 0 || prefix === 1;
   if (prefixJson) values.splice(prefix, 1);
@@ -608,14 +642,24 @@ export function configCommand(args) {
       if (row[0] === modelName) throw new Error(LOCAL_MODEL_HELP);
       const value = cmd === "reset" ? row[1] : parseValue(parts.length ? parts.join(" ") : undefined, row[2]);
       let old, warning;
-      const after = updateConfig((c) => {
+      const edit = (c) => {
         warning = configProblem()?.message;
         validateEdit(row, value, c);
         old = readValue(c, row);
         change(c, row, value);
         if (row[0].startsWith("volume.")) validateVolume(c);
         return c;
-      });
+      };
+      let after;
+      if (setTray && ["tray.enabled", "tray.start_at_login"].includes(name)) {
+        const c = loadConfig();
+        if (name === "tray.enabled" || c.tray.enabled) {
+          const { enabled, start_at_login } = edit(c).tray;
+          setTray(enabled, start_at_login);
+          after = loadConfig();
+        }
+      }
+      after ??= updateConfig(edit);
       const next = readValue(after, row);
       const note = row[0] === "say.detail" || row[0] === "agent_instructions" || /^alerts\..+\.words$/.test(row[0])
         ? "Agents see this change in their next session." : null;
