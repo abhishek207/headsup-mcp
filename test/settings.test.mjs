@@ -359,3 +359,63 @@ test("settings API: the config banner gets recovery details and reports get only
   const state = JSON.parse((await http("GET", "/api/state")).body);
   assert.equal(state.config_problem, null);
 });
+
+test("settings API: strict JSON media type, non-empty body, and UTF-8 byte cap", async () => {
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/jsonp" }, body: "{}" })).status, 415);
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/json; charset=utf-8" }, body: "{}" })).status, 200);
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/json" }, body: "" })).status, 400);
+  assert.equal((await post("/api/config", { pad: "界".repeat(40000) })).status, 413);
+});
+
+test("settings API: conflicting volume limits return 400 with conflicting values and change nothing", async () => {
+  const before = JSON.parse((await http("GET", "/api/state")).body).config;
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  execFileSync(process.execPath, [cli, "config", "set", "volume.speakers.floor", "60"]);
+  try {
+    const r = await post("/api/config", { volume: { speakers: { cap: 5 } } });
+    assert.equal(r.status, 400);
+    const err = JSON.parse(r.body).error;
+    assert.match(err, /floor.*60%|60%.*floor/i);
+    assert.match(err, /target.*65%|65%.*target/i);
+    assert.match(err, /cap.*5%|5%.*cap/i);
+    const after = JSON.parse((await http("GET", "/api/state")).body).config.volume.speakers;
+    assert.deepEqual(after, { floor: 60, target: 65, cap: 80 });
+  } finally {
+    await post("/api/config", { volume: before.volume });
+  }
+});
+
+test("settings API: wrong setting values trigger the config banner via config.mjs check", async () => {
+  const config = join(DATA, "config.json");
+  const good = readFileSync(config, "utf8");
+  writeFileSync(config, JSON.stringify({ enabled: "wrong", theme: "dark" }));
+  try {
+    const state = JSON.parse((await http("GET", "/api/state")).body);
+    assert.ok(state.config_problem);
+    assert.match(state.config_problem.message, /enabled: Use true or false\./);
+    const report = JSON.parse((await post("/api/report/preview", {})).body).details;
+    assert.match(report, /^Recent notes: config(?:,|$)/m);
+  } finally { writeFileSync(config, good); }
+  assert.equal(JSON.parse((await http("GET", "/api/state")).body).config_problem, null);
+});
+
+test("settings page: report link starts disabled, banner stays mounted, and theme/contrast tokens meet WCAG AA", () => {
+  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
+  assert.match(html, /id="reportSubmit"[^>]*aria-disabled="true"/);
+  assert.doesNotMatch(html, /id="reportSubmit"[^>]*href="/);
+  assert.match(html, /id="configBanner"[\s\S]*id="checkConfigBtn"/);
+  assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
+  assert.match(html, /addEventListener\("storage"/);
+  assert.match(html, /\.field::placeholder\s*\{[^}]*color:\s*var\(--ink-2\)/);
+  const lum = (hex) => [0, 2, 4].map((i) => parseInt(hex.slice(1 + i, 3 + i), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const light = html.slice(html.indexOf(":root {"), html.indexOf("@media (prefers-color-scheme: dark)"));
+  const getVar = (block, name) => block.match(new RegExp(`${name}:\\s*(#[0-9A-Fa-f]{6})`))?.[1];
+  const base = getVar(light, "--base"), ink2 = getVar(light, "--ink-2"), a = getVar(light, "--accent-a"), b = getVar(light, "--accent-b"), on = getVar(light, "--on-accent");
+  assert.ok(ratio(a, on) >= 4.5, `accent-a on primary button: ${ratio(a, on)}`);
+  assert.ok(ratio(b, on) >= 4.5, `accent-b on primary button: ${ratio(b, on)}`);
+  assert.ok(ratio(a, base) >= 4.5, `accent-a on light base: ${ratio(a, base)}`);
+  assert.ok(ratio(ink2, base) >= 4.5, `ink-2 on light base: ${ratio(ink2, base)}`);
+});

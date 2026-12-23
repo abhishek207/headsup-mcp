@@ -178,3 +178,14 @@ test("report: issueUrl stays on the one repository and truncates past 6000 chara
   assert.equal(isIssueUrl("javascript:alert(1)"), false);
   assert.equal(isIssueUrl("https://user@github.com/abhishek207/headsup-mcp/issues/new"), false);
 });
+
+test("report: issueUrl never cuts a title inside an emoji or grapheme", () => {
+  for (const title of ["x".repeat(139) + "🙂", "x".repeat(138) + "👍🏽", "🙂".repeat(100)]) {
+    const out = new URL(issueUrl({ title, body: "details" }).url).searchParams.get("title");
+    assert.ok(out.length <= 140);
+    assert.equal(out.includes("\uFFFD"), false, `replacement char in ${out}`);
+    assert.equal(out, out.toWellFormed(), `lone surrogate in ${out}`);
+  }
+  assert.equal(new URL(issueUrl({ title: "x".repeat(139) + "🙂", body: "d" }).url).searchParams.get("title"), "x".repeat(139));
+  assert.equal(new URL(issueUrl({ title: "x".repeat(138) + "👍🏽", body: "d" }).url).searchParams.get("title"), "x".repeat(138));
+});

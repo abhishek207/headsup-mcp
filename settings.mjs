@@ -7,7 +7,7 @@ import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync 
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { patchConfig } from "./config.mjs";
+import { configCommand, patchConfig } from "./config.mjs";
 import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, configProblem, updateConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
 import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
@@ -33,8 +33,23 @@ async function elevenAccount(fresh = false) {
   return account.value;
 }
 
+function configIssues() {
+  let out = "";
+  const log = console.log;
+  console.log = (s) => { out = s; };
+  try { configCommand(["check", "--json"]); } finally { console.log = log; }
+  const problem = configProblem();
+  if (problem) return problem;
+  try {
+    const problems = JSON.parse(out).problems;
+    if (!problems?.length) return null;
+    const text = problems.slice(0, 3).map((p) => `${p.name}: ${p.message}`).join(" ");
+    return { message: text + (problems.length > 3 ? ` (+${problems.length - 3} more)` : ""), using: null, kept: [] };
+  } catch { return null; }
+}
+
 async function state() {
-  const config = loadConfig(), config_problem = configProblem();
+  const config = loadConfig(), config_problem = configIssues();
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, keySource(p)]));
   const [volume, device] = await Promise.all([getVolume().catch(() => null), outputDevice()]);
   const probe = probeDetectors();
@@ -141,17 +156,18 @@ export function parseTestBody(body) {
 // A JSON object from the request body (100 KB at most).
 const readBody = (req) =>
   new Promise((resolve, reject) => {
-    let data = "";
+    const chunks = [];
+    let bytes = 0;
     req.on("data", (c) => {
-      data += c;
-      if (data.length <= 1e5) return;
+      bytes += c.length;
+      if (bytes <= 1e5) return chunks.push(c);
       req.removeAllListeners("data").resume();
       reject(httpError(413, "request too large"));
     });
     req.on("error", reject);
     req.on("end", () => {
       try {
-        const body = JSON.parse(data || "{}");
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (body && typeof body === "object" && !Array.isArray(body)) resolve(body);
         else reject(httpError(400, "expected a JSON object"));
       } catch {
@@ -197,7 +213,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST") {
     const origin = req.headers.origin;
     if (origin && !ALLOWED_HOSTS.has(origin.replace(/^https?:\/\//, ""))) return json(403, { error: "forbidden origin" });
-    if (!String(req.headers["content-type"]).startsWith("application/json")) return json(415, { error: "json only" });
+    if (String(req.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase() !== "application/json") return json(415, { error: "json only" });
   }
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Browsers say which site a request comes from: everything but the page itself must come
@@ -236,6 +252,13 @@ const server = createServer(async (req, res) => {
       updateConfig((c, { hasTheme }) => {
         if (themeIfMissing && !hasTheme && !configProblem()) patch.theme ??= themeIfMissing;
         const next = patchConfig(c, patch);
+        for (const dev of Object.keys(HARD_CAP)) {
+          if (!patch.volume?.[dev] || typeof patch.volume[dev] !== "object") continue;
+          const { floor, target, cap } = next.volume[dev];
+          if (![floor, target, cap].every(Number.isFinite)) continue;
+          const bad = [floor > target && `floor (${floor}%) > target (${target}%)`, target > cap && `target (${target}%) > cap (${cap}%)`, floor > cap && `floor (${floor}%) > cap (${cap}%)`].filter(Boolean);
+          if (bad.length) throw httpError(400, `${dev} volume needs floor ≤ target ≤ cap (${bad.join(", ")})`);
+        }
         if (typeof location?.mac === "string") {
           const mac = location.mac.toLowerCase();
           if (location.remove === true) next.locations = next.locations.filter((l) => l.mac !== mac);
@@ -378,7 +401,7 @@ const server = createServer(async (req, res) => {
       const b = await readBody(req);
       for (const k of ["title", "summary", "details"]) if (b[k] !== undefined && typeof b[k] !== "string") throw httpError(400, "invalid report field");
       const device = b.details === undefined ? await outputDevice() : null;
-      const details = b.details ?? buildReport({ config: loadConfig(), configProblem: configProblem(), history: loadHistory(), device });
+      const details = b.details ?? buildReport({ config: loadConfig(), configProblem: configIssues(), history: loadHistory(), device });
       const body = formatIssueBody({ summary: b.summary ?? "", details });
       const { url: issue, truncated } = issueUrl({ title: b.title ?? "", body });
       if (!isIssueUrl(issue)) throw httpError(400, "invalid report address");

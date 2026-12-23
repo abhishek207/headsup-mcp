@@ -75,8 +75,13 @@ export function formatIssueBody({ summary = "", details = "" } = {}) {
   const s = String(summary ?? "").trim(), d = String(details ?? "").trim();
   return [s && `## What happened\n\n${s}`, d && `## Details\n\n\`\`\`\n${d}\n\`\`\``].filter(Boolean).join("\n\n");
 }
+const GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
 export function issueUrl({ title = "", body = "" } = {}) {
-  const cleanTitle = String(title ?? "").trim().slice(0, 140);
+  let cleanTitle = "";
+  for (const { segment } of GRAPHEMES.segment(String(title ?? "").trim())) {
+    if (cleanTitle.length + segment.length > 140) break;
+    cleanTitle += segment;
+  }
   const make = (t, b) => { const u = new URL(ISSUE_URL); if (t) u.searchParams.set("title", t); if (b) u.searchParams.set("body", b); return u.toString(); };
   const full = make(cleanTitle, String(body ?? ""));
   if (full.length <= MAX_URL_LENGTH) return { url: full, truncated: false };
