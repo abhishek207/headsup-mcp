@@ -393,15 +393,17 @@ test("settings API: conflicting volume limits return 400 with conflicting values
 test("settings API: wrong setting values trigger the config banner via config.mjs check", async () => {
   const config = join(DATA, "config.json");
   const good = readFileSync(config, "utf8");
-  writeFileSync(config, JSON.stringify({ enabled: "wrong", theme: "dark" }));
+  writeFileSync(config, JSON.stringify({ enabled: "wrong", theme: "dark", max_per_hour: "wrong", chime: "wrong", voice: "wrong" }));
   try {
     const state = JSON.parse((await http("GET", "/api/state")).body);
     assert.ok(state.config_problem);
     const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
     const checked = spawnSync(process.execPath, [cli, "config", "check", "--json"], { encoding: "utf8" });
     assert.equal(checked.status, 1);
-    const [problem] = JSON.parse(checked.stdout).problems;
-    assert.equal(state.config_problem.message, `${problem.name}: ${problem.message}`);
+    const problems = JSON.parse(checked.stdout).problems;
+    assert.equal(state.config_problem.problems.length, 3);
+    assert.equal(state.config_problem.more, problems.length - 3);
+    assert.deepEqual(state.config_problem.problems[0], problems[0]);
     const report = JSON.parse((await post("/api/report/preview", {})).body).details;
     assert.match(report, /^Recent notes: config(?:,|$)/m);
   } finally { writeFileSync(config, good); }
@@ -412,9 +414,10 @@ test("settings page: report link starts disabled, banner stays mounted, and them
   const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
   assert.match(html, /id="reportSubmit"[^>]*aria-disabled="true"/);
   assert.doesNotMatch(html, /id="reportSubmit"[^>]*href="/);
-  assert.match(html, /id="configBanner"[\s\S]*id="checkConfigBtn"/);
+  assert.match(html, /id="configBanner"[\s\S]*id="configBannerList"[\s\S]*id="checkConfigBtn"/);
   assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
   assert.match(html, /addEventListener\("storage"/);
+  assert.doesNotMatch(html, /<footer class="credits">[\s\S]*id="reportOpen"/, "Report a problem sits apart from credits");
   assert.match(html, /\.field::placeholder\s*\{[^}]*color:\s*var\(--ink-2\)/);
   const lum = (hex) => [0, 2, 4].map((i) => parseInt(hex.slice(1 + i, 3 + i), 16) / 255)
     .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))

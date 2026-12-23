@@ -11,7 +11,7 @@ import { VOICES } from "./tts.mjs";
 
 export const ISSUE_URL = "https://github.com/abhishek207/headsup-mcp/issues/new";
 export const MAX_URL_LENGTH = 6000;
-const OVERFLOW_NOTE = "Details were too long for a link and have been copied to your clipboard. Please paste them below.";
+const OVERFLOW_NOTE = "Details were too long for a link. Paste them from Heads-up below.";
 const OS_NAMES = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 const ARCH_NAMES = { arm64: "arm64", x64: "x64", ia32: "x86", arm: "arm" };
 const ENGINES = { local: "local", elevenlabs: "ElevenLabs", sarvam: "Sarvam" };

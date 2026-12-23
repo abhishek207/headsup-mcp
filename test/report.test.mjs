@@ -171,6 +171,7 @@ test("report: issueUrl stays on the one repository and truncates past 6000 chara
   const params = new URL(huge.url).searchParams;
   assert.equal(params.get("title"), "Long report");
   assert.match(params.get("body"), /paste/i);
+  assert.doesNotMatch(params.get("body"), /\bcopied\b/i);
 
   assert.equal(isIssueUrl("https://github.com/abhishek207/headsup-mcp/issues/new?title=hi"), true);
   assert.equal(isIssueUrl("https://github.com/other/repo/issues/new"), false);
