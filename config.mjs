@@ -1,6 +1,6 @@
 // Settings schema, compatibility with older sessions and atomic file updates.
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, ROOT } from "./paths.mjs";
 import { installedModel, LOCAL_VOICES } from "./local.mjs";
@@ -306,7 +306,9 @@ function archives() {
   catch { return []; }
 }
 function current() {
-  const file = read(CONFIG_PATH);
+  let file;
+  try { accessSync(DATA, constants.R_OK | constants.X_OK); file = read(CONFIG_PATH); }
+  catch (e) { file = { unreadable: true, error: `Settings folder could not be read (${e.code}).` }; }
   if (file.raw) {
     problem = null;
     return file;

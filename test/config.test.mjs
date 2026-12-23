@@ -246,6 +246,12 @@ test("read-only folders still allow reads and refuse saves without changing conf
     chmodSync(DATA, 0);
     assert.equal(loadConfig().enabled, false);
     assert.match(configProblem().message, /could not be read/);
+    chmodSync(DATA, 0o700);
+    write({ enabled: true });
+    assert.equal(loadConfig().enabled, true);
+    chmodSync(DATA, 0o100);
+    assert.equal(loadConfig().enabled, false);
+    assert.match(configProblem().message, /Settings folder could not be read/);
   } finally {
     chmodSync(DATA, 0o700);
   }
