@@ -71,9 +71,18 @@ switch (cmd) {
     break;
   case "on":
   case "off":
-    if (!editConfig((c) => ({ ...c, enabled: cmd === "on", ...(cmd === "on" && { muted_until: null }) }))) break;
-    console.log(`Voice alerts ${cmd}.`);
+  case "unmute": {
+    if (cmd !== "off") {
+      try { resumePlayback(); }
+      catch (e) { console.error(e.message); process.exitCode = 1; break; }
+    }
+    if (!editConfig((c) => {
+      if (cmd !== "unmute") c.enabled = cmd === "on";
+      if (cmd !== "off") c.muted_until = null;
+    })) break;
+    console.log(cmd === "unmute" ? "Unmuted." : `Voice alerts ${cmd}.`);
     break;
+  }
   case "mute": {
     const min = Number(arg ?? 60);
     if (!(min > 0 && min <= 525600)) { console.error("Mute needs a number greater than 0 and at most 525600 minutes."); process.exitCode = 1; break; }
@@ -82,12 +91,6 @@ switch (cmd) {
     console.log(`Muted until ${until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`);
     break;
   }
-  case "unmute":
-    try { resumePlayback(); }
-    catch (e) { console.error(e.message); process.exitCode = 1; break; }
-    if (!editConfig((c) => ({ ...c, muted_until: null }))) break;
-    console.log("Unmuted.");
-    break;
   case "stop": {
     const min = process.argv[4];
     if ((arg !== undefined && arg !== "--quiet") || (min !== undefined && !/^\d+$/.test(min)) || process.argv.length > 5) {
