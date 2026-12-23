@@ -55,7 +55,7 @@ if (headless && process.env.HEADS_UP_ALLOW_HEADLESS !== "1") {
   log(`${tag} ignored: background session`);
   process.exit(0);
 }
-if (["UserPromptSubmit", "SessionEnd", "Stop"].includes(event)) closeRequest(sessionId);
+if (["UserPromptSubmit", "SessionEnd"].includes(event)) closeRequest(sessionId);
 if (event === "SessionEnd") process.exit(0);
 if (event === "UserPromptSubmit") {
   writeTurns((turns) => { turns[session] = new Date().toISOString(); });
@@ -71,7 +71,7 @@ function request(kind, tool, need) {
   const title = input.session_title ?? loadHistory().find((row) => row?.session === sessionId && row.thread)?.thread;
   return openRequest({ app, session: sessionId, project: projectFor(cwd),
     title: cleanTitle(title) || null,
-    kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path, ...requests.matchCall(input) });
+    kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path, callId: input.tool_use_id ?? input.call_id, ...requests.matchCall(input) });
 }
 
 // Detached child: read any saved permission, run the guardrails and play.
@@ -86,13 +86,13 @@ if (playing) {
     title: sessionTitle(process.env, sessionId ?? process.env.CLAUDE_CODE_SESSION_ID),
     meta: { entrypoint, ...(sessionId && { session: sessionId }) },
   });
-  if (r.played && sessionId && loadConfig().remind.enabled) {
+  if (r.played && sessionId && ["approval", "input"].includes(id) && loadConfig().remind.enabled) {
     const tool = typeof pending?.message === "string" && pending.message.match(/permission to use ([\w.-]+)/)?.[1]?.replace(/\.+$/, "");
     const rows = requests.listWaiting().filter((row) => row.session === sessionId && (requestId ? row.id === requestId
       : options.source === "hook:Notification" && row.kind !== "text" && (!tool || row.tool === tool)));
-    if (rows.length === 1 && rows[0].offset != null && (rows[0].callId || rows[0].kind === "text")) {
+    if (rows.length === 1 && rows[0].offset != null && (rows[0].kind === "text" || rows[0].kind === "question" && rows[0].callId)) {
       const { startReminder } = await import("./remind.mjs");
-      if (requests.reminderMark(rows[0].id, "due")) startReminder();
+      if (requests.reminderMark(rows[0].id, "due", id)) startReminder();
     }
   }
   if (r.done) await r.done;
@@ -208,6 +208,7 @@ if (event === "Notification") {
 } else if (event === "Stop") {
   const last = input.last_assistant_message;
   const words = typeof last === "string" && last.includes("?") ? stopWords(last) : null;
+  if (words?.status !== "input" || input.stop_hook_active) closeRequest(sessionId);
   const row = words?.status === "input" && input.stop_hook_active !== true ? request("text", null, words.need) : null;
   stash(sessionId, null); // answered or not, no prompt is open any more
   let start;

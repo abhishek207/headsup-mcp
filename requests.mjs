@@ -19,11 +19,11 @@ function remove(file) {
   for (const suffix of ["", ".due", ".reminded"]) try { rmSync(file + suffix, { force: true }); } catch {}
 }
 
-export function reminderMark(id, mark) {
+export function reminderMark(id, mark, status = "") {
   if (!requestId.test(id)) return false;
   const file = join(DIR, `${id}.json`);
   if (!existsSync(file) || (mark === "due" && existsSync(file + ".reminded"))) return false;
-  try { writeFileSync(file + "." + mark, "", { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
+  try { writeFileSync(file + "." + mark, status, { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
 }
 
 const requestId = /^[\w-]{1,128}\.[0-9a-f-]{36}$/;
@@ -140,7 +140,8 @@ export function listWaiting({ reminders = false } = {}) {
     const t = Date.parse(row?.t);
     if (row?.v !== 1 || row.status !== "waiting" || !Number.isFinite(t)) continue;
     if (Date.now() - t >= TTL || advanced(row, t)) remove(file);
-    else if (!reminders || existsSync(file + ".due") && !existsSync(file + ".reminded")) active.push(row);
+    else if (!reminders) active.push(row);
+    else if (!existsSync(file + ".reminded")) active.push({ ...row, alarm: readFileSync(file + ".due", "utf8") });
   } catch {}
   return active.sort((a, b) => b.t.localeCompare(a.t));
 }

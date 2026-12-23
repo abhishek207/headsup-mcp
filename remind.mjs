@@ -24,8 +24,7 @@ export async function remindDue(c, alert) {
     const tool = row.kind !== "text";
     if (due > Date.now()) next = Math.min(next, due);
     else if (reminderMark(row.id, "reminded") && (tool ? c.hooks.permission : c.hooks.long_turn)) {
-      const status = tool ? "approval" : "input";
-      await alert(status, { source: "hook:Reminder", app: row.app, project: row.project, title: row.title,
+      await alert(row.alarm === "approval" ? "approval" : "input", { source: "hook:Reminder", app: row.app, project: row.project, title: row.title,
         need: row.need, meta: { session: row.session } }).done;
     }
   }

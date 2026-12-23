@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, test } from "node:test";
 import { closeRequest, listWaiting, openRequest, reminderMark } from "../requests.mjs";
 import { remindDue } from "../remind.mjs";
-import { loadConfig } from "../config.mjs";
+import { loadConfig, normalize } from "../config.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 const root = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
@@ -20,6 +20,7 @@ const env = (reply = {}) => ({
   ...process.env, HEADS_UP_DISABLED: "1", HEADS_UP_NO_KEYCHAIN: "0", CLAUDE_CONFIG_DIR: DATA,
   USER: "popup-test-user",
   CLAUDE_CODE_HOST_SESSION_ID: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_CODE_ENTRYPOINT: reply.t3 ? "t3-code" : "cli", CLAUDE_CODE_SESSION_ATTENDED: "1",
+  SSH_CONNECTION: reply.ssh ? "test" : "", SSH_TTY: "", SSH_CLIENT: "",
   HEADS_UP_TEST_TRAY: fixture("popup-fake.cjs"), HEADS_UP_TEST_REPLY: JSON.stringify(reply),
 });
 const argv = (file, ...args) => ["--require", fixture("popup-preload.cjs"), root(file), ...args];
@@ -79,6 +80,8 @@ test("question choices and replies use the agent's own response shape", () => {
     { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The user answered: Blue" });
   assert.equal(hook({ ...question, tool_name: "request_user_input.invoke" }, { ...choice, t3: true }, "codex").hookSpecificOutput.permissionDecision, "deny");
   assert.equal(cards().at(-1).app, "t3");
+  const pair = { questions: [question.tool_input.questions[0], { question: "Second color?" }] };
+  assert.equal(hook({ ...question, tool_input: pair }, { decision: "change", text: "a".repeat(4_000) }), null);
   assert.equal(hook(question, { decision: "change", text: "Teal" }).hookSpecificOutput.updatedInput.answers["Which color?"], "Teal");
   assert.equal(hook(question, { decision: "choose", choices: ["Purple"] }), null);
   const q = { ...question.tool_input.questions[0], multiSelect: true };
@@ -86,7 +89,7 @@ test("question choices and replies use the agent's own response shape", () => {
     .hookSpecificOutput.updatedInput.answers, { "Which color?": "Green, Blue" });
 });
 
-test("plans need their complete text, Codex plans never show, and Stop continues once", () => {
+test("plans need their complete text, Codex plans never show, and Stop continues once", async () => {
   config();
   writeFileSync(keyFile, "approved-v1");
   const planFilePath = join(DATA, "plan.md");
@@ -95,6 +98,12 @@ test("plans need their complete text, Codex plans never show, and Stop continues
   assert.equal(hook(plan, { decision: "accept" }).hookSpecificOutput.decision.behavior, "allow");
   writeFileSync(planFilePath, "Revised sample.");
   assert.equal(hook(plan, { decision: "accept" }), null);
+  writeFileSync(planFilePath, "Check the sample.");
+  const open = cards().length;
+  const late = startHook("plan", { decision: "accept", delay: 500 }, plan);
+  await until(() => cards().length > open);
+  writeFileSync(planFilePath, "Modified while waiting.");
+  assert.equal(await late.closed, "");
   assert.equal(hook({ ...plan, tool_input: {} }, { decision: "accept" }), null);
   const before = cards().length;
   assert.equal(hook({ ...plan, hook_event_name: "PermissionRequest" }, { decision: "accept" }, "codex"), null);
@@ -130,19 +139,26 @@ test("unconfirmed, oversized, malformed, second line, wrong id and crash cannot 
   const n = cards().length;
   assert.equal(hook({}, { decision: "accept" }), null);
   assert.equal(cards().length, n);
+  config();
+  assert.equal(hook({}, { decision: "accept", ssh: true }), null);
+  const marker = join(DATA, "mock-locked");
+  writeFileSync(marker, "");
+  try { assert.equal(hook({}, { decision: "accept" }), null); }
+  finally { rmSync(marker); }
+  assert.equal(cards().length, n);
 });
 
-function startHook(id, reply) {
+function startHook(id, reply, fields = {}) {
   const transcript_path = join(DATA, "parallel.jsonl");
-  const tool_input = { command: `printf ${id}` };
-  appendFileSync(transcript_path, entry(id, permission.tool_name, tool_input));
+  const input = { ...permission, tool_input: { command: `printf ${id}` }, ...fields, session_id: "parallel", transcript_path };
+  appendFileSync(transcript_path, entry(id, input.tool_name, input.tool_input));
   const child = spawn(process.execPath, argv("popup-hook.mjs", "claude-code"), {
     env: env(reply), stdio: ["pipe", "pipe", "ignore"],
   });
   let out = "";
   child.stdout.on("data", (chunk) => { out += chunk; });
   const closed = new Promise((ok) => child.on("close", () => ok(out)));
-  child.stdin.end(JSON.stringify({ ...permission, session_id: "parallel", transcript_path, tool_input }));
+  child.stdin.end(JSON.stringify(input));
   return { child, closed };
 }
 
@@ -153,6 +169,7 @@ test("parallel cards receive separate slots, then close when answered elsewhere 
   try {
     await until(() => cards().length === 2);
     assert.deepEqual(new Set(cards().map((c) => c.slot)), new Set([0, 1]));
+    appendFileSync(join(DATA, "parallel.jsonl"), JSON.stringify({ type: "progress", detail: "x".repeat(70_000) }) + "\n");
     appendFileSync(join(DATA, "parallel.jsonl"), JSON.stringify({ type: "user", timestamp: timestamp(),
       message: { content: [{ type: "tool_result", tool_use_id: "a" }] } }) + "\n");
     assert.equal(await a.closed, "");
@@ -230,10 +247,11 @@ test("the old reminder setting migrates, and a request is attempted only once", 
   writeFileSync(join(DATA, "config.json"), "{}");
   const c = loadConfig();
   assert.equal(c.remind.enabled, false);
+  assert.equal(normalize().remind.enabled, true);
   c.remind.enabled = true;
   const row = openRequest({ app: "codex", session: "remind", kind: "permission", need: "May I run the checks?" });
   writeFileSync(join(DATA, "requests", `${row.id}.json`), JSON.stringify({ ...row, t: new Date(Date.now() - 6 * 60_000).toISOString() }));
-  assert.equal(reminderMark(row.id, "due"), true);
+  assert.equal(reminderMark(row.id, "due", "approval"), true);
   const alerts = [];
   const play = (status, opts) => { alerts.push([status, opts]); return {}; };
   await remindDue(c, play);

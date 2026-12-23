@@ -1,6 +1,6 @@
 import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -96,10 +96,12 @@ test("settings API: bad bodies get a clear error, and the state never holds a ke
   assert.deepEqual(state.keys, { elevenlabs: null, sarvam: null });
   assert.equal(state.config.project_names.enabled, false);
   assert.equal(state.config.live.enabled, false);
-  // Without a key, the key-only features stay off whatever the page sends.
-  const saved = JSON.parse((await post("/api/config", { ...state.config, project_names: { enabled: true }, live: { enabled: true } })).body);
-  assert.equal(saved.config.project_names.enabled, false);
-  assert.equal(saved.config.live.enabled, false);
+  const rejected = await post("/api/config", { project_names: { enabled: true }, live: { enabled: true } });
+  assert.equal(rejected.status, 400);
+  assert.match(JSON.parse(rejected.body).error, /Install a local voice or add a provider key/);
+  const after = JSON.parse((await http("GET", "/api/state")).body).config;
+  assert.equal(after.project_names.enabled, false);
+  assert.equal(after.live.enabled, false);
 });
 
 test("settings API: instructions for agents save without a key and come back as agents will read them", async () => {
@@ -183,9 +185,11 @@ test("config contract: say and sound defaults, exports, validation and persisten
   assert.deepEqual(saved.config.say, { detail: "detailed", place: false });
   assert.deepEqual(saved.config.sound, { headphones: "light" });
 
-  const fallback = JSON.parse((await post("/api/config", { ...saved.config, say: { detail: "huge", place: true }, sound: { headphones: "loud" } })).body);
-  assert.deepEqual(fallback.config.say, { detail: "brief", place: true });
-  assert.deepEqual(fallback.config.sound, { headphones: "soft" });
+  const rejected = await post("/api/config", { say: { detail: "huge", place: true }, sound: { headphones: "loud" } });
+  assert.equal(rejected.status, 400);
+  const after = JSON.parse((await http("GET", "/api/state")).body).config;
+  assert.deepEqual(after.say, saved.config.say);
+  assert.deepEqual(after.sound, saved.config.sound);
 });
 
 test("parseTestBody: strict validation, string caps, and unknown fields ignored", () => {
@@ -320,11 +324,12 @@ test("settings API: POST /api/report/preview enforces origin/JSON checks, repo U
 });
 
 test("settings API: theme saves and an old browser theme cannot replace an explicit choice", async () => {
-  for (const theme of ["dark", "light", "auto", "neon"]) {
+  for (const theme of ["dark", "light", "auto"]) {
     const r = await post("/api/config", { theme });
     assert.equal(r.status, 200);
-    assert.equal(JSON.parse(r.body).config.theme, theme === "neon" ? "auto" : theme);
+    assert.equal(JSON.parse(r.body).config.theme, theme);
   }
+  assert.equal((await post("/api/config", { theme: "neon" })).status, 400);
   const r = await post("/api/config", { themeIfMissing: "dark" });
   assert.equal(JSON.parse(r.body).config.theme, "auto");
 });
@@ -358,4 +363,88 @@ test("settings API: the config banner gets recovery details and reports get only
   } finally { writeFileSync(config, good); }
   const state = JSON.parse((await http("GET", "/api/state")).body);
   assert.equal(state.config_problem, null);
+});
+
+test("settings API: strict JSON media type, non-empty body, and UTF-8 byte cap", async () => {
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/jsonp" }, body: "{}" })).status, 415);
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/json; charset=utf-8" }, body: "{}" })).status, 200);
+  assert.equal((await http("POST", "/api/config", { headers: { "content-type": "application/json" }, body: "" })).status, 400);
+  assert.equal((await post("/api/config", { pad: "界".repeat(40000) })).status, 413);
+});
+
+test("settings API: conflicting volume limits return 400 with conflicting values and change nothing", async () => {
+  const before = JSON.parse((await http("GET", "/api/state")).body).config;
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  execFileSync(process.execPath, [cli, "config", "set", "volume.speakers.floor", "60"]);
+  try {
+    const r = await post("/api/config", { volume: { speakers: { cap: 5 } } });
+    assert.equal(r.status, 400);
+    const err = JSON.parse(r.body).error;
+    assert.match(err, /floor.*60%|60%.*floor/i);
+    assert.match(err, /target.*65%|65%.*target/i);
+    assert.match(err, /cap.*5%|5%.*cap/i);
+    const after = JSON.parse((await http("GET", "/api/state")).body).config.volume.speakers;
+    assert.deepEqual(after, { floor: 60, target: 65, cap: 80 });
+  } finally {
+    await post("/api/config", { volume: before.volume });
+  }
+});
+
+test("settings API: wrong setting values trigger the config banner via config.mjs check", async () => {
+  const config = join(DATA, "config.json");
+  const good = readFileSync(config, "utf8");
+  writeFileSync(config, JSON.stringify({ enabled: "wrong", theme: "dark" }));
+  try {
+    const state = JSON.parse((await http("GET", "/api/state")).body);
+    assert.ok(state.config_problem);
+    const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+    const checked = spawnSync(process.execPath, [cli, "config", "check", "--json"], { encoding: "utf8" });
+    assert.equal(checked.status, 1);
+    const [problem] = JSON.parse(checked.stdout).problems;
+    assert.equal(state.config_problem.message, `${problem.name}: ${problem.message}`);
+    const report = JSON.parse((await post("/api/report/preview", {})).body).details;
+    assert.match(report, /^Recent notes: config(?:,|$)/m);
+  } finally { writeFileSync(config, good); }
+  assert.equal(JSON.parse((await http("GET", "/api/state")).body).config_problem, null);
+});
+
+test("settings page: report link starts disabled, banner stays mounted, and theme/contrast tokens meet WCAG AA", () => {
+  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
+  assert.match(html, /id="reportSubmit"[^>]*aria-disabled="true"/);
+  assert.doesNotMatch(html, /id="reportSubmit"[^>]*href="/);
+  assert.match(html, /id="configBanner"[\s\S]*id="checkConfigBtn"/);
+  assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
+  assert.match(html, /addEventListener\("storage"/);
+  assert.match(html, /\.field::placeholder\s*\{[^}]*color:\s*var\(--ink-2\)/);
+  const lum = (hex) => [0, 2, 4].map((i) => parseInt(hex.slice(1 + i, 3 + i), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const light = html.slice(html.indexOf(":root {"), html.indexOf("@media (prefers-color-scheme: dark)"));
+  const getVar = (block, name) => block.match(new RegExp(`${name}:\\s*(#[0-9A-Fa-f]{6})`))?.[1];
+  const base = getVar(light, "--base"), ink2 = getVar(light, "--ink-2"), a = getVar(light, "--accent-a"), b = getVar(light, "--accent-b"), on = getVar(light, "--on-accent");
+  assert.ok(ratio(a, on) >= 4.5, `accent-a on primary button: ${ratio(a, on)}`);
+  assert.ok(ratio(b, on) >= 4.5, `accent-b on primary button: ${ratio(b, on)}`);
+  assert.ok(ratio(a, base) >= 4.5, `accent-a on light base: ${ratio(a, base)}`);
+  assert.ok(ratio(ink2, base) >= 4.5, `ink-2 on light base: ${ratio(ink2, base)}`);
+});
+
+
+test("settings API: rejected values match CLI diagnostics and preserve the file", async () => {
+  const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  const file = join(DATA, "config.json"), before = readFileSync(file, "utf8");
+  for (const [name, value, patch, route = "/api/config"] of [
+    ["cooldown_seconds", "5000", { cooldown_seconds: 5000 }],
+    ["muted_until", "2001-01-01T10:00:00Z", { muted_until: "2001-01-01T10:00:00Z" }],
+    ["projects.sample.spoken_name", "!!!", { projects: { sample: { spoken_name: "!!!" } } }],
+    ["alerts.review.words", "!!!", { id: "review", text: "!!!" }, "/api/wording"],
+    ["live.enabled", "true", { live: { enabled: true } }],
+  ]) {
+    const checked = spawnSync(process.execPath, [cli, "config", "set", name, value, "--json"], { encoding: "utf8" });
+    assert.equal(checked.status, 1, name);
+    const response = await post(route, patch);
+    assert.equal(response.status, 400, name);
+    assert.equal(JSON.parse(response.body).error, JSON.parse(checked.stdout).error, name);
+  }
+  assert.equal(readFileSync(file, "utf8"), before);
 });

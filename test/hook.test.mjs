@@ -156,7 +156,8 @@ test("both registered apps open and close requests, including prototype names", 
     assert.deepEqual(listWaiting().map((r) => r.kind).sort(), ["permission", "plan"]);
     assert.notEqual(listWaiting()[0].id, row.id);
     await event("Stop", { last_assistant_message: "Should I stage the change?" });
-    assert.deepEqual(listWaiting().map((r) => [r.kind, r.need]), [["text", "Should I stage the change?"]]);
+    assert.deepEqual(listWaiting().map((r) => r.kind).sort(), ["permission", "plan", "text"]);
+    assert.equal(listWaiting().find((r) => r.kind === "text").need, "Should I stage the change?");
     await event("UserPromptSubmit");
     assert.deepEqual(listWaiting(), []);
     await event("PermissionRequest", permission, "constructor");

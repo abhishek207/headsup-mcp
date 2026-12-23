@@ -28,7 +28,7 @@ export async function answerRequest(input, agent) {
   const kind = text ? "text" : question ? "question" : plan ? "plan" : "permission";
   const transcript = typeof input.transcript_path === "string" && isAbsolute(input.transcript_path) ? input.transcript_path : null;
   const bound = !text && matchCall(input);
-  const row = { transcript, kind, t: new Date().toISOString(), ...bound };
+  const row = { transcript, kind, t: new Date().toISOString(), offset: transcript && statSync(transcript, { throwIfNoEntry: false })?.size, ...bound };
   const waiting = () => !advanced(row);
   const paragraph = text ? last.trim().split(/\n\s*\n/).at(-1) : "";
   const detail = text ? paragraph : "Agent's input:\n" + JSON.stringify(args, null, 2);

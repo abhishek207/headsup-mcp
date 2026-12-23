@@ -38,16 +38,9 @@ export function revokePopup() {
   if (mac() && process.env.HEADS_UP_NO_KEYCHAIN !== "1") secretDelete(service());
 }
 
-export function claimSlot(prefix, count) {
-  for (let slot = 0; slot < count; slot++) {
-    try { return { slot, release: takeFileLock(prefix + slot, 0) }; } catch {}
-  }
-  return null;
-}
-
 const controls = /[\p{Cc}\p{Cf}\p{Cs}]/gu;
 export function cleanCard(text, cap = Infinity, multiline = false) {
-  return typeof text === "string" ? text.replace(controls, (c) => multiline && /[\n\t]/.test(c) ? c : " ").slice(0, cap).replace(/\p{Cs}/gu, "") : "";
+  return typeof text === "string" ? text.replace(controls, (c) => multiline ? /[\n\t]/.test(c) ? c : JSON.stringify(c).slice(1, -1).replace(/^.$/u, () => `\\u{${c.codePointAt(0).toString(16)}}`) : " ").slice(0, cap).replace(/\p{Cs}/gu, "") : "";
 }
 
 function parseCard(chunks, id) {
@@ -70,8 +63,9 @@ function parseCard(chunks, id) {
 
 export async function showCard(card, waiting = () => true, deadline = Date.now() + card.seconds * 1000) {
   if (!waiting()) return null;
-  const lease = claimSlot(join(DATA, "popup-slot-"), 16);
-  if (!lease) return null;
+  let unlock, slot = 0;
+  for (; slot < 16; slot++) try { unlock = takeFileLock(join(DATA, `popup-slot-${slot}`), 0); break; } catch {}
+  if (!unlock) return null;
   try {
     return await new Promise((done) => {
       const child = spawn(trayProgram, ["card"], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
@@ -88,7 +82,7 @@ export async function showCard(card, waiting = () => true, deadline = Date.now()
         if (!answer && child.pid) try { process.kill(-child.pid, "SIGKILL"); } catch {}
         done(answer);
       };
-      const cancel = () => { finish(null); lease.release(); setImmediate(() => process.exit(0)); };
+      const cancel = () => { finish(null); unlock(); setImmediate(() => process.exit(0)); };
       const stillWaiting = () => { try { return waiting(); } catch { return false; } };
       const timeout = setTimeout(() => finish(null), Math.min(card.seconds * 1000, Math.max(0, deadline - Date.now())));
       const check = setInterval(() => { if (!stillWaiting()) finish(null); }, 250);
@@ -105,8 +99,8 @@ export async function showCard(card, waiting = () => true, deadline = Date.now()
         catch { finish(null); }
       });
       child.stdin.write(JSON.stringify({
-        v: 1, project: null, title: null, cwd: null, options: [], multi: false, ...card, slot: lease.slot,
+        v: 1, project: null, title: null, cwd: null, options: [], multi: false, ...card, slot,
       }) + "\n");
     });
-  } catch { return null; } finally { lease.release(); }
+  } catch { return null; } finally { unlock(); }
 }
