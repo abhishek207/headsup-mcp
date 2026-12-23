@@ -6,7 +6,7 @@ import { join } from "node:path";
 process.env.HEADS_UP_HOME = mkdtempSync(join(tmpdir(), "heads-up-test-"));
 export const DATA = process.env.HEADS_UP_HOME;
 export const RUNTIME = process.env.HEADS_UP_RUNTIME = join(DATA, "playback");
-process.on("exit", () => rmSync(DATA, { recursive: true, force: true }));
+process.on("exit", () => rmSync(DATA, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })); // Windows can hold a just-ended program for a moment
 // Never read the real Keychain or environment keys: no test may spend the user's credits.
 process.env.HEADS_UP_NO_KEYCHAIN = "1";
 delete process.env.ELEVENLABS_API_KEY;
