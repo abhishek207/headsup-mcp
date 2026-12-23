@@ -40,9 +40,7 @@ async function elevenAccount(fresh = false) {
 
 function bannerFor({ recovery, problems }) {
   if (recovery || !problems.length) return recovery;
-  const shown = problems.slice(0, 3);
-  const message = shown.map((p) => `${p.name}: ${p.message}`).join(" ") + (problems.length > 3 ? ` (+${problems.length - 3} more)` : "");
-  return { message, problems: shown, more: Math.max(0, problems.length - 3), using: null, kept: [] };
+  return { message: problems.map((p) => `${p.name}: ${p.message}`).join(" "), problems, using: null, kept: [] };
 }
 
 async function state() {
@@ -142,7 +140,7 @@ export function parseTestBody(body) {
   if (!status) throw httpError(400, "unknown status");
   const opts = {
     force: true,
-    preview: true,
+    preview: body.preview !== false,
     source: "settings test",
     voice: typeof body.voice === "string" ? body.voice.slice(0, 80) : undefined,
     project: capText(body.project, 80),
@@ -296,6 +294,7 @@ const server = createServer(async (req, res) => {
       const { status, opts } = parseTestBody(await readBody(req));
       const r = alert(status, opts);
       if (!r.ok) return json(400, { error: r.error });
+      if (!r.played) return json(200, { played: false, note: r.reason });
       // Wait for any recording, so the page can say what played and what it cost.
       const p = await r.prepared;
       if (p.stopped) return json(200, { played: false, note: p.stopped });

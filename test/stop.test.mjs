@@ -35,7 +35,7 @@ const base = { ...quiet, chime: false, cooldown_seconds: 0, sound: { headphones:
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const file = (name) => fileURLToPath(new URL(name, import.meta.url));
 const run = (args, env = {}) => promisify(execFile)(process.execPath,
-  ["--import", file("./stop-loader.mjs"), file("../cli.mjs"), ...args],
+  ["--import", new URL("./stop-loader.mjs", import.meta.url).href, file("../cli.mjs"), ...args],
   { env: { ...process.env, ...env }, timeout: 35_000 }).then((r) => r.stdout.trim());
 const heard = (dir = DATA) => readFileSync(join(dir, "heard"), "utf8").trim().split("\n").length;
 async function until(check) {

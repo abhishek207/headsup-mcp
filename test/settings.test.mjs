@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { DEFAULTS, HEADPHONE_TUNINGS, SAY_LEVELS, normalize } from "../core.mjs";
 import { PINNED } from "../local.mjs";
 import { ISSUE_URL, MAX_URL_LENGTH, isIssueUrl } from "../report.mjs";
@@ -166,10 +167,34 @@ test("settings API: Stop answers whether anything was playing, and cross-site St
   const second = JSON.parse((await post("/api/stop", { quiet: true, minutes: 1 })).body);
   assert.match(second.message, /Quiet until/);
   assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, second.quietUntil);
+  const automatic = await post("/api/test", { status: "completed", preview: false });
+  assert.equal(JSON.parse(automatic.body).played, false, "save previews respect quiet");
   const preview = await post("/api/test", { status: "completed" });
   assert.equal(JSON.parse(preview.body).played, true, "the page's Play button still works");
   await post("/api/config", { muted_until: null });
   assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, null);
+});
+
+test("the page keeps Stop available for a second press after the queue is empty", async () => {
+  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
+  const elements = new Map(), future = new Date(Date.now() + 600_000).toISOString();
+  const state = { waiting: 0, config: { stop: { quiet_minutes: 10 } } };
+  let calls = 0;
+  const ctx = {
+    S: state, document: {}, clock: () => "later", toast() {}, refresh() {}, setTimeout() {},
+    $(key) {
+      if (!elements.has(key)) elements.set(key, { dataset: {}, contains: () => false, setAttribute() {} });
+      return elements.get(key);
+    },
+    api: async () => ({ quietUntil: calls++ ? future : null, message: "" }),
+  };
+  runInNewContext(html.slice(html.indexOf("const PLAY_ICON"), html.indexOf("function stateView")), ctx);
+  ctx.showPlaying(true);
+  await ctx.stopNow();
+  assert.equal(elements.get("#stopBtn").hidden, false);
+  await ctx.stopNow();
+  assert.equal(elements.get("#stopBtn").hidden, true);
+  assert.equal(elements.get("#resumeBtn").hidden, false);
 });
 
 test("config contract: say and sound defaults, exports, validation and persistence", async () => {
@@ -413,9 +438,7 @@ test("settings API: wrong setting values trigger the config banner via config.mj
     const checked = spawnSync(process.execPath, [cli, "config", "check", "--json"], { encoding: "utf8" });
     assert.equal(checked.status, 1);
     const problems = JSON.parse(checked.stdout).problems;
-    assert.equal(state.config_problem.problems.length, 3);
-    assert.equal(state.config_problem.more, problems.length - 3);
-    assert.deepEqual(state.config_problem.problems[0], problems[0]);
+    assert.deepEqual(state.config_problem.problems, problems);
     const report = JSON.parse((await post("/api/report/preview", {})).body).details;
     assert.match(report, /^Recent notes: config(?:,|$)/m);
   } finally { writeFileSync(config, good); }
@@ -427,6 +450,9 @@ test("settings page: report link starts disabled, banner stays mounted, and them
   assert.match(html, /id="reportSubmit"[^>]*aria-disabled="true"/);
   assert.doesNotMatch(html, /id="reportSubmit"[^>]*href="/);
   assert.match(html, /id="configBanner"[\s\S]*id="configBannerList"[\s\S]*id="checkConfigBtn"/);
+  assert.match(html, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(html, /id="stopBar"[^>]*role="region"[\s\S]*aria-live="polite"[\s\S]*id="stopBtn"[\s\S]*id="stopQuietBtn"[\s\S]*id="resumeBtn"/);
+  assert.match(html, /Quiet time after a second Stop[\s\S]*min="0"[^>]*max="240"[^>]*data-k="stop\.quiet_minutes"/);
   assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
   assert.match(html, /addEventListener\("storage"/);
   assert.doesNotMatch(html, /<footer class="credits">[\s\S]*id="reportOpen"/, "Report a problem sits apart from credits");
