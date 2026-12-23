@@ -24,6 +24,7 @@ cp.spawn = (command, args, options) => {
   const action = process.env.HEADS_UP_TEST_NATIVE_ACTION;
   const child = spawn(bin, [...args, "--headless", "--inspect-ui", "--test-action", action],
     { ...options, stdio: ["pipe", "pipe", "pipe"] });
+  fs.writeFileSync(path.join(data, "native-card.pid"), String(child.pid));
   let stderr = "", ready = false;
   child.stderr.setEncoding("utf8").on("data", (chunk) => {
     stderr += chunk;
@@ -50,7 +51,10 @@ cp.spawnSync = (command, args, options) => {
       if (cfg.tray?.enabled !== true || (nativePlatform !== "win32" && !plist.includes("<string>--playing</string>"))) return { status: 1 };
       fs.writeFileSync(job, plist);
     }
-    if (args[0] === "bootout") fs.rmSync(job, { force: true });
+    if (args[0] === "bootout") {
+      fs.rmSync(job, { force: true });
+      if (fs.existsSync(path.join(data, "mock-already-gone"))) return { status: 3, stderr: "No such process" };
+    }
     return { status: 0 };
   }
   if (command !== "/usr/bin/security") return spawnSync(command, args, options);

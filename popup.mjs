@@ -39,6 +39,41 @@ export function revokePopup() {
   if (mac() && process.env.HEADS_UP_NO_KEYCHAIN !== "1") secretDelete(service());
 }
 
+export const visible = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}⟦]/gu,
+  (c) => c === "\n" || c === " " ? c : `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
+
+// Friendly headlines are only for the agents' own tools, by exact name. The first key shows without a label.
+const shell = ["Run this command?", ["command", "cmd"]];
+const edit = ["Edit this file?", ["file_path", "path", "command", "patch", "old_string", "new_string", "edits"]];
+const toolCards = { Bash: shell, exec_command: shell, shell_command: shell, Edit: edit, MultiEdit: edit, apply_patch: edit,
+  Write: ["Write this file?", ["file_path", "path", "content"]], WebFetch: ["Open this page?", ["url"]],
+  ExitPlanMode: ["Approve this plan?", ["plan", "planFilePath"]] };
+const isJson = (text) => { try { JSON.parse(text); return true; } catch { return false; } };
+// Only our labels reach the left edge: later lines are indented. Text that reads as another type is quoted.
+function show(value) {
+  if (typeof value !== "string") return JSON.stringify(value, null, 2).replaceAll("\n", "\n  ");
+  if (value.includes("\n")) return "\n  " + value.replaceAll("\n", "\n  ");
+  return /^$|^ | $/.test(value) || isJson(value) ? JSON.stringify(value) : value;
+}
+const field = (key, value) => {
+  const shown = show(value), name = /^[\w.-]+$/.test(key) && key !== "Tool" ? key : JSON.stringify(key);
+  return name + (shown.startsWith("\n") ? ":" : ": ") + shown;
+};
+const head = (value) => {
+  const shown = show(value);
+  return shown.startsWith("\n") ? shown.slice(1) : /^[\w.-]+:( |$)/.test(shown) ? JSON.stringify(value) : shown;
+};
+export function describeTool(tool, args, plain) {
+  const name = cleanCard(tool, 170) || "this tool";
+  const [ask, keys] = plain && Object.hasOwn(toolCards, tool) ? toolCards[tool] : [];
+  const main = keys?.filter((k) => Object.hasOwn(args, k));
+  if (!main?.length) return { ask: `Allow ${name}?`, detail: visible(`Agent's input:\n${JSON.stringify(args, null, 2)}`) };
+  return { ask, detail: visible([
+    ...main.map((k) => k === keys[0] ? head(args[k]) : field(k, args[k])), "", `Tool: ${name}`,
+    ...Object.keys(args).filter((k) => !main.includes(k)).map((k) => field(k, args[k])),
+  ].join("\n")) };
+}
+
 const controls = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 export function cleanCard(text, cap = Infinity, multiline = false) {
   if (typeof text !== "string") return "";

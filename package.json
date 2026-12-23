@@ -81,7 +81,7 @@
     "paths.mjs",
     "requests.mjs",
     "tools/headsup-tray.swift",
-    "popup-hook.mjs",
+    "popup-hook.cjs",
     "tray.mjs",
     "remind.mjs",
     "popup.mjs",

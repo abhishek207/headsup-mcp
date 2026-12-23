@@ -69,6 +69,8 @@ const cwd = typeof input.cwd === "string" ? input.cwd : null;
 function request(kind, tool, need) {
   if (!sessionId) return;
   const title = input.session_title ?? loadHistory().find((row) => row?.session === sessionId && row.thread)?.thread;
+  // A request without a call id can't be seen to finish, so the next one in its session replaces it.
+  for (const row of requests.listWaiting()) if (row.session === sessionId && !row.callId) closeRequest(row.id);
   return openRequest({ app, session: sessionId, project: projectFor(cwd),
     title: cleanTitle(title) || null,
     kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path, callId: input.tool_use_id ?? input.call_id });

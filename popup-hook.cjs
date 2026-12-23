@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+// CommonJS on purpose: with popups off this costs Node's start-up and one file read. ES modules add to that.
+const { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync, writeSync } = require("node:fs");
+const { homedir } = require("node:os");
+const { isAbsolute, join } = require("node:path");
 const questionTool = /^(AskUserQuestion|request_user_input)([._].*)?$|[._]request_user_input([._].*)?$/i;
-const planTool = /^(ExitPlanMode|request_plan_approval)([._].*)?$/i;
 
 function planMatches({ plan, planFilePath: file }) {
   if (typeof plan !== "string" || !plan.trim() || typeof file !== "string" || !isAbsolute(file)) return false;
@@ -19,33 +18,7 @@ function planMatches({ plan, planFilePath: file }) {
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
-const toolCards = [
-  [/^(Bash|exec_command|shell_command)$/i, "Run this command?", ["command", "cmd"]],
-  [/^(Edit|MultiEdit|apply_patch)$/i, "Edit this file?", ["file_path", "path", "command", "patch", "old_string", "new_string", "edits"]],
-  [/^Write$/i, "Write this file?", ["file_path", "path", "content"]],
-  [/^(WebFetch|OpenURL|browser_navigate|mcp__playwright__browser_navigate)$/i, "Open this page?", ["url"]],
-  [planTool, "Approve this plan?", ["plan", "planFilePath"]],
-];
-
-const visible = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}⟦]/gu,
-  (c) => c === "\n" || c === " " ? c : `⟦U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
-const displayKey = (name) => /^[\w.-]+$/.test(name) ? name : JSON.stringify(name);
-function describeTool(tool, args, plain, clean) {
-  const name = clean(tool, 170) || "this tool";
-  const known = plain && toolCards.find(([pattern, , keys]) => pattern.test(tool) && keys.some((k) => Object.hasOwn(args, k)));
-  if (!known) return { ask: `Allow ${name}?`, detail: visible(`Agent's input:\n${JSON.stringify(args, null, 2)}`) };
-  const [, ask, keys] = known;
-  const main = keys.filter((k) => Object.hasOwn(args, k));
-  const [first, ...more] = main;
-  const show = (value) => typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  const fields = Object.keys(args).filter((k) => !main.includes(k)).map((k) => `${displayKey(k)}: ${JSON.stringify(args[k], null, 2)}`);
-  return { ask, detail: visible([
-    show(args[first]), ...more.map((k) => `${k}: ${show(args[k])}`), "", `Tool: ${name}`, ...fields,
-  ].join("\n")) };
-}
-
-if (process.platform !== "darwin") process.exit(0);
-try {
+async function main() {
   const env = process.env;
   if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY || env.CLAUDE_CODE_REMOTE === "true"
     || /^sdk/.test(env.CLAUDE_CODE_ENTRYPOINT ?? "") || env.CLAUDE_CODE_SESSION_ATTENDED === "0") process.exit(0);
@@ -54,18 +27,19 @@ try {
   accessSync(join(data, "bin", "headsup-tray"), constants.X_OK);
   const result = await answerRequest(JSON.parse(readFileSync(0, "utf8")), process.argv[2]);
   if (result) writeSync(1, result);
-} catch { /* The agent's prompt handles unanswered requests. */ }
+}
+if (process.platform === "darwin") main().catch(() => { /* The agent's prompt handles unanswered requests. */ });
 
 async function answerRequest(input, agent) {
   const { hook_event_name: event, session_id: session, tool_input: args, cwd, last_assistant_message: last } = input;
   const { advanced, validSession } = await import("./requests.mjs");
   if (!validSession(session) || !["claude-code", "codex"].includes(agent)) return null;
   const tool = typeof input.tool_name === "string" ? input.tool_name : "";
-  const text = event === "Stop", question = event === "PreToolUse" && questionTool.test(tool), plan = planTool.test(tool);
+  const text = event === "Stop", question = event === "PreToolUse" && questionTool.test(tool), plan = tool === "ExitPlanMode";
   if (text ? input.stop_hook_active || !last?.trim?.().endsWith("?") : !question && event !== "PermissionRequest") return null;
-  if (agent === "codex" && (plan || (text && input.permission_mode === "plan")) || event === "PermissionRequest" && questionTool.test(tool)) return null;
+  if (agent === "codex" && (/^(ExitPlanMode|request_plan_approval)([._]|$)/i.test(tool) || (text && input.permission_mode === "plan")) || event === "PermissionRequest" && questionTool.test(tool)) return null;
   const { loadConfig, popupBlocked, projectFor, quietEnd, sessionTitle } = await import("./core.mjs");
-  const { cleanCard, popupApproved, showCard } = await import("./popup.mjs");
+  const { cleanCard, describeTool, popupApproved, showCard, visible } = await import("./popup.mjs");
   const c = loadConfig();
   if (!c.popup.enabled || popupBlocked(c)) return null;
   const kind = text ? "text" : question ? "question" : plan ? "plan" : "permission";
@@ -82,7 +56,7 @@ async function answerRequest(input, agent) {
   };
   const paragraph = text ? last.trim().split(/\n\s*\n/).at(-1) : "";
   const plain = args != null && Object.getPrototypeOf(args) === Object.prototype;
-  const display = text ? { ask: "Reply to the agent?", detail: visible(paragraph) } : describeTool(tool, args, plain, cleanCard);
+  const display = text ? { ask: "Reply to the agent?", detail: visible(paragraph) } : describeTool(tool, args, plain);
   const { detail } = display;
   const complete = detail.length <= 16_384;
   const accept = !text && !question && /^[\w.-]{1,170}$/.test(tool) && plain
@@ -90,6 +64,8 @@ async function answerRequest(input, agent) {
   const questions = question ? args?.questions ?? [args] : [null];
   if (!Array.isArray(questions) || !questions.length || questions.length > 10
     || question && new Set(questions.map((q) => q?.question)).size !== questions.length) return null;
+  const invisible = (label) => !/[^\s\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(cleanCard(label, 240));
+  if (question && questions.some((q) => Array.isArray(q?.options) && q.options.some((o) => invisible(o?.label)))) return null;
   let deadline;
   const app = process.env.CLAUDE_CODE_ENTRYPOINT === "t3-code" ? "t3" : agent;
   const project = typeof cwd === "string" ? projectFor(cwd) : null;
@@ -102,13 +78,13 @@ async function answerRequest(input, agent) {
     const multi = q?.multiSelect === true;
     const options = (Array.isArray(q?.options) ? q.options : []).slice(0, 20)
       .map((o) => ({ label: cleanCard(o?.label, 240), description: cleanCard(o?.description, 500) }));
-    if (options.some((o) => !o.label) || new Set(options.map((o) => o.label)).size !== options.length) return null;
+    if (new Set(options.map((o) => o.label)).size !== options.length) return null;
     const now = Date.now();
     deadline ??= now + c.popup.seconds * 1000;
     const seconds = Math.floor((deadline - now) / 1000);
     if (seconds < 1) return null;
     const ask = question ? cleanCard(label, 2000) : display.ask;
-    const a = await showCard({ id: randomUUID(), app, kind, project: cleanCard(project, 160), title: cleanCard(title, 160),
+    const a = await showCard({ id: crypto.randomUUID(), app, kind, project: cleanCard(project, 160), title: cleanCard(title, 160),
       cwd: cleanCard(cwd, 1024), ask, detail: text || complete ? detail.slice(0, 16_384).replace(/\p{Cs}$/u, "") : "The complete input cannot be shown here.",
       options, multi, seconds, theme: c.theme, accept: Boolean(accept), ...(complete ? {} : { detailComplete: false }), ...(plan && { decline: true }) }, waiting, deadline);
     if (!a || Date.now() >= deadline) return null;
@@ -135,6 +111,6 @@ async function answerRequest(input, agent) {
   const reply = JSON.stringify(result) + "\n";
   const latest = loadConfig();
   if (!latest.popup.enabled || popupBlocked(latest) || decision === "accept" && (!popupApproved(latest) || plan && !planMatches(args))
-    || Date.now() >= deadline) return null;
+    || Date.now() >= deadline || !waiting()) return null;
   return reply;
 }

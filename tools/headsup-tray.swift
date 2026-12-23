@@ -676,6 +676,8 @@ class CardController: NSObject, ObservableObject {
             let shown = clipped ? String(raw.prefix(kMaxDetailChars)) + "\n… [too long to show in full]" : raw
             let nsAttr = NSMutableAttributedString(attributedString: safeAttributed(shown, pal: pal, font: prose ? pal.nsFont(13) : pal.nsMono(12), ink: payload.isConfirm ? pal.ink2 : pal.ink))
             let ps = NSMutableParagraphStyle(); ps.lineBreakMode = .byWordWrapping; ps.hyphenationFactor = 0; ps.lineSpacing = prose ? 2.5 : 1.5
+            // A wrapped line must not start at the left edge, where the labels are.
+            if payload.kind == "permission" || payload.kind == "plan" { ps.headIndent = 14 }
             nsAttr.addAttribute(.paragraphStyle, value: ps, range: NSRange(location: 0, length: nsAttr.length))
             let ts = NSTextStorage(attributedString: nsAttr), lm = NSLayoutManager(), tc = NSTextContainer(size: NSSize(width: textW, height: kMaxDetailLayoutH + 500))
             tc.lineFragmentPadding = 0; lm.delegate = NoHyphenLayoutDelegate.shared; lm.addTextContainer(tc); ts.addLayoutManager(lm); lm.ensureLayout(for: tc)

@@ -337,6 +337,9 @@ test("Stop shortcuts use the same validator in the CLI and settings", async () =
   assert.equal(disk().stop.shortcut, "ctrl+alt+s");
   assert.equal(json("get", "stop.shortcut").value, "ctrl+alt+s");
   assert.equal(json("set", "stop.shortcut", "ctrl+ctrl+s").code, 1);
+  assert.equal(json("set", "stop.shortcut", "alt+opt+s").code, 1);
+  if (process.platform !== "win32") assert.equal(json("set", "stop.shortcut", "cmd+opt+.").code, 0);
+  assert.equal(json("set", "stop.shortcut", "ctrl+alt+s").code, 0);
   assert.throws(() => patchConfig(loadConfig(), { stop: { shortcut: "shift+s" } }), /stop\.shortcut/);
   if (process.platform === "win32") assert.equal(normalize({ stop: { shortcut: "cmd+s" } }).stop.shortcut, "off");
   assert.throws(() => patchConfig(loadConfig(), { stop: { shortcut: "bad" } }), /stop\.shortcut/);

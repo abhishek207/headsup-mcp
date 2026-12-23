@@ -114,8 +114,8 @@ function shortcut(value) {
   const text = value.trim().toLowerCase();
   if (["auto", "off"].includes(text)) return text;
   const parts = text.split("+"), key = parts.pop();
-  const modifiers = process.platform === "win32" ? ["ctrl", "alt", "shift"] : ["cmd", "ctrl", "alt", "shift"];
-  return parts.some((part) => part !== "shift") && new Set(parts).size === parts.length && /^[a-z0-9.]$/.test(key)
+  const modifiers = process.platform === "win32" ? ["ctrl", "alt", "shift"] : ["cmd", "ctrl", "alt", "opt", "shift"];
+  return parts.some((part) => part !== "shift") && new Set(parts.map((p) => p === "opt" ? "alt" : p)).size === parts.length && /^[a-z0-9.]$/.test(key)
     && parts.every((part) => modifiers.includes(part)) ? text : null;
 }
 

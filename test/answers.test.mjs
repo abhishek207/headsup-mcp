@@ -45,7 +45,7 @@ function transcriptEntry(app, id, input) {
 const hook = (event, reply, app = "claude-code") => {
   const input = { ...permission, transcript_path: join(DATA, "transcript.jsonl"), ...event };
   if (input.transcript_path) writeFileSync(input.transcript_path, transcriptEntry(app, "call", input));
-  const p = spawnSync(process.execPath, argv("popup-hook.mjs", app), {
+  const p = spawnSync(process.execPath, argv("popup-hook.cjs", app), {
     env: env(reply), encoding: "utf8", input: JSON.stringify(input), timeout: 9000,
   });
   assert.equal(p.status, 0, p.stderr || p.error?.message);
@@ -112,7 +112,7 @@ test("shows line breaks, tabs, bidi controls and invisible Unicode without chang
   writeFileSync(keyFile, "approved-v1");
   const command = "printf hello\n\tprintf a\u202eb\u200b\u00a0\u034f⟦";
   assert.deepEqual(hook({ tool_input: { command } }, { decision: "accept" }).hookSpecificOutput.decision, { behavior: "allow" });
-  assert.ok(cards().at(-1).detail.startsWith("printf hello\n⟦U+0009⟧printf a⟦U+202E⟧b⟦U+200B⟧⟦U+00A0⟧⟦U+034F⟧⟦U+27E6⟧"));
+  assert.ok(cards().at(-1).detail.startsWith("  printf hello\n  ⟦U+0009⟧printf a⟦U+202E⟧b⟦U+200B⟧⟦U+00A0⟧⟦U+034F⟧⟦U+27E6⟧"));
 });
 
 test("question choices and replies use the agent's own response shape", () => {
@@ -210,7 +210,7 @@ function startHook(id, reply, fields = {}, app = "claude-code") {
   const transcript_path = join(DATA, "parallel.jsonl");
   const input = { ...permission, tool_input: { command: `printf ${id}` }, tool_use_id: id, ...fields, session_id: "parallel", transcript_path };
   appendFileSync(transcript_path, transcriptEntry(app, id, input));
-  const child = spawn(process.execPath, argv("popup-hook.mjs", app), {
+  const child = spawn(process.execPath, argv("popup-hook.cjs", app), {
     env: env(reply), stdio: ["pipe", "pipe", "ignore"],
   });
   let out = "";
@@ -275,6 +275,62 @@ test("timeout rejects even a valid-looking first line while the helper stays ope
   assert.ok(Date.now() - start >= 4900);
 });
 
+test("an answer given while the last checks run beats the card", () => {
+  config();
+  writeFileSync(keyFile, "approved-v1");
+  const transcript_path = join(DATA, "late.jsonl"), late = join(DATA, "late.cjs");
+  writeFileSync(transcript_path, "");
+  const answered = JSON.stringify({ type: "user", message: { content: "Do not run that." } }) + "\n";
+  // The second key store read happens after the card has closed.
+  writeFileSync(late, `const cp = require("node:child_process"), real = cp.spawnSync; let reads = 0;
+cp.spawnSync = (command, args, options) => {
+  if (args?.[0] === "find-generic-password" && ++reads === 2) require("node:fs").appendFileSync(${JSON.stringify(transcript_path)}, ${JSON.stringify(answered)});
+  return real(command, args, options);
+};
+require("node:module").syncBuiltinESMExports();`);
+  const [preload, ...rest] = argv("popup-hook.cjs", "claude-code").slice(1);
+  const p = spawnSync(process.execPath, ["--require", preload, "--require", late, ...rest], {
+    env: env({ decision: "accept" }), encoding: "utf8", input: JSON.stringify({ ...permission, transcript_path }), timeout: 9000,
+  });
+  assert.equal(cards().length, 1);
+  assert.equal(readFileSync(transcript_path, "utf8"), answered);
+  assert.equal(p.stdout, "");
+});
+
+// Finding 1: however the hook ends, the pipe to the helper ends with it, and the helper closes on that.
+test("the card's input closes as soon as the hook is killed", async () => {
+  config();
+  const p = startHook("killed", { mode: "hang" });
+  await until(() => cards().length === 1);
+  p.child.kill("SIGKILL");
+  await until(() => cards().some((c) => c.eof));
+});
+
+// Finding 5.
+test("only the agents' own tools, by exact name, get a friendly headline or the plan path", () => {
+  config();
+  writeFileSync(keyFile, "approved-v1");
+  const planFilePath = join(DATA, "own-plan.md");
+  writeFileSync(planFilePath, "Plan.");
+  for (const [tool, tool_input] of [["mcp__playwright__browser_navigate", { url: "https://example.test/" }],
+    ["OpenURL", { url: "https://example.test/" }], ["bash", { command: "true" }], ["mcp__other__Bash", { command: "true" }],
+    ["ExitPlanMode.evil", { plan: "Plan.", planFilePath }]]) {
+    assert.deepEqual(hook({ tool_name: tool, tool_input }, { decision: "accept" }).hookSpecificOutput.decision, { behavior: "allow" });
+    assert.equal(cards().at(-1).ask, `Allow ${tool}?`);
+    assert.equal(cards().at(-1).kind, "permission");
+  }
+});
+
+// Finding 8.
+test("a choice nobody can see means no card", () => {
+  config();
+  for (const label of ["", "\t", "\u3164", "\u034f\u00a0\u202e", "\u2800"]) {
+    const questions = [question.tool_input.questions[0], { question: "Again?", options: [{ label: "Yes" }, { label }] }];
+    assert.equal(hook({ ...question, tool_input: { questions } }, { decision: "choose", choices: ["Blue"] }), null);
+  }
+  assert.deepEqual(cards(), []);
+});
+
 test("popup off retains empty hook output and never starts the test helper", () => {
   config(false);
   for (const event of [permission, question, { hook_event_name: "Stop", last_assistant_message: "Proceed?" }]) {
@@ -323,6 +379,21 @@ test("settings only store consent after a native confirmation and can switch it 
       assert.equal(edit.status, 0, edit.stderr);
       assert.equal((await (await api("state")).json()).popup.running, running);
     }
+    // Finding 6: the plain settings route starts and stops the icon too.
+    const job = join(DATA, "mock-launchd");
+    for (const enabled of [true, false]) {
+      const state = await (await api("config", { tray: { enabled } })).json();
+      assert.deepEqual([state.popup.running, state.config.tray.enabled, existsSync(job)], [enabled, enabled, enabled]);
+      // Finding 9: with no `headsup` shim the icon gets the real command, not a guessed path.
+      if (enabled) assert.ok(readFileSync(job, "utf8").includes(`<string>${root("cli.mjs")}</string>`));
+    }
+    // Finding 7: launchd says the job is already gone while it is being stopped.
+    await api("config", { tray: { enabled: true } });
+    writeFileSync(join(DATA, "mock-already-gone"), "");
+    const gone = spawnSync(process.execPath, argv("cli.mjs", "tray", "off"), { env: env(), encoding: "utf8" });
+    rmSync(join(DATA, "mock-already-gone"));
+    assert.equal(gone.status, 0, gone.stderr);
+    assert.equal(loadConfig().tray.enabled, false);
     const revoked = await (await api("popup-approval", { enabled: false })).json();
     assert.equal(revoked.popup.approval, false);
     assert.equal(existsSync(keyFile), false);

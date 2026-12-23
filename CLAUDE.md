@@ -29,7 +29,7 @@ Claude Code / Codex plugin (local MCP server + skill + hooks for macOS, Linux an
 | `tools/install.mjs` | `headsup install` / `npm run setup` / `npx github:abhishek207/headsup-mcp install`: call detector into `DATA/bin`, marketplace add + plugin install (Claude Code, Codex), allow rule, removes pre-plugin setup, `headsup` shim. Idempotent; `--dry-run`, `--uninstall`, `--source`. |
 | `assets/logo.svg` | Logo ("ping"), served as the page's favicon and header mark. |
 | `assets/local-samples/` | `{full,small}.mp3`: the same line (Michael) from each local model, so users can hear the difference before downloading (`/api/local/sample`). `voices/<id>.mp3`: each of the 12 voices from the full model at 1x (`/api/local/preview` serves these until the user has another model or speed; ~380 KB in all). Regenerate together if the models or `LOCAL_FX` change. |
-| `templates.json` | Greeting + the 20 alerts (`id`, `text`, `when`). `when` feeds the MCP tool description. |
+| `popup-hook.cjs`, `popup.mjs`, `tray.mjs` | Mac popup answers and the menu bar icon. The hook is CommonJS so that with popups off it costs Node's start-up and one file read. `describeTool()` words the card so that equal cards mean equal inputs (`test/card.test.mjs`). |\n| `templates.json` | Greeting + the 20 alerts (`id`, `text`, `when`). `when` feeds the MCP tool description. |
 | `voices.json` | The 7 voices: accent, gender, speaker, provider, provider voice id. |
 | `voices/<voice>/<id>.mp3` | 140 built-in clips ("Hello." + 0.6 s + message, −16 LUFS mono). |
 | `tools/local-bench.mjs` | Measures the local voice on this machine (load time, RTF, peak memory; `--both` adds the other model). Not in the npm package. |

@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { DATA } from "./paths.mjs";
+import { DATA, ROOT } from "./paths.mjs";
 import { mac, trayProgram, trayReady } from "./popup.mjs";
 import { atomicWrite } from "./storage.mjs";
 import { playbackPath } from "./core.mjs";
@@ -26,7 +26,7 @@ export function setTray(on, login = false) {
   const state = launch("print", job());
   if (!on || !running(state)) {
     if (on && !trayReady()) throw new Error("The Mac menu bar program is not installed.");
-    if (state.status === 0 && launch("bootout", job()).status !== 0) throw new Error("Could not stop the menu bar icon.");
+    if (state.status === 0 && ![0, 3].includes(launch("bootout", job()).status) && launch("print", job()).status === 0) throw new Error("Could not stop the menu bar icon.");
   }
   const save = (enabled, start_at_login) => updateConfig((c) => { c.tray.enabled = enabled; c.tray.start_at_login = start_at_login; });
   if (!on) {
@@ -34,7 +34,9 @@ export function setTray(on, login = false) {
     rmSync(loginPlist, { force: true });
     return save(false, false);
   }
-  const args = [trayProgram, "tray", "--data", data, "--node", "/bin/sh", "--cli", join(home, ".local", "bin", "headsup")];
+  const shim = join(home, ".local", "bin", "headsup");
+  const [node, cli] = existsSync(shim) ? ["/bin/sh", shim] : [process.execPath, join(ROOT, "cli.mjs")];
+  const args = [trayProgram, "tray", "--data", data, "--node", node, "--cli", cli];
   const playing = playbackPath();
   if (playing) args.push("--playing", playing);
   const body = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>

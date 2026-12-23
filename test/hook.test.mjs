@@ -153,10 +153,11 @@ test("both registered apps open and close requests, including prototype names", 
     }
 
     await event("PermissionRequest", { tool_name: "ExitPlanMode" });
-    assert.deepEqual(listWaiting().map((r) => r.kind).sort(), ["permission", "plan"]);
+    // Neither has a call id, so the newer request replaces the older one.
+    assert.deepEqual(listWaiting().map((r) => r.kind), ["plan"]);
     assert.notEqual(listWaiting()[0].id, row.id);
     await event("Stop", { last_assistant_message: "Should I stage the change?" });
-    assert.deepEqual(listWaiting().map((r) => r.kind).sort(), ["permission", "plan", "text"]);
+    assert.deepEqual(listWaiting().map((r) => r.kind), ["text"]);
     assert.equal(listWaiting().find((r) => r.kind === "text").need, "Should I stage the change?");
     await event("UserPromptSubmit");
     assert.deepEqual(listWaiting(), []);

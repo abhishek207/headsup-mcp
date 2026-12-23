@@ -251,6 +251,15 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/config") {
       const { themeIfMissing, location, answer, ...patch } = await readBody(req);
+      const { enabled, start_at_login } = patch.tray ?? {};
+      if (mac() && (enabled ?? start_at_login) !== undefined) {
+        const now = loadConfig(), next = patchConfig(now, patch).tray;
+        if (now.tray.enabled || next.enabled) {
+          setTray(next.enabled, next.start_at_login);
+          delete patch.tray.enabled;
+          delete patch.tray.start_at_login;
+        }
+      }
       updateConfig((c, { hasTheme }) => {
         if (themeIfMissing && !hasTheme && !configProblem()) patch.theme ??= themeIfMissing;
         if (location !== undefined) {
