@@ -166,6 +166,13 @@ test("check names malformed fields, conflicting volume limits and reserved names
   rmSync(local, { recursive: true, force: true });
 });
 
+test("status shows the unanswered reminder as it is set", () => {
+  for (const [enabled, word] of [[true, "on"], [false, "off"]]) {
+    write({ remind: { enabled } });
+    assert.match(cli("status").stdout, new RegExp(`Hooks:.*reminder ${word}\\n`));
+  }
+});
+
 test("a broken file preserves off and mute, falls back safely, and keeps three originals", () => {
   write({ enabled: false, statuses: { review: false }, theme: "dark" });
   assert.equal(loadConfig().enabled, false);

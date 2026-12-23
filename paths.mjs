@@ -7,10 +7,11 @@
 //   HELPER  the small native helper, built into DATA/bin so it survives plugin updates:
 //           the call detector on macOS, everything the OS needs on Windows, none on Linux
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { atomicWrite } from "./storage.mjs";
 
 export const ROOT = dirname(fileURLToPath(import.meta.url));
 
@@ -42,7 +43,7 @@ export const HELPER = HELPER_NAME
 // an update moves the code, unless a newer copy has it. Checkouts and test copies never take it over.
 export function rememberRoot(root = ROOT) {
   try {
-    writeFileSync(join(DATA, "root"), root);
+    atomicWrite(join(DATA, "root"), root);
   } catch {
     // read-only DATA: the command falls back to where it was installed from
   }
