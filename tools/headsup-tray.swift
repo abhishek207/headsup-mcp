@@ -26,14 +26,13 @@ let kLabels: [String: String] = [
 func trim(_ s: String?) -> String { s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 
 func appName(_ s: String?) -> String {
-    let t = trim(s)
-    switch t.lowercased() {
+    switch trim(s).lowercased() {
     case "": return "Unknown app"
     case "claude-code": return "Claude Code"
     case "codex": return "Codex"
     case "t3": return "T3 Code"
     case "other": return "Agent"
-    default: return t
+    default: return trim(s)
     }
 }
 
@@ -41,8 +40,7 @@ func alertLabel(_ raw: String?) -> String {
     let s = trim(raw)
     if s.isEmpty { return "Alert" }
     if let hit = kLabels[s.lowercased()] { return hit }
-    let t = s.replacingOccurrences(of: "_", with: " ")
-    return t.prefix(1).uppercased() + t.dropFirst()
+    let t = s.replacingOccurrences(of: "_", with: " "); return t.prefix(1).uppercased() + t.dropFirst()
 }
 
 func rgb(_ h: UInt32, _ a: CGFloat = 1) -> NSColor {
@@ -52,36 +50,31 @@ func rgb(_ h: UInt32, _ a: CGFloat = 1) -> NSColor {
 extension NSColor { var su: Color { Color(nsColor: self) } }
 
 struct Palette {
-    let dark, reduceTrans, reduceMotion: Bool
-    let scale: CGFloat
+    let dark, reduceTrans, reduceMotion: Bool; let scale: CGFloat
     let cardTop, cardBot, quiet, btnQuiet, btnHover, row, rowHover, waiting: NSColor
     let divider, edge, topEdge, ink, ink2, ink3, accA, accB, onAcc, amber, amberSoft: NSColor
 
     static func resolve(_ mode: String?) -> Palette {
         let m = mode?.lowercased()
         let d = m == "dark" ? true : m == "light" ? false : (NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
-        let rt = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let rt = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency, rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let sc = max(1.0, min(1.5, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0))
         func c(_ dh: UInt32, _ lh: UInt32, _ da: CGFloat = 1, _ la: CGFloat = 1) -> NSColor { d ? rgb(dh, da) : rgb(lh, la) }
         // Dark: warm charcoal, violet-to-rose accent, no blue/glow/edge lines; depth via fill + shadow only.
         // Light: liquid glass matching settings.html. All text pairs maintain >= 4.5:1 contrast.
         return Palette(
             dark: d, reduceTrans: rt, reduceMotion: rm, scale: sc,
-            cardTop: c(0x2B2623, 0xFFFFFF, rt ? 1 : 0.93, rt ? 1 : 0.84),
-            cardBot: c(0x1F1C1A, 0xF3F5FD, rt ? 1 : 0.95, rt ? 1 : 0.80),
+            cardTop: c(0x2B2623, 0xFFFFFF, rt ? 1 : 0.93, rt ? 1 : 0.84), cardBot: c(0x1F1C1A, 0xF3F5FD, rt ? 1 : 0.95, rt ? 1 : 0.80),
             quiet: c(0x151312, 0xE7ECF9, rt ? 1 : 0.96, rt ? 1 : 0.78),
             btnQuiet: c(0x342F2B, 0xFFFFFF, 1, rt ? 1 : 0.92), btnHover: c(0x3F3934, 0xFFFFFF),
             row: c(0x2D2825, 0xFFFFFF, 1, rt ? 1 : 0.76), rowHover: c(0x37312D, 0xFFFFFF, 1, 0.96),
-            waiting: c(0x312C28, 0xFFFFFF, 1, rt ? 1 : 0.90),
-            divider: c(0xFFF5EB, 0x0F173C, 0.06, 0.08),
+            waiting: c(0x312C28, 0xFFFFFF, 1, rt ? 1 : 0.90), divider: c(0xFFF5EB, 0x0F173C, 0.06, 0.08),
             edge: d ? .clear : rgb(0x0F173C, 0.11), topEdge: d ? .clear : rgb(0xFFFFFF, 0.95),
             ink: c(0xF4EFEA, 0x0E1430), ink2: c(0xC2BAB2, 0x3B4466), ink3: c(0xA8A099, 0x4D5678),
             accA: c(0xB48CFF, 0x3E3EC8), accB: c(0xF08CC4, 0x7444E6), onAcc: c(0x141013, 0xFFFFFF),
             amber: c(0xFBBF24, 0x92400E), amberSoft: c(0xFBBF24, 0xF59E0B, 0.15, 0.15)
         )
     }
-
     var accentGrad: LinearGradient { LinearGradient(colors: [accA.su, accB.su], startPoint: .topLeading, endPoint: .bottomTrailing) }
     func nsFont(_ sz: CGFloat, _ w: NSFont.Weight = .regular) -> NSFont { NSFont.systemFont(ofSize: round(sz * scale), weight: w) }
     func nsMono(_ sz: CGFloat) -> NSFont { NSFont.monospacedSystemFont(ofSize: round(sz * scale), weight: .regular) }
@@ -155,8 +148,19 @@ func readConfig(dataDir: String) -> TrayConfig {
         .flatMap { try? JSONDecoder().decode(TrayConfig.self, from: $0) } ?? TrayConfig(muted_until: nil, tray: nil, stop: nil)
 }
 
-func playingPid(lockPath: String) -> Int32? {
-    guard let d = try? Data(contentsOf: URL(fileURLWithPath: lockPath)), let pid = (try? JSONDecoder().decode(PlayLock.self, from: d))?.pid, pid > 0 else { return nil }
+func safeRuntimeDir(_ dir: String) -> Bool {
+    if mkdir(dir, 0o700) != 0 && errno != EEXIST { return false }
+    var st = stat()
+    guard lstat(dir, &st) == 0 else { return false }
+    return (st.st_mode & S_IFMT) == S_IFDIR && st.st_uid == getuid() && (st.st_mode & 0o077) == 0
+}
+
+func playingPid(lockPath: String, strictDir: Bool = true) -> Int32? {
+    if strictDir && !safeRuntimeDir((lockPath as NSString).deletingLastPathComponent) { return nil }
+    var st = stat()
+    guard lstat(lockPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(),
+          let d = try? Data(contentsOf: URL(fileURLWithPath: lockPath)),
+          let pid = (try? JSONDecoder().decode(PlayLock.self, from: d))?.pid, pid > 0 else { return nil }
     return (kill(pid, 0) == 0 || errno == EPERM) ? pid : nil
 }
 
@@ -250,9 +254,11 @@ func fnvHex(_ s: String) -> String {
     String(format: "%016llx", s.utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 })
 }
 
-func acquireLock(_ path: String) -> Int32? {
-    try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    let fd = open(path, O_CREAT | O_RDWR, 0o600)
+func acquireLock(_ path: String, strictDir: Bool = false) -> Int32? {
+    let dir = (path as NSString).deletingLastPathComponent
+    if strictDir { guard safeRuntimeDir(dir) else { return nil } }
+    else { try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+    let fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
     guard fd >= 0 else { return nil }
     if flock(fd, LOCK_EX | LOCK_NB) != 0 { close(fd); return nil }
     return fd
@@ -282,24 +288,17 @@ func emitResponse(id: String, decision: String, text: String? = nil, choices: [S
 }
 
 func watchSigTerm(_ handler: @escaping () -> Void) -> DispatchSourceSignal {
-    signal(SIGTERM, SIG_IGN)
-    let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    signal(SIGTERM, SIG_IGN); let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
     src.setEventHandler(handler: handler); src.resume(); return src
 }
-
 func watchStdinEOF(_ onEOF: @escaping () -> Void) {
     DispatchQueue.global(qos: .utility).async {
         var buf = [UInt8](repeating: 0, count: 64)
-        while true {
-            let n = read(STDIN_FILENO, &buf, buf.count)
-            if n == 0 || (n < 0 && errno != EINTR) { DispatchQueue.main.async(execute: onEOF); return }
-        }
+        while true { let n = read(STDIN_FILENO, &buf, buf.count); if n == 0 || (n < 0 && errno != EINTR) { DispatchQueue.main.async(execute: onEOF); return } }
     }
 }
-
 func scheduleTimer(after sec: TimeInterval, _ handler: @escaping () -> Void) -> DispatchSourceTimer {
-    let t = DispatchSource.makeTimerSource(queue: .main)
-    t.schedule(deadline: .now() + sec); t.setEventHandler(handler: handler); t.resume(); return t
+    let t = DispatchSource.makeTimerSource(queue: .main); t.schedule(deadline: .now() + sec); t.setEventHandler(handler: handler); t.resume(); return t
 }
 
 // MARK: - Global Keyboard Shortcut (Carbon RegisterEventHotKey)
@@ -394,7 +393,14 @@ class HotKeyManager {
         case .off: releaseLock(); warnedRaw = nil; return .disabled
         case .invalid(let reason): releaseLock(); warnOnce(rawShortcut, "Heads-up: invalid stop.shortcut (\(reason))."); return .failed
         case .combo(let code, let mods, let disp):
-            if lockFd < 0 { guard let fd = acquireLock(lockPath) else { return .lockedByOther }; lockFd = fd }
+            if lockFd < 0 {
+                let dir = (lockPath as NSString).deletingLastPathComponent
+                guard safeRuntimeDir(dir) else {
+                    warnOnce("dir:" + dir, "Heads-up: unsafe playback runtime directory \"\(dir)\" (must be an owned 0700 directory)."); return .failed
+                }
+                guard let fd = acquireLock(lockPath, strictDir: true) else { return .lockedByOther }
+                lockFd = fd
+            }
             if handlerRef == nil {
                 var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
                 let cb: EventHandlerUPP = { _, _, ud in
@@ -685,14 +691,12 @@ class CardController: NSObject, ObservableObject {
         hv.layoutSubtreeIfNeeded(); let h = ceil(hv.fittingSize.height)
         p.setFrame(NSRect(x: p.frame.origin.x, y: max((p.screen?.visibleFrame.minY ?? 12) + 12, p.frame.maxY - h), width: kCardW, height: h), display: true, animate: !pal.reduceMotion)
     }
-
     private func syncTimer() {
         if hovered || editing {
             if let s = timerStart { remaining = max(0.05, remaining - (ProcessInfo.processInfo.systemUptime - s)); timerStart = nil }
             cdTimer?.cancel(); cdTimer = nil
         } else if cdTimer == nil && !answered {
-            timerStart = ProcessInfo.processInfo.systemUptime
-            cdTimer = scheduleTimer(after: remaining) { [weak self] in self?.finishQuietly() }
+            timerStart = ProcessInfo.processInfo.systemUptime; cdTimer = scheduleTimer(after: remaining) { [weak self] in self?.finishQuietly() }
         }
     }
 
@@ -1069,14 +1073,14 @@ class TrayController: NSObject {
     }
 
     private func currentPlayingPid() -> Int32? {
-        if let p = playingPid(lockPath: playLockPath) { return p }
-        return explicitPlay ? nil : playingPid(lockPath: (dataDir as NSString).appendingPathComponent("playing.lock"))
+        if let p = playingPid(lockPath: playLockPath, strictDir: true) { return p }
+        return explicitPlay ? nil : playingPid(lockPath: (dataDir as NSString).appendingPathComponent("playing.lock"), strictDir: false)
     }
 
-    func loadSnap(forRender: Bool = false) -> TraySnap {
+    func loadSnap(forRender: Bool = false, includeHistory: Bool = true) -> TraySnap {
         let base = URL(fileURLWithPath: dataDir), cfg = readConfig(dataDir: dataDir)
-        let rawH = (try? Data(contentsOf: base.appendingPathComponent("state.json"))).flatMap { try? JSONDecoder().decode(StateFile.self, from: $0) }?.history ?? []
-        let hist = Array(rawH.sorted { (parseISO($0.t) ?? .distantPast) > (parseISO($1.t) ?? .distantPast) }.prefix(cfg.count))
+        let hist: [HistoryRow] = includeHistory ? Array(((try? Data(contentsOf: base.appendingPathComponent("state.json"))).flatMap { try? JSONDecoder().decode(StateFile.self, from: $0) }?.history ?? [])
+            .sorted { (parseISO($0.t) ?? .distantPast) > (parseISO($1.t) ?? .distantPast) }.prefix(cfg.count)) : []
         var wait: [WaitingReq] = []
         if let files = try? FileManager.default.contentsOfDirectory(at: base.appendingPathComponent("requests"), includingPropertiesForKeys: nil) {
             for f in files where f.pathExtension == "json" {
@@ -1120,7 +1124,7 @@ class TrayController: NSObject {
 
     func start(headless: Bool) {
         guard let fd = acquireLock((dataDir as NSString).appendingPathComponent("tray.lock")) else { exit(0) }
-        lockFd = fd; let snap = loadSnap(); if !snap.cfg.enabled { exit(0) }
+        lockFd = fd; let snap = loadSnap(includeHistory: false); if !snap.cfg.enabled { exit(0) }
         sigSrc = watchSigTerm { [weak self] in self?.shutdown() }
         syncHotKey(snap.cfg); syncMuteTimer(snap.cfg)
         playWatcher = PlayingWatcher(lockPath: playLockPath) { [weak self] _ in self?.scheduleReload() }
@@ -1130,7 +1134,7 @@ class TrayController: NSObject {
             si.button?.target = self; si.button?.action = #selector(statusItemClicked(_:))
             si.button?.toolTip = "Heads-up (Option-click or right-click to stop)"
             item = si; updateStatusButton(snap)
-        } else { _ = pingIcon(state: snap.iconState, template: true) }
+        }
         attachWatchers()
     }
 
@@ -1161,9 +1165,10 @@ class TrayController: NSObject {
 
     private func reload() {
         attachWatchers(); playWatcher?.attachDir(); playWatcher?.syncPid()
-        let snap = loadSnap(); if !snap.cfg.enabled { shutdown() }
+        let isOpen = panel?.isVisible == true
+        let snap = loadSnap(includeHistory: isOpen); if !snap.cfg.enabled { shutdown() }
         syncHotKey(snap.cfg); syncMuteTimer(snap.cfg); updateStatusButton(snap)
-        if let p = panel, p.isVisible {
+        if isOpen, let p = panel {
             let hv = makeHostView(snap, Palette.resolve(theme), offscreen: false)
             p.contentView = hv; p.setFrame(NSRect(x: p.frame.origin.x, y: p.frame.maxY - hv.frame.height, width: kTrayW, height: hv.frame.height), display: true)
         }

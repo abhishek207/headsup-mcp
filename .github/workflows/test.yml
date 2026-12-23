@@ -48,7 +48,7 @@ jobs:
 
           cat > "$RUNNER_TEMP/render-and-measure.mjs" <<'EOF'
           import { spawn, spawnSync } from "node:child_process";
-          import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+          import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
           import { join } from "node:path";
 
           const [bin, outDir, dataRoot] = process.argv.slice(2);
@@ -61,8 +61,11 @@ jobs:
 
           // Measure closed tray RSS (idle for 2s).
           const mDir = join(dataRoot, "measure");
-          const mPlay = join(mDir, "playing.lock");
-          mkdirSync(join(mDir, "requests"), { recursive: true });
+          const mRun = join(dataRoot, "measure-runtime");
+          const mPlay = join(mRun, "playing.lock");
+          mkdirSync(join(mDir, "requests"), { recursive: true, mode: 0o700 });
+          mkdirSync(mRun, { recursive: true, mode: 0o700 });
+          chmodSync(mRun, 0o700);
           writeFileSync(join(mDir, "config.json"), JSON.stringify({ tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "auto" } }));
           writeFileSync(join(mDir, "state.json"), JSON.stringify({ history: [] }));
           const trayProc = spawn(bin, ["tray", "--data", mDir, "--playing", mPlay, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: ["ignore", "ignore", "pipe"] });
@@ -72,6 +75,17 @@ jobs:
           const trayRssKb = Number(spawnSync("ps", ["-o", "rss=", "-p", String(trayProc.pid)], { encoding: "utf8" }).stdout.trim());
           trayProc.kill("SIGTERM");
           await new Promise((r) => trayProc.on("close", r));
+
+          // Measure keys mode RSS.
+          const kProc = spawn(bin, ["keys", "--playing", mPlay, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--linger", "0.2"], {
+            env: { ...process.env, HEADS_UP_HOME: mDir }, stdio: ["pipe", "ignore", "pipe"],
+          });
+          let keysErr = "";
+          kProc.stderr.on("data", (d) => (keysErr += d.toString()));
+          await new Promise((r) => setTimeout(r, 600));
+          const keysRssKb = Number(spawnSync("ps", ["-o", "rss=", "-p", String(kProc.pid)], { encoding: "utf8" }).stdout.trim());
+          kProc.stdin.end();
+          await new Promise((r) => kProc.on("close", r));
 
           // Measure card launch-to-ready time (5 runs, median).
           const cardMs = [];
@@ -215,7 +229,8 @@ jobs:
           for (const [name, st] of trayStates) {
             const dir = join(dataRoot, name);
             rmSync(dir, { recursive: true, force: true });
-            mkdirSync(join(dir, "requests"), { recursive: true });
+            mkdirSync(join(dir, "requests"), { recursive: true, mode: 0o700 });
+            chmodSync(dir, 0o700);
             writeFileSync(join(dir, "config.json"), JSON.stringify(st.cfg));
             writeFileSync(join(dir, "state.json"), JSON.stringify({ history: st.history }));
             if (st.speaking) writeFileSync(join(dir, "playing.lock"), JSON.stringify({ pid: process.pid }));
@@ -231,8 +246,10 @@ jobs:
             `Swift lines: ${lines}`,
             `Binary size: ${(binBytes / 1024).toFixed(1)} KB`,
             `Closed tray RSS: ${(trayRssKb / 1024).toFixed(2)} MB`,
+            `Keys RSS: ${(keysRssKb / 1024).toFixed(2)} MB`,
             `Card startup-to-ready (median of 5): ${cardMs[2].toFixed(1)} ms (runs: ${cardMs.map((n) => n.toFixed(1)).join(", ")} ms)`,
             trayErr.trim() ? `Tray stderr: ${trayErr.trim()}` : `Tray stderr: (none)`,
+            keysErr.trim() ? `Keys stderr: ${keysErr.trim()}` : `Keys stderr: (none)`,
           ].join("\n");
           writeFileSync(join(outDir, "measurements.txt"), report + "\n");
           console.log(report);

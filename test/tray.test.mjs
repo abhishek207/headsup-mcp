@@ -4,7 +4,7 @@
 import "./helpers.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -190,45 +190,65 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
 
   test("tray exits cleanly when tray.enabled becomes false, stays under 25 MB, and allows only one instance", async () => {
     const dataDir = join(workDir, "tray-data");
-    const playLock = join(workDir, "tray-runtime", "playing.lock");
-    mkdirSync(join(dataDir, "requests"), { recursive: true });
-    mkdirSync(join(workDir, "tray-runtime"), { recursive: true });
+    const runtimeDir = join(workDir, "tray-runtime");
+    const playLock = join(runtimeDir, "playing.lock");
+    mkdirSync(join(dataDir, "requests"), { recursive: true, mode: 0o700 });
+    mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+    chmodSync(runtimeDir, 0o700);
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ tray: { enabled: true, count: 10 }, stop: { quiet_minutes: 10, shortcut: "off" } }));
     writeFileSync(join(dataDir, "state.json"), JSON.stringify({ history: [] }));
 
     const first = spawn(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: "ignore" });
-    await new Promise((r) => setTimeout(r, 350));
+    try {
+      await new Promise((r) => setTimeout(r, 350));
 
-    const ps = spawnSync("ps", ["-o", "rss=", "-p", String(first.pid)], { encoding: "utf8" });
-    const rssMb = (Number(ps.stdout.trim()) * 1024) / (1024 * 1024);
-    assert.ok(rssMb > 0 && rssMb < 25, `expected tray RSS < 25 MB, got ${rssMb.toFixed(1)} MB`);
+      const ps = spawnSync("ps", ["-o", "rss=", "-p", String(first.pid)], { encoding: "utf8" });
+      const rssMb = (Number(ps.stdout.trim()) * 1024) / (1024 * 1024);
+      assert.ok(rssMb > 0 && rssMb < 25, `expected tray RSS < 25 MB, got ${rssMb.toFixed(1)} MB (raw ps: ${JSON.stringify(ps.stdout.trim())})`);
 
-    const dupCode = await new Promise((resolve) => {
-      const dup = spawn(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { stdio: "ignore" });
-      dup.on("close", resolve);
-    });
-    assert.equal(dupCode, 0);
+      const dup = spawnSync(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { timeout: 3000 });
+      assert.equal(dup.status, 0);
 
-    const exited = new Promise((resolve) => first.on("close", resolve));
-    writeFileSync(join(dataDir, "config.json"), JSON.stringify({ tray: { enabled: false, count: 10 }, stop: { quiet_minutes: 10, shortcut: "off" } }));
-    const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 3000))]);
-    if (code === "timeout") first.kill("SIGTERM");
-    assert.equal(code, 0, "tray should exit when tray.enabled becomes false");
+      const exited = new Promise((resolve) => first.on("close", resolve));
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ tray: { enabled: false, count: 10 }, stop: { quiet_minutes: 10, shortcut: "off" } }));
+      const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r("timeout"), 3000))]);
+      assert.equal(code, 0, "tray should exit when tray.enabled becomes false");
+    } finally {
+      try { first.kill("SIGTERM"); } catch {}
+    }
   });
 
-  test("keys mode handles off, invalid shortcut, shared runtime lock across HEADS_UP_HOME, and --playing hold", async () => {
+  test("keys mode enforces owned 0700 runtime dir, handles bad shortcuts, shared lock, and --playing hold", async () => {
     const dataDir = join(workDir, "keys-data");
     const otherHome = join(workDir, "keys-other-home");
-    const runtimeDir = join(workDir, "keys-runtime");
+    const runtimeDir = join(workDir, "keys-runtime-new");
     const playLock = join(runtimeDir, "playing.lock");
     mkdirSync(dataDir, { recursive: true });
     mkdirSync(otherHome, { recursive: true });
-    mkdirSync(runtimeDir, { recursive: true });
+
+    // Unsafe existing runtime dir (0755 or symlink) is rejected cleanly.
+    const unsafeDir = join(workDir, "keys-unsafe");
+    mkdirSync(unsafeDir, { recursive: true });
+    chmodSync(unsafeDir, 0o755);
+    writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: "ctrl+alt+f19" } }));
+    const unsafeRes = spawnSync(bin, ["keys", "--playing", join(unsafeDir, "playing.lock"), "--node", "/bin/sh", "--cli", "/usr/bin/true"], {
+      env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8", timeout: 3000,
+    });
+    assert.equal(unsafeRes.status, 0);
+    assert.match(unsafeRes.stderr, /0700|unsafe/i);
+
+    const symDir = join(workDir, "keys-symlink");
+    symlinkSync(unsafeDir, symDir);
+    const symRes = spawnSync(bin, ["keys", "--playing", join(symDir, "playing.lock"), "--node", "/bin/sh", "--cli", "/usr/bin/true"], {
+      env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8", timeout: 3000,
+    });
+    assert.equal(symRes.status, 0);
+    assert.match(symRes.stderr, /0700|unsafe/i);
 
     // "off" exits immediately with no stderr.
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: "off" } }));
     const offRes = spawnSync(bin, ["keys", "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true"], {
-      env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8",
+      env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8", timeout: 3000,
     });
     assert.equal(offRes.status, 0);
     assert.equal(offRes.stderr, "");
@@ -237,7 +257,7 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
     for (const bad of ["not-a-valid-key", "ctrl+ctrl+s", "s"]) {
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: bad } }));
       const badRes = spawnSync(bin, ["keys", "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true"], {
-        env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8",
+        env: { ...process.env, HEADS_UP_HOME: dataDir }, input: "", encoding: "utf8", timeout: 3000,
       });
       assert.equal(badRes.status, 0, bad);
       const badLines = badRes.stderr.trim().split("\n").filter(Boolean);
@@ -245,46 +265,47 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
       assert.match(badLines[0], /shortcut/i);
     }
 
-    // Valid shortcut: if the runner allows Carbon hotkeys, verify linger, --playing hold/reset, and shared runtime lock;
-    // if the headless runner refuses Carbon hotkeys, verify clean exit 0 with one stderr line.
+    // Valid shortcut: verify runtimeDir is created as 0700, shared lock works across HEADS_UP_HOME, and --playing holds linger.
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ stop: { shortcut: "ctrl+alt+f19" } }));
     writeFileSync(join(otherHome, "config.json"), JSON.stringify({ stop: { shortcut: "ctrl+alt+f18" } }));
-    writeFileSync(playLock, JSON.stringify({ pid: process.pid }));
     const child = spawn(bin, ["keys", "--node", "/bin/sh", "--cli", "/usr/bin/true", "--playing", playLock, "--linger", "0.35"], {
       env: { ...process.env, HEADS_UP_HOME: dataDir },
       stdio: ["pipe", "pipe", "pipe"],
     });
-    let stderr = "";
-    child.stderr.on("data", (d) => (stderr += d.toString()));
-    let exitedEarly = null;
-    child.on("close", (code) => { exitedEarly = code; });
-    await new Promise((r) => setTimeout(r, 300));
+    try {
+      let stderr = "";
+      child.stderr.on("data", (d) => (stderr += d.toString()));
+      let exitedEarly = null;
+      child.on("close", (code) => { exitedEarly = code; });
+      await new Promise((r) => setTimeout(r, 300));
 
-    if (exitedEarly !== null) {
+      assert.equal(statSync(runtimeDir).mode & 0o777, 0o700, "runtime dir must be created with 0700 permissions");
+
+      if (exitedEarly !== null) {
+        assert.equal(exitedEarly, 0);
+        assert.equal(stderr.trim().split("\n").filter(Boolean).length, 1);
+      } else {
+        writeFileSync(playLock, JSON.stringify({ pid: process.pid }));
+        const dup = spawnSync(bin, ["keys", "--node", "/bin/sh", "--cli", "/usr/bin/true", "--playing", playLock], {
+          env: { ...process.env, HEADS_UP_HOME: otherHome }, input: "", encoding: "utf8", timeout: 2000,
+        });
+        assert.equal(dup.status, 0);
+        assert.equal(dup.stderr, "");
+
+        child.stdin.end();
+        await new Promise((r) => setTimeout(r, 600));
+        assert.equal(exitedEarly, null, "keys should hold exit countdown while playing.lock has a live player");
+
+        const t0 = Date.now();
+        const closed = new Promise((resolve) => child.on("close", resolve));
+        rmSync(playLock, { force: true });
+        const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r("timeout"), 3000))]);
+        assert.equal(code, 0);
+        assert.ok(Date.now() - t0 >= 250, "expected keys to linger after playing.lock clears");
+      }
+    } finally {
       rmSync(playLock, { force: true });
-      assert.equal(exitedEarly, 0);
-      assert.equal(stderr.trim().split("\n").filter(Boolean).length, 1);
-    } else {
-      // A second keys process with a different HEADS_UP_HOME exits immediately because keys.lock lives in the shared runtime dir.
-      const dup = spawnSync(bin, ["keys", "--node", "/bin/sh", "--cli", "/usr/bin/true", "--playing", playLock], {
-        env: { ...process.env, HEADS_UP_HOME: otherHome }, input: "", encoding: "utf8", timeout: 2000,
-      });
-      assert.equal(dup.status, 0);
-      assert.equal(dup.stderr, "");
-
-      // Closing stdin while playing.lock holds a live PID must keep keys alive past the linger window.
-      child.stdin.end();
-      await new Promise((r) => setTimeout(r, 600));
-      assert.equal(exitedEarly, null, "keys should hold exit countdown while playing.lock has a live player");
-
-      // Removing playing.lock starts the linger countdown and exits cleanly.
-      const t0 = Date.now();
-      const closed = new Promise((resolve) => child.on("close", resolve));
-      rmSync(playLock, { force: true });
-      const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r("timeout"), 3000))]);
-      if (code === "timeout") child.kill("SIGTERM");
-      assert.equal(code, 0);
-      assert.ok(Date.now() - t0 >= 250, "expected keys to linger after playing.lock clears");
+      try { child.kill("SIGTERM"); } catch {}
     }
   });
 });
