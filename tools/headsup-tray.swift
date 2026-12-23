@@ -550,7 +550,7 @@ final class EndScrollView: NSScrollView {
               let tv = documentView as? NSTextView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         lm.ensureLayout(for: tc)
         // In the text's own coordinates: the text view does not sit at zero inside the box.
-        let below = linesBelow(lm, tc, contentView.documentVisibleRect.maxY)
+        let below = linesBelow(lm, tc, contentView.documentVisibleRect.maxY - tv.textContainerOrigin.y)
         DispatchQueue.main.async { self.onScroll?(below) }
     }
 }
