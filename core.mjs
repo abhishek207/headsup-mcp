@@ -368,9 +368,12 @@ const play = (items, c, requested, { since = Date.now(), force = false, tune = n
       clearInterval(stopPoll);
       stopCurrent = null;
       if (before) {
-        // Put the volume back, unless the user changed it while the alert played.
+        // Put the volume back, unless the user changed it while the alert played. Turning a
+        // quieted alert up never leaves the computer quieter than it was.
         const now = await getVolume().catch(() => null);
-        if (!now || (!now.muted && Math.abs(now.vol - before.set) <= 3)) await setVolume(before.vol, before.muted).catch(() => {});
+        const same = now && !now.muted && Math.abs(now.vol - before.set) <= 3;
+        const louder = now && !now.muted && !before.muted && now.vol > before.set && now.vol < before.vol;
+        if (!now || same || louder) await setVolume(before.vol, before.muted).catch(() => {});
       }
     }
   });

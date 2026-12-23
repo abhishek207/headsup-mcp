@@ -254,6 +254,16 @@ test("playback: tunes only on headphones, works with volume.auto off, and detect
   await r.done;
   rmSync(userVol);
   assert.equal(readFileSync(devVolFile, "utf8").trim(), "40", "a volume changed mid-alert isn't overwritten");
+
+  // 5. The user turns a quieted alert up: the computer goes back to how loud it was, or stays louder.
+  for (const [start, picked, end] of [[68, 50, 68], [10, 40, 40]]) {
+    resetLogs("headphones", start);
+    writeFileSync(userVol, String(picked));
+    r = alert("review", { force: true, source: "test" });
+    await r.done;
+    rmSync(userVol);
+    assert.equal(readFileSync(devVolFile, "utf8").trim(), String(end), `started at ${start}, turned up to ${picked}`);
+  }
 });
 
 test("tune override: previews either sound only with force, while volume caps follow real device", { skip: skipBoth }, async () => {
