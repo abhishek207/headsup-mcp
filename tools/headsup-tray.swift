@@ -26,33 +26,24 @@ enum Lazy {
     static let isoFrac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
     static let isoPlain = ISO8601DateFormatter()
     static let clockFmt: DateFormatter = { let f = DateFormatter(); f.dateStyle = .none; f.timeStyle = .short; return f }()
-    static let keyMap: [String: (UInt32, String)] = {
-        let pairs: [(String, Int, String)] = [
-            ("a", kVK_ANSI_A, "A"), ("b", kVK_ANSI_B, "B"), ("c", kVK_ANSI_C, "C"), ("d", kVK_ANSI_D, "D"),
-            ("e", kVK_ANSI_E, "E"), ("f", kVK_ANSI_F, "F"), ("g", kVK_ANSI_G, "G"), ("h", kVK_ANSI_H, "H"),
-            ("i", kVK_ANSI_I, "I"), ("j", kVK_ANSI_J, "J"), ("k", kVK_ANSI_K, "K"), ("l", kVK_ANSI_L, "L"),
-            ("m", kVK_ANSI_M, "M"), ("n", kVK_ANSI_N, "N"), ("o", kVK_ANSI_O, "O"), ("p", kVK_ANSI_P, "P"),
-            ("q", kVK_ANSI_Q, "Q"), ("r", kVK_ANSI_R, "R"), ("s", kVK_ANSI_S, "S"), ("t", kVK_ANSI_T, "T"),
-            ("u", kVK_ANSI_U, "U"), ("v", kVK_ANSI_V, "V"), ("w", kVK_ANSI_W, "W"), ("x", kVK_ANSI_X, "X"),
-            ("y", kVK_ANSI_Y, "Y"), ("z", kVK_ANSI_Z, "Z"), ("0", kVK_ANSI_0, "0"), ("1", kVK_ANSI_1, "1"),
-            ("2", kVK_ANSI_2, "2"), ("3", kVK_ANSI_3, "3"), ("4", kVK_ANSI_4, "4"), ("5", kVK_ANSI_5, "5"),
-            ("6", kVK_ANSI_6, "6"), ("7", kVK_ANSI_7, "7"), ("8", kVK_ANSI_8, "8"), ("9", kVK_ANSI_9, "9"),
-            (".", kVK_ANSI_Period, "."), ("period", kVK_ANSI_Period, "."), ("dot", kVK_ANSI_Period, "."),
-            (",", kVK_ANSI_Comma, ","), ("/", kVK_ANSI_Slash, "/"), (";", kVK_ANSI_Semicolon, ";"),
-            ("'", kVK_ANSI_Quote, "'"), ("[", kVK_ANSI_LeftBracket, "["), ("]", kVK_ANSI_RightBracket, "]"),
-            ("\\", kVK_ANSI_Backslash, "\\"), ("-", kVK_ANSI_Minus, "-"), ("=", kVK_ANSI_Equal, "="),
-            ("`", kVK_ANSI_Grave, "`"), ("space", kVK_Space, "Space"), ("return", kVK_Return, "↩"), ("enter", kVK_Return, "↩"),
-            ("tab", kVK_Tab, "⇥"), ("escape", kVK_Escape, "⎋"), ("esc", kVK_Escape, "⎋"), ("delete", kVK_Delete, "⌫"),
-            ("backspace", kVK_Delete, "⌫"), ("up", kVK_UpArrow, "↑"), ("down", kVK_DownArrow, "↓"),
-            ("left", kVK_LeftArrow, "←"), ("right", kVK_RightArrow, "→"),
-            ("f1", kVK_F1, "F1"), ("f2", kVK_F2, "F2"), ("f3", kVK_F3, "F3"), ("f4", kVK_F4, "F4"),
-            ("f5", kVK_F5, "F5"), ("f6", kVK_F6, "F6"), ("f7", kVK_F7, "F7"), ("f8", kVK_F8, "F8"),
-            ("f9", kVK_F9, "F9"), ("f10", kVK_F10, "F10"), ("f11", kVK_F11, "F11"), ("f12", kVK_F12, "F12"),
-            ("f13", kVK_F13, "F13"), ("f14", kVK_F14, "F14"), ("f15", kVK_F15, "F15"), ("f16", kVK_F16, "F16"),
-            ("f17", kVK_F17, "F17"), ("f18", kVK_F18, "F18"), ("f19", kVK_F19, "F19"), ("f20", kVK_F20, "F20")
-        ]
-        return Dictionary(uniqueKeysWithValues: pairs.map { ($0.0, (UInt32($0.1), $0.2)) })
-    }()
+    static let keyMap: [String: (UInt32, String)] = Dictionary(uniqueKeysWithValues: [
+        ("a", kVK_ANSI_A, "A"), ("b", kVK_ANSI_B, "B"), ("c", kVK_ANSI_C, "C"), ("d", kVK_ANSI_D, "D"), ("e", kVK_ANSI_E, "E"), ("f", kVK_ANSI_F, "F"),
+        ("g", kVK_ANSI_G, "G"), ("h", kVK_ANSI_H, "H"), ("i", kVK_ANSI_I, "I"), ("j", kVK_ANSI_J, "J"), ("k", kVK_ANSI_K, "K"), ("l", kVK_ANSI_L, "L"),
+        ("m", kVK_ANSI_M, "M"), ("n", kVK_ANSI_N, "N"), ("o", kVK_ANSI_O, "O"), ("p", kVK_ANSI_P, "P"), ("q", kVK_ANSI_Q, "Q"), ("r", kVK_ANSI_R, "R"),
+        ("s", kVK_ANSI_S, "S"), ("t", kVK_ANSI_T, "T"), ("u", kVK_ANSI_U, "U"), ("v", kVK_ANSI_V, "V"), ("w", kVK_ANSI_W, "W"), ("x", kVK_ANSI_X, "X"),
+        ("y", kVK_ANSI_Y, "Y"), ("z", kVK_ANSI_Z, "Z"), ("0", kVK_ANSI_0, "0"), ("1", kVK_ANSI_1, "1"), ("2", kVK_ANSI_2, "2"), ("3", kVK_ANSI_3, "3"),
+        ("4", kVK_ANSI_4, "4"), ("5", kVK_ANSI_5, "5"), ("6", kVK_ANSI_6, "6"), ("7", kVK_ANSI_7, "7"), ("8", kVK_ANSI_8, "8"), ("9", kVK_ANSI_9, "9"),
+        (".", kVK_ANSI_Period, "."), ("period", kVK_ANSI_Period, "."), ("dot", kVK_ANSI_Period, "."), (",", kVK_ANSI_Comma, ","), ("/", kVK_ANSI_Slash, "/"),
+        (";", kVK_ANSI_Semicolon, ";"), ("'", kVK_ANSI_Quote, "'"), ("[", kVK_ANSI_LeftBracket, "["), ("]", kVK_ANSI_RightBracket, "]"),
+        ("\\", kVK_ANSI_Backslash, "\\"), ("-", kVK_ANSI_Minus, "-"), ("=", kVK_ANSI_Equal, "="), ("`", kVK_ANSI_Grave, "`"),
+        ("space", kVK_Space, "Space"), ("return", kVK_Return, "↩"), ("enter", kVK_Return, "↩"), ("tab", kVK_Tab, "⇥"),
+        ("escape", kVK_Escape, "⎋"), ("esc", kVK_Escape, "⎋"), ("delete", kVK_Delete, "⌫"), ("backspace", kVK_Delete, "⌫"),
+        ("up", kVK_UpArrow, "↑"), ("down", kVK_DownArrow, "↓"), ("left", kVK_LeftArrow, "←"), ("right", kVK_RightArrow, "→"),
+        ("f1", kVK_F1, "F1"), ("f2", kVK_F2, "F2"), ("f3", kVK_F3, "F3"), ("f4", kVK_F4, "F4"), ("f5", kVK_F5, "F5"), ("f6", kVK_F6, "F6"),
+        ("f7", kVK_F7, "F7"), ("f8", kVK_F8, "F8"), ("f9", kVK_F9, "F9"), ("f10", kVK_F10, "F10"), ("f11", kVK_F11, "F11"), ("f12", kVK_F12, "F12"),
+        ("f13", kVK_F13, "F13"), ("f14", kVK_F14, "F14"), ("f15", kVK_F15, "F15"), ("f16", kVK_F16, "F16"), ("f17", kVK_F17, "F17"), ("f18", kVK_F18, "F18"),
+        ("f19", kVK_F19, "F19"), ("f20", kVK_F20, "F20")
+    ].map { ($0.0, (UInt32($0.1), $0.2)) })
 }
 
 func trim(_ s: String?) -> String { s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
@@ -96,12 +87,12 @@ struct Palette {
         // Light: liquid glass matching settings.html. All text pairs maintain >= 4.5:1 contrast.
         return Palette(
             dark: d, reduceTrans: rt, reduceMotion: rm, scale: sc,
-            cardTop: c(0x2B2623, 0xFFFFFF, rt ? 1 : 0.93, rt ? 1 : 0.84), cardBot: c(0x1F1C1A, 0xF3F5FD, rt ? 1 : 0.95, rt ? 1 : 0.80),
-            quiet: c(0x151312, 0xE7ECF9, rt ? 1 : 0.96, rt ? 1 : 0.78),
-            btnQuiet: c(0x342F2B, 0xFFFFFF, 1, rt ? 1 : 0.92), btnHover: c(0x3F3934, 0xFFFFFF),
-            row: c(0x2D2825, 0xFFFFFF, 1, rt ? 1 : 0.76), rowHover: c(0x37312D, 0xFFFFFF, 1, 0.96),
-            waiting: c(0x312C28, 0xFFFFFF, 1, rt ? 1 : 0.90), divider: c(0xFFF5EB, 0x0F173C, 0.06, 0.08),
-            edge: d ? .clear : rgb(0x0F173C, 0.11), topEdge: d ? .clear : rgb(0xFFFFFF, 0.95),
+            cardTop: c(0x2B2623, 0xFFFFFF, rt ? 1 : 0.93, rt ? 1 : 0.78), cardBot: c(0x1F1C1A, 0xF3F5FD, rt ? 1 : 0.95, rt ? 1 : 0.72),
+            quiet: c(0x151312, 0xE7ECF9, rt ? 1 : 0.96, rt ? 1 : 0.76),
+            btnQuiet: c(0x342F2B, 0xFFFFFF, 1, rt ? 1 : 0.90), btnHover: c(0x3F3934, 0xFFFFFF),
+            row: c(0x2D2825, 0xFFFFFF, 1, rt ? 1 : 0.74), rowHover: c(0x37312D, 0xFFFFFF, 1, 0.96),
+            waiting: c(0x312C28, 0xFFFFFF, 1, rt ? 1 : 0.88), divider: c(0xFFF5EB, 0x0F173C, 0.06, 0.08),
+            edge: d ? .clear : rgb(0x0F173C, 0.11), topEdge: d ? .clear : rgb(0xFFFFFF, 0.96),
             ink: c(0xF4EFEA, 0x0E1430), ink2: c(0xC2BAB2, 0x3B4466), ink3: c(0xA8A099, 0x4D5678),
             accA: c(0xB48CFF, 0x3E3EC8), accB: c(0xF08CC4, 0x7444E6), onAcc: c(0x141013, 0xFFFFFF),
             amber: c(0xFBBF24, 0x92400E), amberSoft: c(0xFBBF24, 0xF59E0B, 0.15, 0.15)
@@ -141,7 +132,7 @@ struct TrayConfig: Decodable {
     let muted_until: String?; let tray: Tray?; let stop: Stop?
     var enabled: Bool { tray?.enabled ?? true }
     var count: Int { max(1, min(50, tray?.count ?? 10)) }
-    var quietMinutes: Int { max(1, min(1440, stop?.quiet_minutes ?? 10)) }
+    var quietMinutes: Int { max(0, min(240, stop?.quiet_minutes ?? 10)) }
     var shortcut: String { let s = trim(stop?.shortcut); return s.isEmpty ? "auto" : s }
     var mutedDate: Date? { parseISO(muted_until).flatMap { $0 > Date() ? $0 : nil } }
     var muted: Bool { mutedDate != nil }
@@ -150,7 +141,9 @@ struct TrayConfig: Decodable {
 struct HistoryRow: Decodable { let t, status, project, title, line, message, result, app: String? }
 struct StateFile: Decodable { let history: [HistoryRow]? }
 struct WaitingReq: Decodable { let v: Int?; let id, t, app, session, project, title, kind, need, status: String? }
-struct PlayLock: Decodable { let pid: Int32? }
+struct PlayLock: Decodable { let pid: Int32?; let id: String?; let speaking: Bool? }
+struct StopFile: Decodable { let id: String?; let t: Double?; let quietUntil: String? }
+struct PlaybackInfo { let speaking: Bool; let queued: Int; let quietUntil: Date?; let activePid: Int32? }
 
 func parseISO(_ s: String?) -> Date? { s.flatMap { Lazy.isoFrac.date(from: $0) ?? Lazy.isoPlain.date(from: $0) } }
 func relTime(_ iso: String?, now: Date = Date()) -> String {
@@ -163,39 +156,55 @@ func defaultDataDir() -> String {
     if let env = ProcessInfo.processInfo.environment["HEADS_UP_HOME"], !trim(env).isEmpty { return env }
     return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/heads-up").path
 }
-
-func defaultPlaybackDir() -> String { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".headsup-playback").path }
-
+func defaultPlaybackDir() -> String {
+    if let env = ProcessInfo.processInfo.environment["HEADS_UP_RUNTIME"], !trim(env).isEmpty { return env }
+    return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".headsup-playback").path
+}
 func resolvePlaybackPaths(_ playingArg: String?) -> (playLock: String, keysLock: String) {
     let play = trim(playingArg).isEmpty ? (defaultPlaybackDir() as NSString).appendingPathComponent("playing.lock") : trim(playingArg)
     return (play, ((play as NSString).deletingLastPathComponent as NSString).appendingPathComponent("keys.lock"))
 }
-
 func readConfig(dataDir: String) -> TrayConfig {
     (try? Data(contentsOf: URL(fileURLWithPath: dataDir).appendingPathComponent("config.json")))
         .flatMap { try? JSONDecoder().decode(TrayConfig.self, from: $0) } ?? TrayConfig(muted_until: nil, tray: nil, stop: nil)
 }
-
 func safeRuntimeDir(_ dir: String) -> Bool {
+    var pst = stat(), st = stat()
+    guard lstat((dir as NSString).deletingLastPathComponent, &pst) == 0, (pst.st_mode & S_IFMT) == S_IFDIR, pst.st_uid == getuid(), (pst.st_mode & 0o022) == 0 else { return false }
     if mkdir(dir, 0o700) != 0 && errno != EEXIST { return false }
-    var st = stat()
-    guard lstat(dir, &st) == 0 else { return false }
-    return (st.st_mode & S_IFMT) == S_IFDIR && st.st_uid == getuid() && (st.st_mode & 0o077) == 0
+    return lstat(dir, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR && st.st_uid == getuid() && (st.st_mode & 0o777) == 0o700
 }
-
-func playingPid(lockPath: String, strictDir: Bool = true) -> Int32? {
-    if strictDir && !safeRuntimeDir((lockPath as NSString).deletingLastPathComponent) { return nil }
+func pidAlive(_ pid: Int32) -> Bool { pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) }
+func readRegularFile<T: Decodable>(_ path: String, as type: T.Type) -> T? {
     var st = stat()
-    guard lstat(lockPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(),
-          let d = try? Data(contentsOf: URL(fileURLWithPath: lockPath)),
-          let pid = (try? JSONDecoder().decode(PlayLock.self, from: d))?.pid, pid > 0 else { return nil }
-    return (kill(pid, 0) == 0 || errno == EPERM) ? pid : nil
+    guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(),
+          let d = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+    return try? JSONDecoder().decode(type, from: d)
+}
+func stopGeneration(_ stop: StopFile?) -> String {
+    if let id = stop?.id, id.count == 36, id.unicodeScalars.allSatisfy({ ($0.value >= 48 && $0.value <= 57) || ($0.value >= 97 && $0.value <= 102) || $0.value == 45 }) { return id }
+    return (stop?.t).flatMap { $0.isFinite ? String(Int64($0)) : nil } ?? "initial"
+}
+func readPlayback(lockPath: String, strictDir: Bool = true) -> PlaybackInfo {
+    let dir = (lockPath as NSString).deletingLastPathComponent
+    if strictDir && !safeRuntimeDir(dir) { return PlaybackInfo(speaking: false, queued: 0, quietUntil: nil, activePid: nil) }
+    let lock = readRegularFile(lockPath, as: PlayLock.self), activePid = lock?.pid.flatMap { pidAlive($0) ? $0 : nil }
+    let speaking = activePid != nil && (lock?.speaking == true)
+    let stop = readRegularFile((dir as NSString).appendingPathComponent("stop.json"), as: StopFile.self), gen = stopGeneration(stop)
+    var queued = 0
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".pending") {
+        if speaking && name == lock?.id { continue }
+        let parts = name.split(separator: "_", maxSplits: 2)
+        if parts.count >= 2, let pid = Int32(parts[0]), pidAlive(pid), String(parts[1]) == gen { queued += 1 }
+    }
+    if activePid != nil && !speaking && queued == 0 { queued = 1 }
+    return PlaybackInfo(speaking: speaking, queued: queued, quietUntil: parseISO(stop?.quietUntil).flatMap { $0 > Date() ? $0 : nil }, activePid: activePid)
 }
 
 class PlayingWatcher {
     let lockPath: String; private var dirSrc: DispatchSourceFileSystemObject?; private var procSrc: DispatchSourceProcess?
-    private var watchedPid: Int32 = 0; private let onChange: (Int32?) -> Void
-    init(lockPath: String, onChange: @escaping (Int32?) -> Void) { self.lockPath = lockPath; self.onChange = onChange; attachDir(); syncPid() }
+    private var watchedPid: Int32 = 0; private let onChange: (PlaybackInfo) -> Void
+    init(lockPath: String, onChange: @escaping (PlaybackInfo) -> Void) { self.lockPath = lockPath; self.onChange = onChange; attachDir(); _ = sync() }
 
     func attachDir() {
         guard dirSrc == nil else { return }
@@ -205,22 +214,22 @@ class PlayingWatcher {
         s.setEventHandler { [weak self] in
             guard let self else { return }
             if s.data.contains(.delete) || s.data.contains(.rename) { self.dirSrc?.cancel(); self.dirSrc = nil; self.attachDir() }
-            self.onChange(self.syncPid())
+            self.onChange(self.sync())
         }
         s.setCancelHandler { close(fd) }; s.resume(); dirSrc = s
     }
 
-    @discardableResult func syncPid() -> Int32? {
-        let pid = playingPid(lockPath: lockPath), cur = pid ?? 0
+    @discardableResult func sync() -> PlaybackInfo {
+        let info = readPlayback(lockPath: lockPath), cur = info.activePid ?? 0
         if cur != watchedPid {
             procSrc?.cancel(); procSrc = nil; watchedPid = cur
             if cur > 0 {
                 let s = DispatchSource.makeProcessSource(identifier: cur, eventMask: .exit, queue: .main)
-                s.setEventHandler { [weak self] in guard let self else { return }; self.procSrc?.cancel(); self.procSrc = nil; self.watchedPid = 0; self.onChange(self.syncPid()) }
+                s.setEventHandler { [weak self] in guard let self else { return }; self.procSrc?.cancel(); self.procSrc = nil; self.watchedPid = 0; self.onChange(self.sync()) }
                 s.resume(); procSrc = s
             }
         }
-        return pid
+        return info
     }
     func stop() { dirSrc?.cancel(); dirSrc = nil; procSrc?.cancel(); procSrc = nil; watchedPid = 0 }
 }
@@ -527,22 +536,19 @@ struct ReplyEditor: NSViewRepresentable {
 
 struct GlassMaterial: NSViewRepresentable {
     let dark: Bool
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView(); v.blendingMode = .behindWindow; v.material = dark ? .hudWindow : .popover; v.state = .active; return v
-    }
+    func makeNSView(context: Context) -> NSVisualEffectView { let v = NSVisualEffectView(); v.blendingMode = .behindWindow; v.material = dark ? .hudWindow : .popover; v.state = .active; return v }
     func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
 struct GlassContainer<Content: View>: View {
     let pal: Palette; let offscreen: Bool; var accentWash = false
     @ViewBuilder let content: () -> Content
-
     var body: some View {
         ZStack(alignment: .top) {
             if !offscreen && !pal.reduceTrans { GlassMaterial(dark: pal.dark) }
             LinearGradient(colors: [pal.cardTop.su, pal.cardBot.su], startPoint: .top, endPoint: .bottom)
             if accentWash {
-                LinearGradient(colors: [pal.accA.withAlphaComponent(pal.dark ? 0.11 : 0.10).su, pal.accB.withAlphaComponent(0.04).su, .clear], startPoint: .topLeading, endPoint: .bottomTrailing).frame(height: 92)
+                LinearGradient(stops: [.init(color: pal.accA.withAlphaComponent(pal.dark ? 0.14 : 0.11).su, location: 0), .init(color: pal.accB.withAlphaComponent(pal.dark ? 0.05 : 0.04).su, location: 0.45), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 120)
             }
             if !pal.dark { LinearGradient(colors: [Color.white.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).frame(height: 56) }
             content()
@@ -550,8 +556,7 @@ struct GlassContainer<Content: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: kRadius, style: .continuous))
         .overlay {
             if !pal.dark {
-                RoundedRectangle(cornerRadius: kRadius - 1, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [pal.topEdge.su, Color.white.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom), lineWidth: 1).padding(1)
+                RoundedRectangle(cornerRadius: kRadius - 1, style: .continuous).strokeBorder(LinearGradient(colors: [pal.topEdge.su, Color.white.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom), lineWidth: 1).padding(1)
                 RoundedRectangle(cornerRadius: kRadius, style: .continuous).strokeBorder(pal.edge.su, lineWidth: 1)
             }
         }
@@ -560,12 +565,8 @@ struct GlassContainer<Content: View>: View {
 
 extension View {
     func recessedWell(_ pal: Palette, radius: CGFloat = 14) -> some View {
-        background {
-            let s = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            s.fill(pal.quiet.su).overlay { if !pal.dark { s.strokeBorder(rgb(0x0F173C, 0.06).su, lineWidth: 1) } }
-        }
+        background { let s = RoundedRectangle(cornerRadius: radius, style: .continuous); s.fill(pal.quiet.su).overlay { if !pal.dark { s.strokeBorder(rgb(0x0F173C, 0.06).su, lineWidth: 1) } } }
     }
-
     func liftedCard(_ pal: Palette, fill: NSColor? = nil, radius: CGFloat = 13, shadowR: CGFloat = 4) -> some View {
         background {
             let s = RoundedRectangle(cornerRadius: radius, style: .continuous), c = (fill ?? pal.waiting).su
@@ -583,7 +584,7 @@ struct ActionPill: View {
 
     var body: some View {
         Button(action: action) {
-            let pill = HStack(spacing: 6) {
+            HStack(spacing: 6) {
                 if stopGlyph { RoundedRectangle(cornerRadius: 2, style: .continuous).fill(kind == .primary ? pal.onAcc.su : pal.ink.su).frame(width: 8, height: 8) }
                 Text(title).lineLimit(1)
             }
@@ -600,10 +601,11 @@ struct ActionPill: View {
                     Capsule().fill((hovered ? pal.btnHover : pal.btnQuiet).su).overlay { if !pal.dark { Capsule().strokeBorder(pal.edge.su, lineWidth: 1) } }
                 }
             }
-            if pal.dark { pill.shadow(color: Color.black.opacity(kind == .primary ? 0.40 : 0.28), radius: kind == .primary ? 6 : 3, x: 0, y: kind == .primary ? 2.5 : 1.5) }
-            else { pill.shadow(color: (kind == .primary ? pal.accA.withAlphaComponent(0.28) : rgb(0x0F173C, 0.08)).su, radius: kind == .primary ? 8 : 3, x: 0, y: kind == .primary ? 4 : 1.5) }
         }
-        .buttonStyle(.plain).onHover { hovered = $0 }
+        .buttonStyle(.plain)
+        .shadow(color: pal.dark ? Color.black.opacity(kind == .primary ? 0.40 : 0.28) : (kind == .primary ? pal.accA.withAlphaComponent(0.28) : rgb(0x0F173C, 0.07)).su,
+                radius: kind == .primary ? (pal.dark ? 6 : 8) : 3, x: 0, y: kind == .primary ? (pal.dark ? 2.5 : 4) : 1.5)
+        .onHover { hovered = $0 }
     }
 }
 
@@ -636,10 +638,10 @@ class CardController: NSObject, ObservableObject {
         self.replyOpen = payload.kind == "text" || (!payload.isConfirm && openChange)
         self.remaining = min(kMaxLife, max(0.05, payload.seconds ?? 60))
         if let raw = payload.detail, !trim(raw).isEmpty {
-            let textW = kCardW - 64, clipped = raw.count > kMaxDetailChars
+            let textW = kCardW - 64, clipped = raw.count > kMaxDetailChars, prose = payload.isConfirm || payload.kind == "text"
             let shown = clipped ? String(raw.prefix(kMaxDetailChars)) + "\n… [too long to show in full]" : raw
-            let nsAttr = safeAttributed(shown, pal: pal, font: payload.isConfirm ? pal.nsFont(13) : pal.nsMono(12), ink: payload.isConfirm ? pal.ink2 : pal.ink)
-            let rawH = ceil(nsAttr.boundingRect(with: NSSize(width: textW - 10, height: kMaxDetailLayoutH + 500), options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + (payload.isConfirm ? 10 : 6)
+            let nsAttr = safeAttributed(shown, pal: pal, font: prose ? pal.nsFont(13) : pal.nsMono(12), ink: payload.isConfirm ? pal.ink2 : pal.ink)
+            let rawH = ceil(nsAttr.boundingRect(with: NSSize(width: textW - 10, height: kMaxDetailLayoutH + 500), options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + (prose ? 10 : 6)
             let whole = !clipped && rawH <= kMaxDetailLayoutH, ch = min(rawH, kMaxDetailLayoutH), maxH: CGFloat = 152 * pal.scale
             self.detailInfo = DetailInfo(attributed: AttributedString(nsAttr), contentHeight: ch, scrollHeight: min(max(ceil(22 * pal.scale), ch), maxH), overflows: ch > maxH || !whole, shownWhole: whole)
             self.effectiveAccept = payload.acceptRequested && whole
@@ -812,7 +814,7 @@ struct CardContentView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
                 ScrollView(.vertical, showsIndicators: info.overflows) {
-                    Text(info.attributed).lineSpacing(p.isConfirm ? 2.5 : 1).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(info.attributed).lineSpacing((p.isConfirm || p.kind == "text") ? 2.5 : 1).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: info.scrollHeight).accessibilityLabel(p.isConfirm ? "Confirmation details" : "Command details")
                 if info.overflows {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(pal.ink3.withAlphaComponent(0.38).su)
@@ -920,9 +922,10 @@ struct OptionRow: View {
 // MARK: - Mode 2: Menu Bar Tray (AppKit Status Item + Lazy SwiftUI Panel)
 
 struct TraySnap {
-    let cfg: TrayConfig; let speaking: Bool; let waiting: [WaitingReq]; let history: [HistoryRow]; let shortcutDisplay: String?
-    var iconState: TrayIconState { speaking ? .speaking(waiting: !waiting.isEmpty) : !waiting.isEmpty ? .waiting : cfg.muted ? .quiet : .idle }
-    var activeStop: Bool { speaking || !waiting.isEmpty }
+    let cfg: TrayConfig; let speaking: Bool; let queued: Int; let quietUntil: Date?
+    let waiting: [WaitingReq]; let history: [HistoryRow]; let shortcutDisplay: String?
+    var iconState: TrayIconState { speaking ? .speaking(waiting: !waiting.isEmpty || queued > 0) : (!waiting.isEmpty || queued > 0) ? .waiting : quietUntil != nil ? .quiet : .idle }
+    var activeStop: Bool { speaking || queued > 0 || !waiting.isEmpty }
 }
 
 struct TrayContentView: View {
@@ -933,7 +936,7 @@ struct TrayContentView: View {
             VStack(alignment: .leading, spacing: 12) {
                 headerRow
                 if snap.activeStop { stopBar }
-                if let until = snap.cfg.mutedDate { quietBanner(until) }
+                if let until = snap.quietUntil { quietBanner(until) }
                 listSection
                 Rectangle().fill(pal.divider.su).frame(height: 1)
                 footerRow
@@ -942,8 +945,10 @@ struct TrayContentView: View {
     }
 
     private var headerRow: some View {
-        let stText = snap.speaking ? "Speaking" : !snap.waiting.isEmpty ? "\(snap.waiting.count) waiting" : snap.cfg.muted ? "Quiet" : "Ready"
-        let amberTone = !snap.speaking && (!snap.waiting.isEmpty || snap.cfg.muted)
+        let stText = snap.speaking ? (snap.queued > 0 ? "Speaking · +\(snap.queued)" : "Speaking")
+            : snap.queued > 0 ? "\(snap.queued) queued" : !snap.waiting.isEmpty ? "\(snap.waiting.count) waiting"
+            : snap.quietUntil != nil ? "Quiet" : "Ready"
+        let amberTone = !snap.speaking && (snap.queued > 0 || !snap.waiting.isEmpty || snap.quietUntil != nil)
         let badgeFg = snap.speaking ? pal.onAcc : (amberTone ? pal.amber : pal.ink2)
         return HStack(spacing: 8) {
             Image(nsImage: pingIcon(state: snap.iconState, template: false, tint: snap.speaking ? pal.accA : pal.ink, dotTint: pal.amber)).frame(width: 18, height: 18).accessibilityHidden(true)
@@ -956,17 +961,24 @@ struct TrayContentView: View {
 
     private var stopBar: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if snap.speaking {
+            if snap.speaking || snap.queued > 0 {
                 HStack(spacing: 7) {
-                    HStack(spacing: 2) { ForEach([6.0, 11.0, 8.0, 12.0, 5.0], id: \.self) { h in Capsule().fill(pal.accentGrad).frame(width: 2.2, height: h) } }.frame(height: 12)
-                    Text("Speaking now").font(pal.uiFont(12.5, .semibold)).foregroundColor(pal.ink.su)
+                    if snap.speaking {
+                        HStack(spacing: 2) { ForEach([6.0, 11.0, 8.0, 12.0, 5.0], id: \.self) { h in Capsule().fill(pal.accentGrad).frame(width: 2.2, height: h) } }.frame(height: 12)
+                    } else {
+                        Circle().fill(pal.amber.su).frame(width: 7, height: 7)
+                    }
+                    Text(snap.speaking ? (snap.queued > 0 ? "Speaking now · \(snap.queued) more queued" : "Speaking now") : "Preparing \(snap.queued == 1 ? "an alert" : "\(snap.queued) alerts")")
+                        .font(pal.uiFont(12.5, .semibold)).foregroundColor(pal.ink.su)
                     Spacer()
                     if let sc = snap.shortcutDisplay { Text(sc).font(pal.uiFont(11, .medium)).foregroundColor(pal.ink3.su) }
                 }
             }
             HStack(spacing: 8) {
                 ActionPill(title: "Stop", kind: .primary, pal: pal, fillWidth: true, stopGlyph: true) { onAction(["stop"], false) }
-                ActionPill(title: "Quiet for \(snap.cfg.quietMinutes) min", kind: .quiet, pal: pal) { onAction(["stop", "--quiet"], false) }
+                if snap.cfg.quietMinutes > 0 {
+                    ActionPill(title: "Quiet for \(snap.cfg.quietMinutes) min", kind: .quiet, pal: pal) { onAction(["stop", "--quiet"], false) }
+                }
             }
         }.padding(11).liftedCard(pal, radius: 15, shadowR: 5)
     }
@@ -1045,11 +1057,11 @@ struct TrayContentView: View {
 
     private var footerRow: some View {
         HStack(spacing: 8) {
-            if !snap.activeStop && !snap.cfg.muted {
+            if !snap.activeStop && snap.quietUntil == nil && snap.cfg.quietMinutes > 0 {
                 ActionPill(title: "Quiet for \(snap.cfg.quietMinutes) min", kind: .quiet, pal: pal, fillWidth: true) { onAction(["stop", "--quiet"], false) }
             } else {
-                Text(snap.shortcutDisplay.map { "Stop shortcut \($0)" } ?? "Option-click icon to stop")
-                    .font(pal.uiFont(11.5)).foregroundColor(pal.ink3.su).lineLimit(1).truncationMode(.tail)
+                let hint = (snap.speaking || snap.queued > 0) ? "Option-click icon to stop" : (snap.shortcutDisplay.map { "Stop shortcut \($0)" } ?? "Option-click icon to stop")
+                Text(hint).font(pal.uiFont(11.5)).foregroundColor(pal.ink3.su).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
             }
             ActionPill(title: "Settings", kind: .quiet, pal: pal) { onAction(["settings"], true) }
@@ -1072,11 +1084,6 @@ class TrayController: NSObject {
         self.hotKey = HotKeyManager { [weak self] in self?.cli.run(["stop"]) }
     }
 
-    private func currentPlayingPid() -> Int32? {
-        if let p = playingPid(lockPath: playLockPath, strictDir: true) { return p }
-        return explicitPlay ? nil : playingPid(lockPath: (dataDir as NSString).appendingPathComponent("playing.lock"), strictDir: false)
-    }
-
     func loadSnap(forRender: Bool = false, includeHistory: Bool = true) -> TraySnap {
         let base = URL(fileURLWithPath: dataDir), cfg = readConfig(dataDir: dataDir)
         let hist: [HistoryRow] = includeHistory ? Array(((try? Data(contentsOf: base.appendingPathComponent("state.json"))).flatMap { try? JSONDecoder().decode(StateFile.self, from: $0) }?.history ?? [])
@@ -1088,7 +1095,9 @@ class TrayController: NSObject {
             }
         }
         wait.sort { (parseISO($0.t) ?? .distantPast) > (parseISO($1.t) ?? .distantPast) }
-        return TraySnap(cfg: cfg, speaking: currentPlayingPid() != nil, waiting: wait, history: hist,
+        let pb = readPlayback(lockPath: playLockPath, strictDir: true)
+        let quietUntil = [cfg.mutedDate, pb.quietUntil].compactMap { $0 }.max()
+        return TraySnap(cfg: cfg, speaking: pb.speaking, queued: pb.queued, quietUntil: quietUntil, waiting: wait, history: hist,
                         shortcutDisplay: forRender ? parseShortcut(cfg.shortcut).displayText : hotKey.display)
     }
 
@@ -1108,16 +1117,16 @@ class TrayController: NSObject {
         }
     }
 
-    private func syncMuteTimer(_ cfg: TrayConfig) {
+    private func syncMuteTimer(_ until: Date?) {
         muteTimer?.cancel(); muteTimer = nil
-        if let until = cfg.mutedDate { muteTimer = scheduleTimer(after: max(0.5, until.timeIntervalSinceNow + 0.5)) { [weak self] in self?.reload() } }
+        if let u = until { muteTimer = scheduleTimer(after: max(0.5, u.timeIntervalSinceNow + 0.5)) { [weak self] in self?.reload() } }
     }
 
     private func updateStatusButton(_ snap: TraySnap) {
         let st = snap.iconState
         if st != lastIconState || item?.button?.image == nil {
             lastIconState = st; item?.button?.image = pingIcon(state: st, template: true)
-            let label = snap.speaking ? "Heads-up: speaking" : !snap.waiting.isEmpty ? "Heads-up: \(snap.waiting.count) waiting" : snap.cfg.muted ? "Heads-up: quiet" : "Heads-up alerts"
+            let label = snap.speaking ? "Heads-up: speaking" : snap.queued > 0 ? "Heads-up: \(snap.queued) queued" : !snap.waiting.isEmpty ? "Heads-up: \(snap.waiting.count) waiting" : snap.quietUntil != nil ? "Heads-up: quiet" : "Heads-up alerts"
             item?.button?.setAccessibilityLabel(label)
         }
     }
@@ -1126,7 +1135,7 @@ class TrayController: NSObject {
         guard let fd = acquireLock((dataDir as NSString).appendingPathComponent("tray.lock")) else { exit(0) }
         lockFd = fd; let snap = loadSnap(includeHistory: false); if !snap.cfg.enabled { exit(0) }
         sigSrc = watchSigTerm { [weak self] in self?.shutdown() }
-        syncHotKey(snap.cfg); syncMuteTimer(snap.cfg)
+        syncHotKey(snap.cfg); syncMuteTimer(snap.quietUntil)
         playWatcher = PlayingWatcher(lockPath: playLockPath) { [weak self] _ in self?.scheduleReload() }
         if !headless {
             let si = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -1164,10 +1173,10 @@ class TrayController: NSObject {
     }
 
     private func reload() {
-        attachWatchers(); playWatcher?.attachDir(); playWatcher?.syncPid()
+        attachWatchers(); playWatcher?.attachDir(); _ = playWatcher?.sync()
         let isOpen = panel?.isVisible == true
         let snap = loadSnap(includeHistory: isOpen); if !snap.cfg.enabled { shutdown() }
-        syncHotKey(snap.cfg); syncMuteTimer(snap.cfg); updateStatusButton(snap)
+        syncHotKey(snap.cfg); syncMuteTimer(snap.quietUntil); updateStatusButton(snap)
         if isOpen, let p = panel {
             let hv = makeHostView(snap, Palette.resolve(theme), offscreen: false)
             p.contentView = hv; p.setFrame(NSRect(x: p.frame.origin.x, y: p.frame.maxY - hv.frame.height, width: kTrayW, height: hv.frame.height), display: true)
@@ -1204,16 +1213,12 @@ class TrayController: NSObject {
 
 struct RenderBackdrop<Content: View>: View {
     let dark: Bool; let icon: NSImage?; let content: Content
-
     var body: some View {
         ZStack(alignment: .top) {
             LinearGradient(colors: dark ? [rgb(0x110F0E).su, rgb(0x1A1516).su, rgb(0x13100F).su] : [rgb(0xE6E9FB).su, rgb(0xF0EAFD).su, rgb(0xE1F1FD).su], startPoint: .topLeading, endPoint: .bottomTrailing)
             RadialGradient(colors: [rgb(dark ? 0xF472B6 : 0x6366F1, dark ? 0.08 : 0.24).su, .clear], center: UnitPoint(x: 0.12, y: 0.1), startRadius: 0, endRadius: 320)
             RadialGradient(colors: [rgb(dark ? 0xC084FC : 0x38BDF8, dark ? 0.09 : 0.24).su, .clear], center: UnitPoint(x: 0.9, y: dark ? 0.85 : 0.15), startRadius: 0, endRadius: 300)
-            if let ic = icon {
-                HStack { Spacer(); Image(nsImage: ic).frame(width: 18, height: 18).padding(.trailing, 54) }
-                    .frame(height: 26).background((dark ? rgb(0x1C1918, 0.88) : rgb(0xFFFFFF, 0.76)).su)
-            }
+            if let ic = icon { HStack { Spacer(); Image(nsImage: ic).frame(width: 18, height: 18).padding(.trailing, 54) }.frame(height: 26).background((dark ? rgb(0x1C1918, 0.88) : rgb(0xFFFFFF, 0.76)).su) }
             content
                 .shadow(color: (dark ? Color.black.opacity(0.62) : rgb(0x1E2963, 0.22).su), radius: 24, x: 0, y: 14)
                 .shadow(color: (dark ? Color.black.opacity(0.42) : rgb(0x1E2963, 0.09).su), radius: 5, x: 0, y: 2)
@@ -1225,15 +1230,11 @@ struct RenderBackdrop<Content: View>: View {
 func renderOffscreen<V: View>(_ content: V, dark: Bool, outPath: String, icon: NSImage? = nil) {
     let hv = NSHostingView(rootView: RenderBackdrop(dark: dark, icon: icon, content: content))
     hv.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    let sz = hv.fittingSize
-    hv.frame = NSRect(origin: .zero, size: NSSize(width: ceil(sz.width), height: ceil(sz.height)))
-    hv.layoutSubtreeIfNeeded()
+    let sz = hv.fittingSize; hv.frame = NSRect(origin: .zero, size: NSSize(width: ceil(sz.width), height: ceil(sz.height))); hv.layoutSubtreeIfNeeded()
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(hv.bounds.width) * 2, pixelsHigh: Int(hv.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     rep.size = hv.bounds.size; hv.cacheDisplay(in: hv.bounds, to: rep)
     if let png = rep.representation(using: .png, properties: [:]) {
-        let u = URL(fileURLWithPath: outPath)
-        try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? png.write(to: u)
+        let u = URL(fileURLWithPath: outPath); try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try? png.write(to: u)
     }
 }
 
@@ -1284,16 +1285,16 @@ if mode == "card" {
     guard case .registered = hk.apply(rawShortcut: raw, lockPath: paths.keysLock) else { hk.stop(); exit(0) }
     var stdinClosed = false, lingerTimer: DispatchSourceTimer?
     var pw: PlayingWatcher!
-    func syncLinger(_ pid: Int32?) {
+    func syncLinger(_ pb: PlaybackInfo) {
         guard stdinClosed else { return }
         pw.attachDir()
-        if pid != nil { lingerTimer?.cancel(); lingerTimer = nil }
+        if pb.activePid != nil || pb.queued > 0 { lingerTimer?.cancel(); lingerTimer = nil }
         else if lingerTimer == nil { lingerTimer = scheduleTimer(after: linger) { pw.stop(); hk.stop(); exit(0) } }
     }
-    pw = PlayingWatcher(lockPath: paths.playLock) { pid in syncLinger(pid) }
+    pw = PlayingWatcher(lockPath: paths.playLock) { pb in syncLinger(pb) }
     let sigSrc = watchSigTerm { pw.stop(); hk.stop(); exit(0) }
     withExtendedLifetime((hk, pw, sigSrc)) {
-        watchStdinEOF { stdinClosed = true; syncLinger(pw.syncPid()) }
+        watchStdinEOF { stdinClosed = true; syncLinger(pw.sync()) }
         app.run()
     }
 } else {

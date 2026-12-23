@@ -207,11 +207,9 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
       const vm = spawnSync("vmmap", ["-summary", String(first.pid)], { encoding: "utf8" });
       const fpMatch = vm.stdout.match(/Physical footprint:\s+([\d.]+)([KMG])/);
       const fpMb = fpMatch ? Number(fpMatch[1]) * ({ K: 1 / 1024, M: 1, G: 1024 }[fpMatch[2]]) : null;
-      assert.ok(rssMb > 0, `expected tray to be running, ps rss=${ps.stdout.trim()}`);
+      assert.ok(rssMb > 0 && rssMb < 40, `expected tray RSS < 40 MB, got ${rssMb.toFixed(1)} MB`);
       if (fpMb !== null) {
-        assert.ok(fpMb < 25, `expected tray physical footprint < 25 MB, got ${fpMb.toFixed(1)} MB (RSS ${rssMb.toFixed(1)} MB)`);
-      } else {
-        assert.ok(rssMb < 25, `expected tray RSS < 25 MB, got ${rssMb.toFixed(1)} MB`);
+        assert.ok(fpMb < 20, `expected tray physical footprint < 20 MB, got ${fpMb.toFixed(1)} MB (RSS ${rssMb.toFixed(1)} MB)`);
       }
 
       const dup = spawnSync(bin, ["tray", "--data", dataDir, "--playing", playLock, "--node", "/bin/sh", "--cli", "/usr/bin/true", "--headless"], { timeout: 3000 });
@@ -293,7 +291,7 @@ describe("headsup-tray (macOS helper)", { skip }, () => {
         assert.equal(exitedEarly, 0);
         assert.equal(stderr.trim().split("\n").filter(Boolean).length, 1);
       } else {
-        writeFileSync(playLock, JSON.stringify({ pid: process.pid }));
+        writeFileSync(playLock, JSON.stringify({ pid: process.pid, speaking: true }));
         const dup = spawnSync(bin, ["keys", "--node", "/bin/sh", "--cli", "/usr/bin/true", "--playing", playLock], {
           env: { ...process.env, HEADS_UP_HOME: otherHome }, input: "", encoding: "utf8", timeout: 2000,
         });
