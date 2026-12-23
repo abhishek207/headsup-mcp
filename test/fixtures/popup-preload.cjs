@@ -44,6 +44,11 @@ cp.spawnSync = (command, args, options) => {
   if (command === "/usr/sbin/ioreg") return { status: 0, stdout: '"kCGSSessionOnConsoleKey"=Yes ' +
     (fs.existsSync(path.join(data, "mock-locked")) ? '"CGSSessionScreenIsLocked"=Yes' : "") };
   if (command === "/bin/launchctl") {
+    const starting = path.join(data, "mock-starting");
+    if (args[0] === "print" && fs.existsSync(job) && fs.existsSync(starting)) {
+      fs.rmSync(starting);
+      return { status: 0, stdout: "\tstate = spawn scheduled\n" };
+    }
     if (args[0] === "print") return fs.existsSync(job) ? { status: 0, stdout: "\tstate = running\n" } : { status: 1 };
     if (args[0] === "bootstrap") {
       const cfg = JSON.parse(fs.readFileSync(path.join(data, "config.json"), "utf8"));

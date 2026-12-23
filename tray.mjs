@@ -19,6 +19,7 @@ const running = (state) => /^\s*state = running$/m.test(state.stdout ?? "");
 const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export const trayRunning = () => mac() && running(launch("print", job()));
+const pause = new Int32Array(new SharedArrayBuffer(4));
 export function setTray(on, login = false) {
   if (!mac()) throw new Error("Mac only for now.");
   const home = homedir();
@@ -51,6 +52,8 @@ export function setTray(on, login = false) {
   try {
     if (!wasRunning && launch("bootstrap", domain(), plist).status !== 0)
       throw new Error("Could not start the menu bar icon from this Mac login.");
+    // launchctl returns before the program runs, so the answer right after "on" would be "off".
+    for (let i = 0; !wasRunning && i < 40 && !trayRunning(); i++) Atomics.wait(pause, 0, 0, 50);
     if (login) {
       mkdirSync(dirname(loginPlist), { recursive: true, mode: 0o700 });
       atomicWrite(loginPlist, body);

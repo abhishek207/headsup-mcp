@@ -411,6 +411,10 @@ test("settings only store consent after a native confirmation and can switch it 
       // Finding 9: with no `headsup` shim the icon gets the real command, not a guessed path.
       if (enabled) assert.ok(readFileSync(job, "utf8").includes(`<string>${root("cli.mjs")}</string>`));
     }
+    // launchd needs a moment to start the icon, and the answer waits for it.
+    writeFileSync(join(DATA, "mock-starting"), "");
+    const on = spawnSync(process.execPath, argv("cli.mjs", "tray", "on"), { env: env(), encoding: "utf8" });
+    assert.equal(on.stdout, "Menu bar icon is on.\n");
     // Finding 7: launchd says the job is already gone while it is being stopped.
     await api("config", { tray: { enabled: true } });
     writeFileSync(join(DATA, "mock-already-gone"), "");
