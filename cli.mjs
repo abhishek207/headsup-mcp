@@ -75,7 +75,8 @@ switch (cmd) {
     console.log(`Voice alerts ${cmd}.`);
     break;
   case "mute": {
-    const min = Number(arg) > 0 ? Number(arg) : 60;
+    const min = Number(arg ?? 60);
+    if (!(min > 0 && min <= 525600)) { console.error("Mute needs a number greater than 0 and at most 525600 minutes."); process.exitCode = 1; break; }
     const until = new Date(Date.now() + min * 60000);
     if (!editConfig((c) => ({ ...c, muted_until: until.toISOString() }))) break;
     console.log(`Muted until ${until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`);

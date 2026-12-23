@@ -1,6 +1,6 @@
 import { DATA, quiet } from "./helpers.mjs";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -257,4 +257,17 @@ test("config: names that every object inherits are ignored, not crashed on", () 
   const c = normalize({ wording: { constructor: "x", toString: "y", review: "Please look." }, project_names: { enabled: true } });
   assert.deepEqual(c.wording, { review: "Please look." });
   assert.equal(spokenName("constructor", c), "Constructor");
+});
+
+test("writing a file another program has open is tried again, other failures aren't", async () => {
+  const { writeJson } = await import("../paths.mjs");
+  const file = join(DATA, "busy.json");
+  let tries = 0;
+  writeJson(file, { ok: true }, (from, to) => {
+    if (++tries < 3) throw Object.assign(new Error("in use"), { code: "EPERM" });
+    renameSync(from, to);
+  });
+  assert.equal(tries, 3);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { ok: true });
+  assert.throws(() => writeJson(file, {}, () => { throw Object.assign(new Error("full"), { code: "ENOSPC" }); }), /full/);
 });

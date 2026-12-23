@@ -112,3 +112,13 @@ test("other scripts, abbreviations, code and Windows paths survive or stay out a
   assert.ok(!JSON.stringify(stopWords("Done.\n```sh\nset A=1\n```js\nsecret123\n```\nShall I go on?")).includes("secret123"));
   assert.ok(!sayLine({ need: "Open C:\\Users\\abhi\\secret.txt please." }).includes("abhi"));
 });
+
+test("hook prose removes partial commands and punctuated secrets while keeping ordinary punctuation", () => {
+  const words = permissionWords("Bash", { command: "export TOKEN=fixture:value && npm test", description: "Run export TOKEN=fixture:value" });
+  assert.equal(words.need, "I need your approval to run a command.");
+  const stop = stopWords("At 10:30, error: missing file. Should I run sudo rm -rf junk with prod:fixture?");
+  assert.match(stop.why, /10:30, error: missing file/);
+  assert.doesNotMatch(stop.need, /sudo|junk|fixture/);
+  const question = permissionWords("AskUserQuestion", { question: "Keep foo:bar, my$word, or foo=bar?" });
+  assert.doesNotMatch(question.need, /foo|my\$/);
+});

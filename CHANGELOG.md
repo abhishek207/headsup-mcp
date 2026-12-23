@@ -9,13 +9,19 @@ Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC
 - Use Report a problem on the settings page to preview a diagnostic report before sharing it on GitHub.
 - On Windows, close local voice downloads before clearing their temporary files.
 
+- Settings recover safely from unreadable files, and pending requests follow new transcript entries.
+
+## 1.8.0 (2026-12-22)
+
 - Alerts say where they come from (thread, channel, project or folder), what you need to do, and why. Pick Short, Brief or Detailed on the settings page (`say.detail`), and whether the place is spoken (`say.place`).
 - Permission prompts and long turns say what is being asked, in the free local voice with live lines on.
 - Long lines in the local voice start sooner: the first words play while the rest is recorded (3.4 s instead of 5.2 s to the first words on a test Mac).
 - Softer sound in earphones: less bass and less sharpness, with four strengths (`sound.headphones`). The chime is softer there too.
 - The volume cap on speakers is now a firm limit. A louder setting is turned down while the alert plays, then put back.
 - Fixed: a finished turn stayed silent when another session had spoken since it started.
+- Fixed: on Windows an alert could be lost when another program was reading the alert log at that moment.
 - Fixed: a `wording` entry named like a built-in object property stopped the settings file from loading.
+- Fixed: the free local voice can be downloaded from Git Bash on Windows.
 - `headsup say` names the current thread and project.
 
 ## 1.7.1 (2026-12-22)

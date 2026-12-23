@@ -24,8 +24,8 @@ const app = entrypoint === "t3-code" ? "t3" : args.includes("claude-code") ? "cl
 // One line per hook decision, for troubleshooting. Trimmed when it passes ~200 KB.
 function log(msg) {
   try {
-    if (statSync(LOG, { throwIfNoEntry: false })?.size > 200_000) writeFileSync(LOG, readFileSync(LOG, "utf8").slice(-50_000));
-    appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`);
+    if (statSync(LOG, { throwIfNoEntry: false })?.size > 200_000) writeFileSync(LOG, readFileSync(LOG, "utf8").slice(-50_000), { mode: 0o600 });
+    appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`, { mode: 0o600 });
   } catch {
     // logging must never break a hook
   }
@@ -40,7 +40,7 @@ try {
 if (!input || typeof input !== "object") process.exit(0);
 
 function storageError(e) {
-  if (!["EACCES", "EDQUOT", "EIO", "ENOENT", "ENOSPC", "ENOTDIR", "EPERM", "EROFS"].includes(e.code)) throw e;
+  if (!["EACCES", "EBUSY", "EDQUOT", "EIO", "ENOENT", "ENOSPC", "ENOTDIR", "EPERM", "EROFS"].includes(e.code)) throw e;
   if (LOG) log(`storage unavailable (${e.code})`);
 }
 
@@ -49,11 +49,12 @@ const playing = args.includes("--play");
 if (!playing && !["UserPromptSubmit", "Notification", "PermissionRequest", "Stop", "SessionEnd"].includes(event)) process.exit(0);
 const requests = await import("./requests.mjs").catch(storageError);
 if (!requests) process.exit(0);
-const { closeRequest, openRequest } = requests;
+const { closeRequest, openRequest, validSession } = requests;
+const { withFileLock, writeJson } = await import("./storage.mjs");
 const { DATA } = await import("./paths.mjs");
 const TURNS = join(DATA, "turns.json");
 LOG = join(DATA, "hook.log");
-const sessionId = typeof input.session_id === "string" && /^[\w-]{1,128}$/.test(input.session_id) ? input.session_id : null;
+const sessionId = validSession(input.session_id) ? input.session_id : null;
 const session = sessionId ?? "unknown";
 const tag = `${event} session=${session.slice(0, 8)} entry=${entrypoint} attended=${process.env.CLAUDE_CODE_SESSION_ATTENDED ?? "-"}`;
 const headless = /^sdk/.test(entrypoint) || process.env.CLAUDE_CODE_SESSION_ATTENDED === "0";
@@ -64,20 +65,20 @@ if (headless && process.env.HEADS_UP_ALLOW_HEADLESS !== "1") {
 if (event !== "Notification" && !playing) closeRequest(sessionId);
 if (event === "SessionEnd") process.exit(0);
 if (event === "UserPromptSubmit") {
-  writeTurns({ ...readTurns(), [session]: new Date().toISOString() });
+  writeTurns((turns) => { turns[session] = new Date().toISOString(); });
   log(`${tag} turn started`);
   process.exit(0);
 }
 const { alert, loadConfig, loadHistory, projectFor, sessionKey, sessionTitle } = await import("./core.mjs");
-const { permissionWords, stopWords } = await import("./say.mjs");
+const { cleanTitle, permissionWords, stopWords } = await import("./say.mjs");
 const { cleanMessage, voiceInfo } = await import("./speech.mjs");
 const cwd = typeof input.cwd === "string" ? input.cwd : null;
 function request(kind, tool, need) {
   if (!sessionId) return;
   const title = input.session_title ?? loadHistory().find((row) => row?.session === sessionId && row.thread)?.thread;
   openRequest({ app, session: sessionId, project: projectFor(cwd),
-    title: typeof title === "string" ? cleanMessage(title, 81) || null : null,
-    kind, tool, need: cleanMessage(need, 360), transcript: input.transcript_path });
+    title: cleanTitle(title) || null,
+    kind, tool, need: cleanMessage(need, 360), callId: typeof input.tool_use_id === "string" ? input.tool_use_id : null, transcript: input.transcript_path });
 }
 
 // Detached child: read any saved permission, run the guardrails and play.
@@ -108,13 +109,13 @@ function readTurns() {
   }
 }
 
-function writeTurns(turns) {
-  const now = Date.now();
-  const fresh = Object.fromEntries(Object.entries(turns).filter(([, t]) => now - Date.parse(t) < DAY));
-  const tmp = `${TURNS}.${process.pid}.tmp`;
+function writeTurns(change) {
   try {
-    writeFileSync(tmp, JSON.stringify(fresh, null, 2) + "\n");
-    renameSync(tmp, TURNS);
+    withFileLock(`${TURNS}.lock`, () => {
+      const turns = Object.assign(Object.create(null), readTurns());
+      change(turns);
+      writeJson(TURNS, Object.fromEntries(Object.entries(turns).filter(([, t]) => Date.now() - Date.parse(t) < DAY)));
+    });
   } catch (e) { storageError(e); }
 }
 
@@ -128,10 +129,8 @@ function stash(session, words) {
   if (!session) return;
   try {
     if (!words) return rmSync(pendingFile(session), { force: true });
-    mkdirSync(join(DATA, "pending"), { recursive: true });
-    const tmp = `${pendingFile(session)}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(words), { mode: 0o600 });
-    renameSync(tmp, pendingFile(session));
+    mkdirSync(join(DATA, "pending"), { recursive: true, mode: 0o700 });
+    writeJson(pendingFile(session), words);
   } catch (e) { storageError(e); }
 }
 
@@ -145,7 +144,7 @@ async function unstash(session, message) {
     const saved = JSON.parse(readFileSync(mine, "utf8"));
     const fresh = Date.now() - statSync(mine).mtimeMs < PENDING_TTL;
     rmSync(mine, { force: true });
-    const tool = String(message ?? "").match(/permission to use (\S+)/)?.[1];
+    const tool = String(message ?? "").match(/permission to use ([\w.-]+)/)?.[1]?.replace(/\.+$/, "");
     return fresh && (!tool || tool === saved.tool) ? saved : null;
   } catch {
     return null;
@@ -214,10 +213,8 @@ if (event === "Notification") {
   const words = typeof last === "string" && last.includes("?") ? stopWords(last) : null;
   if (words?.status === "input") request("text", null, words.need);
   stash(sessionId, null); // answered or not, no prompt is open any more
-  const turns = readTurns();
-  const start = Object.hasOwn(turns, session) ? turns[session] : null;
-  delete turns[session];
-  writeTurns(turns);
+  let start;
+  writeTurns((turns) => { if (Object.hasOwn(turns, session)) start = turns[session]; delete turns[session]; });
   const secs = start ? Math.round((Date.now() - Date.parse(start)) / 1000) : null;
   if (!c.hooks.long_turn) log(`${tag} long-turn alerts off`);
   else if (secs === null) log(`${tag} no turn start recorded`);

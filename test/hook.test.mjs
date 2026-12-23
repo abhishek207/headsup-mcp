@@ -113,7 +113,7 @@ test("hook: Claude's registered permission hook stores words and Notification us
   assert.equal(pending.tool, "Bash");
   assert.doesNotMatch(JSON.stringify(pending), /npm test/);
   assert.equal(historyLength(), before);
-  hook({ ...prompt, args: ["claude-code"] });
+  hook({ ...prompt, message: "Claude needs your permission to use Bash.", args: ["claude-code"] });
   const a = await nextAlert(before);
   assert.equal(a.source, "hook:Notification");
   assert.equal(a.app, "claude-code");
@@ -241,7 +241,7 @@ test("hook: saved permission words are dropped when stale, about another tool, o
 
   save(file, "Edit", "Another tool.");
   before = historyLength();
-  hook({ ...prompt, message: "Claude needs your permission to use Bash" });
+  hook({ ...prompt, message: "Claude needs your permission to use Bash." });
   assert.equal((await nextAlert(before)).message, undefined);
 
   save(file, "Bash", "Answered.");
@@ -324,4 +324,16 @@ test("hook: a finished turn still alerts when only another session has called no
   startTurn(600);
   hook(stop, env);
   assert.equal((await nextAlert(1)).source, "hook:Stop");
+});
+
+test("concurrent prompt hooks keep each session's start time private", async () => {
+  await Promise.all(Array.from({ length: 10 }, (_, i) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [HOOK], { stdio: ["pipe", "ignore", "ignore"],
+      env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" } });
+    child.on("error", reject);
+    child.on("close", (code) => code ? reject(new Error(`hook exited ${code}`)) : resolve());
+    child.stdin.end(JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: `turn-${i}` }));
+  })));
+  assert.equal(Object.keys(read("turns.json", {})).length, 10);
+  if (process.platform !== "win32") assert.equal(statSync(join(DATA, "turns.json")).mode & 0o077, 0);
 });

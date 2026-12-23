@@ -87,15 +87,20 @@ export function stopWords(message) {
 }
 
 const phrase = (value, limit = 160) => cleanMessage(prose(value), limit).replace(/[.!?]+$/, "");
+export const cleanTitle = (value) => phrase(value, 81);
 const approval = (action) => ({ need: `I need your approval to ${action}.` });
 
 export function permissionWords(tool, input) {
   if (typeof tool !== "string") return null;
   if (/^(Bash|exec_command)$/i.test(tool)) {
+    const words = (value) => typeof value === "string" ? value.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? [] : [];
     const command = input?.command ?? input?.cmd;
-    const description = typeof command === "string" && command.trim() && typeof input?.description === "string"
-      ? input.description.split(command.trim()).join("")
-      : input?.description;
+    let description = input?.description;
+    if (typeof description === "string" && typeof command === "string" && command.trim()) {
+      description = description.replaceAll(command.trim(), "");
+      const tokens = new Set(words(command));
+      if (words(description).some((word) => tokens.has(word))) description = "";
+    }
     const desc = phrase(description, 240);
     return approval(desc ? `run a command: ${desc}` : "run a command");
   }

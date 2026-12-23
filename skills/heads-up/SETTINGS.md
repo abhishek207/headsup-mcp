@@ -1,13 +1,13 @@
 # Heads-up settings
 
-Change settings only when the user asks in this conversation. Run commands on the computer that runs the alerts, with the plugin's `HEADS_UP_HOME` if it is set.
+Change settings when the user asks. Use the plugin's `HEADS_UP_HOME` on the computer that runs the alerts.
 
-Use `headsup config` to find the file and see changes from defaults. Use `headsup config list` for current values and limits, `headsup config get <name>` to read one, `headsup config set <name> <value>` to change it, and `headsup config reset <name>` to restore its default. Add `--json` for structured output. If `headsup` is missing from PATH, run the same subcommand from the installed plugin folder, for example `node cli.mjs config list`.
+Start with `headsup config list`, `headsup config get <name>`, `headsup config set <name> <value>`, or `headsup config reset <name>`. If `headsup` is missing from PATH, use `node cli.mjs config list` or the matching subcommand from the plugin folder. Use `headsup on`, `off`, `mute [minutes]` (60 by default), or `unmute` for quick changes. A timed mute needs a future ISO 8601 date and time with a zone, such as `2030-01-15T18:00:00+05:30`.
 
-Hand edit `config.json` only if the command is unavailable. Edit the new names and run `headsup config check` afterward.
+Hand edit only as a fallback. Update both names in each affected pair, then run `headsup config check`. The new name wins when both exist, and 1.8 reads the old copy.
 
-- Alert switches and wording use `alerts.<alert>.enabled` and `alerts.<alert>.words`.
-- Project names use `say_project_names`, `projects.<name>.say_name` and `projects.<name>.spoken_name`.
-- `statuses`, `wording` and `project_names` are mirrors for old sessions. If both names exist, the new one wins. Use the command to keep both in sync.
+- `alerts.<alert>.enabled` ↔ `statuses.<alert>`
+- `alerts.<alert>.words` ↔ `wording.<alert>` (leave the old entry out for the original words)
+- `say_project_names` ↔ `project_names.enabled`. Keep `projects.<name>.say_name` in sync with `project_names.muted` (false means listed), and `projects.<name>.spoken_name` with `project_names.aliases.<name>`.
 
-Keep keys out of the file. The next alert reads the new settings. Agents see changed wording, alert detail and instructions in their next session.
+Built-in voices are `american-male`, `american-female`, `australian-male`, `british-male`, `british-female`, `indian-male`, and `indian-female`. Volume is per output device and applies to all alerts and projects. Live speech and project greetings need a local voice or provider key. Keep keys out of the config file.

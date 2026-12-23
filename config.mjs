@@ -1,6 +1,6 @@
 // Settings schema, compatibility with older sessions and atomic file updates.
 import { randomUUID } from "node:crypto";
-import { readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, ROOT } from "./paths.mjs";
 import { installedModel, LOCAL_VOICES } from "./local.mjs";
@@ -9,7 +9,7 @@ import { SAY_LEVELS } from "./say.mjs";
 import { HEADPHONE_TUNINGS } from "./sound.mjs";
 import { cleanMessage, withoutKeys } from "./speech.mjs";
 import { atomicWrite, jsonText, withFileLock } from "./storage.mjs";
-import { VOICE_PROVIDERS } from "./tts.mjs";
+import { keySource, PROVIDERS, VOICE_PROVIDERS } from "./tts.mjs";
 
 const VOICES = join(ROOT, "voices");
 export const FALLBACK_VOICE = "american-male";
@@ -89,7 +89,11 @@ function str(v) {
 }
 const time = (v) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const date = (v) => v !== null && Number.isFinite(Date.parse(str(v)));
-const projectName = (v) => typeof v === "string" && v.length <= 80;
+const projectName = (v) => typeof v === "string" && v.length >= 1 && v.length <= 80;
+const isoDate = (v) => {
+  const match = typeof v === "string" && v.match(/^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/);
+  return match && date(v) && Number(match[3]) <= new Date(Date.UTC(Number(match[1]) + 400, Number(match[2]), 0)).getUTCDate();
+};
 const alias = (v) => str(v).replace(/[^\p{L}\p{M}\p{N} .'&-]/gu, "").trim().slice(0, 40);
 const unique = (list, key) => list.filter((v, i) => list.findIndex((x) => x[key] === v[key]) === i);
 const cleanLocations = (list) => unique(array(list)
@@ -108,8 +112,8 @@ function voiceIds(c) {
 const descriptions = {
   bool: "true or false",
   time: "Time in HH:MM (24 hour)",
-  date: "Date and time or null",
-  voice: "Built-in or saved voice ID",
+  date: "ISO 8601 date and time with a zone (YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS±HH:MM), or null",
+
   locations: "JSON list of locations with name and mac",
   voices: "JSON list of up to 30 voices with provider and provider_id",
   aliases: "JSON object of project names and spoken names (up to 40 characters)",
@@ -121,12 +125,12 @@ const alertRows = TEMPLATES.flatMap(({ id, text }) => [
 ]);
 const volumeRows = Object.entries({ speakers: [50, 65, 80], headphones: [15, 25, 35] }).flatMap(([device, values]) =>
   ["floor", "target", "cap"].map((key, i) =>
-    [`volume.${device}.${key}`, values[i], [0, HARD_CAP[device]], `Alert volume ${key} for ${device}, in percent.`]));
+    [`volume.${device}.${key}`, values[i], [0, HARD_CAP[device]], `Alert volume ${key} for ${device}, in percent. Applies to every alert and project.`]));
 const rows = [
-  ["enabled", true, "bool", "Play voice alerts."],
+  ["enabled", true, "bool", "Play voice alerts. Use headsup on or headsup off."],
   ["theme", "auto", ["auto", "light", "dark"], "Settings page appearance."],
   ["voice", FALLBACK_VOICE, "voice", "Voice for alerts."],
-  ["muted_until", null, "date", "Pause alerts until this time."],
+  ["muted_until", null, "date", "Pause alerts until this time. For a duration, use headsup mute."],
   ["location_lock", false, "bool", "Speak only on saved networks."],
   ["locations", [], "locations", "Networks where alerts may play."],
   ...alertRows,
@@ -181,7 +185,7 @@ const memoryRows = rows.filter(([name]) => name !== modelName).concat(legacyProj
 const setting = new Map([...rows, ...legacyProjects].flatMap((row) => [[row[0], row], ...(row[4] ? [[row[4], row]] : [])]));
 const numeric = (allowed) => Array.isArray(allowed) && typeof allowed[0] === "number";
 const limits = ([lo, hi, step = 1]) => `Number from ${lo} to ${hi} (${step === 1 ? "whole numbers" : `steps of ${step}`})`;
-const allowedText = (a) => numeric(a) ? limits(a) : Array.isArray(a) ? a.join(", ")
+const allowedText = (a, voices = []) => a === "voice" ? voices.join(", ") : numeric(a) ? limits(a) : Array.isArray(a) ? a.join(", ")
   : typeof a === "number" ? `Text up to ${a} characters` : descriptions[a];
 
 export const DEFAULTS = {};
@@ -195,7 +199,6 @@ function adjust(row, value, voices) {
   if (allowed === "date") return value && date(value) ? new Date(Date.parse(str(value))).toISOString() : null;
   if (allowed === "voice") return voices.includes(value) ? value : voices.includes(fallback) ? fallback : voices[0];
   if (allowed === "locations") return cleanLocations(value);
-  if (allowed === "voices") return cleanCustomVoices(value);
   if (allowed === "aliases") return Object.fromEntries(entries(value).map(([k, v]) => [k.slice(0, 80), alias(v)]).filter(([, v]) => v));
   if (allowed === "muted") return [...new Set(array(value).map((v) => str(v).slice(0, 80)))];
   if (name === "agent_instructions") return cleanInstructions(value);
@@ -239,8 +242,9 @@ function fromFile(raw) {
   }
   if (Object.hasOwn(raw, "say_project_names")) c.project_names.enabled = raw.say_project_names;
   const muted = new Set(array(get(raw, ["project_names", "muted"])).map(str));
-  const aliases = { ...own(own(raw, "project_names"), "aliases") };
+  const aliases = Object.fromEntries(entries(raw.project_names?.aliases));
   for (const [name, project] of entries(raw.projects)) {
+    if (!projectName(name)) continue;
     const say = own(project, "say_name");
     if (say !== undefined) say === false ? muted.add(name) : muted.delete(name);
     if (own(project, "spoken_name") !== undefined) put(aliases, [name], project.spoken_name);
@@ -284,24 +288,30 @@ let problem = null;
 export const configProblem = () => problem;
 
 function read(path) {
+  let text;
   try {
-    const text = readFileSync(path, "utf8");
-    const raw = JSON.parse(text);
-    if (!isObject(raw)) return { error: "Config must contain a JSON object." };
-    return { text, raw };
+    text = readFileSync(path, "utf8");
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ""));
+    return isObject(raw) ? { text, raw } : { text, error: "Config must contain a JSON object." };
   } catch (e) {
-    if (e.code === "ENOENT") return {};
-    return { error: e instanceof SyntaxError ? "Config contains invalid JSON." : `Config could not be read (${e.code}).`, unreadable: !(e instanceof SyntaxError) };
+    if (e instanceof SyntaxError) return { text, error: "Config contains invalid JSON." };
+    if (e.code === "ENOENT") {
+      try { if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return {}; } catch {}
+    }
+    return { error: `Config could not be read (${e.code}).`, unreadable: true };
   }
 }
-const archives = () => readdirSync(DATA).filter((name) => /^config\.broken-\d{13}-[\w-]+\.json$/.test(name)).sort().reverse();
+function archives() {
+  try { return readdirSync(DATA).filter((name) => /^config\.broken-\d{13}-[\w-]+\.json$/.test(name)).sort().reverse(); }
+  catch { return []; }
+}
 function current() {
   const file = read(CONFIG_PATH);
   if (file.raw) {
     problem = null;
     return file;
   }
-  const good = read(GOOD);
+  const good = file.unreadable ? {} : read(GOOD);
   if (!file.error && !good.raw) {
     problem = null;
     return { raw: {}, missing: true };
@@ -320,7 +330,7 @@ function remember(text) {
 
 export function loadConfig() {
   let file = current();
-  if (file.missing || (file.text !== undefined && file.text !== backupText())) {
+  if (file.missing || (!file.error && file.text !== undefined && file.text !== backupText())) {
     try {
       withFileLock(LOCK, () => {
         file = current();
@@ -328,7 +338,7 @@ export function loadConfig() {
           file.text = jsonText(toFile({}, normalize()));
           atomicWrite(CONFIG_PATH, file.text);
         }
-        if (file.text !== undefined && file.text !== backupText()) remember(file.text);
+        if (!file.error && file.text !== undefined && file.text !== backupText()) remember(file.text);
       });
     } catch { /* a read-only folder or a writer holding the lock must not stop alerts */ }
   }
@@ -345,18 +355,11 @@ export function updateConfig(fn) {
     if (!isObject(edited) || typeof edited.then === "function") throw new Error("Settings changes must return an object or edit the existing settings synchronously.");
     const after = normalize(edited);
     const text = jsonText(toFile(file.raw, after));
-    let broken;
-    if (file.error) {
-      broken = join(DATA, `config.broken-${Date.now()}-${randomUUID()}.json`);
-      renameSync(CONFIG_PATH, broken);
-    }
-    try { atomicWrite(CONFIG_PATH, text); }
-    catch (e) {
-      if (broken) renameSync(broken, CONFIG_PATH);
-      throw e;
-    }
+    const target = file.text === undefined ? CONFIG_PATH : realpathSync(CONFIG_PATH);
+    if (file.error && file.text !== undefined) atomicWrite(join(DATA, `config.broken-${Date.now()}-${randomUUID()}.json`), file.text);
+    atomicWrite(target, text);
     remember(text);
-    if (broken) for (const name of archives().slice(3)) rmSync(join(DATA, name), { force: true });
+    if (file.error) for (const name of archives().slice(3)) rmSync(join(DATA, name), { force: true });
     problem = null;
     return after;
   });
@@ -399,17 +402,19 @@ function valid(row, value, voices) {
   const [, , allowed] = row;
   if (allowed === "bool") return typeof value === "boolean";
   if (allowed === "time") return time(value);
-  if (allowed === "date") return value === null || (typeof value === "string" && date(value));
+  if (allowed === "date") return value === null || isoDate(value);
   if (allowed === "voice") return voices.includes(value);
-  if (allowed === "aliases") return isObject(value) && entries(value).every(([k, v]) => projectName(k) && typeof v === "string" && v.length <= 40);
-  if (allowed === "muted") return Array.isArray(value) && value.every(projectName);
+  if (allowed === "aliases") return isObject(value) && entries(value).every(([k, v]) => projectName(k) && typeof v === "string" && v.length <= 40 && Boolean(alias(v)));
+  if (allowed === "muted") return Array.isArray(value) && new Set(value).size === value.length && value.every(projectName);
   if (allowed === "locations") return Array.isArray(value) && value.every((v) =>
     typeof v?.mac === "string" && MAC.test(v.mac) && (v.name === undefined || (typeof v.name === "string" && v.name.length <= 40)))
     && cleanLocations(value).length === value.length;
-  if (allowed === "voices") return Array.isArray(value) && value.every((v) =>
-    (v?.name === undefined || typeof v.name === "string") && (v?.accent === undefined || typeof v.accent === "string")
-    && (v?.gender === undefined || typeof v.gender === "string")) && cleanCustomVoices(value).length === value.length;
-  if (typeof allowed === "number") return typeof value === "string" && value.length <= allowed;
+  if (allowed === "voices") return Array.isArray(value) && cleanCustomVoices(value).length === value.length && value.every((v) =>
+    [["name", 40], ["accent", 30], ["gender", 20]].every(([k, limit]) => v[k] === undefined || (typeof v[k] === "string" && v[k].length <= limit))
+    && (v.fallback === undefined || builtinVoices().includes(v.fallback)));
+  if (typeof allowed === "number") return typeof value === "string" && value.length <= allowed &&
+    (value === "" || (row[0].endsWith(".spoken_name") ? Boolean(alias(value))
+      : !row[4]?.startsWith("wording.") || (Boolean(cleanMessage(value, allowed)) && (value.length < allowed || /[.!?]$/.test(value)))));
   if (!numeric(allowed)) return allowed.includes(value);
   const [lo, hi, step] = allowed;
   return Number.isFinite(value) && value >= lo && value <= hi &&
@@ -437,29 +442,31 @@ function checkFile(file) {
       const name = path.join(".");
       const key = JSON.stringify(path);
       const row = paths.get(key);
-      const error = reserved(name) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
-        : row ? (!valid(row, v, voices) && `Use ${allowedText(row[2])}.`)
+      const error = path[0] === "projects" && path.length === 2 && !projectName(k) ? "Project names must have 1 to 80 characters."
+        : reserved(name) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
+        : row ? (!valid(row, v, voices) && `Use ${allowedText(row[2], voices)}.`)
         : parents.has(key) ? (!isObject(v) && "Use a JSON object.") : "Unknown setting.";
       if (error) issues.push({ name, message: error });
       if (!error && !row) visit(v, path);
     }
   }
   visit(file, []);
-  function compare(path, legacy, present, old, fallback) {
+  function compare(path, legacy, present, old, fallback, wording = false) {
     const value = get(file, path);
-    if (present && value !== undefined && !equal(value ?? fallback, old ?? fallback)) {
-      issues.push({ name: path.join("."), message: `Disagrees with ${legacy}. Edit ${path.join(".")} or use headsup config set.` });
+    const effective = (v) => (wording ? cleanMessage(str(v), 120) || fallback : v ?? fallback);
+    if (present && (wording || value !== undefined || path[0] === "projects") && !equal(effective(value), effective(old))) {
+      issues.push({ name: path.join("."), message: `Disagrees with ${legacy}. Sync both names or use headsup config set.` });
     }
   }
   for (const row of memoryRows.filter((r) => r[4])) {
     const legacy = memoryPath(row);
-    compare(pathOf(row), row[4], isObject(own(file, legacy[0])), get(file, legacy), legacy[0] === "wording" ? "" : row[1]);
+    compare(pathOf(row), row[4], isObject(own(file, legacy[0])) && get(file, pathOf(row)) !== undefined, get(file, legacy), row[1], legacy[0] === "wording");
   }
   const oldProjects = file.project_names;
-  for (const [name] of entries(file.projects)) {
+  for (const name of new Set([...Object.keys(file.projects ?? {}), ...Object.keys(oldProjects?.aliases ?? {}), ...array(oldProjects?.muted)])) {
     const prefix = ["projects", name];
-    compare([...prefix, "say_name"], "project_names.muted", isObject(oldProjects), !array(oldProjects?.muted).includes(name), true);
-    compare([...prefix, "spoken_name"], "project_names.aliases", isObject(oldProjects), own(oldProjects?.aliases, name), "");
+    compare([...prefix, "say_name"], "project_names.muted", isObject(file.projects) && isObject(oldProjects), !array(oldProjects?.muted).includes(name), true);
+    compare([...prefix, "spoken_name"], "project_names.aliases", isObject(file.projects) && isObject(oldProjects), own(oldProjects?.aliases, name), "");
   }
 
   for (const device of Object.keys(HARD_CAP)) {
@@ -509,8 +516,13 @@ function parseValue(text, allowed) {
 }
 
 export function configCommand(args) {
-  const json = args.includes("--json");
-  const [cmd, name, ...parts] = args.filter((arg) => arg !== "--json");
+  const prefixJson = args[0] === "--json";
+  const values = prefixJson ? args.slice(1) : [...args];
+  const suffixJson = !values.includes("--") && values.at(-1) === "--json";
+  if (suffixJson) values.pop();
+  const json = prefixJson || suffixJson;
+  const [cmd, name, ...parts] = values;
+  if (parts[0] === "--") parts.shift();
   const print = (value, lines, error = false) => {
     if (json) console.log(JSON.stringify(value, null, 2));
     else (error ? console.error : console.log)(lines.join("\n"));
@@ -523,13 +535,14 @@ export function configCommand(args) {
       const problems = problem ? [{ name: "config.json", message: problem.message }] : checkFile(file.raw);
       return print({ path: CONFIG_PATH, problems }, problems.length ? problems.map((p) => `${p.name}: ${p.message}`) : ["Config is valid."], problems.length > 0);
     }
-    const match = name?.match(/^projects\.(.+)\.(say_name|spoken_name)$/);
+    const match = name?.match(/^projects\.(.*)\.(say_name|spoken_name)$/);
     const row = setting.get(name) ?? (match && projectName(match[1]) ? projectRows(match[1]).find((r) => r[0] === name) : null);
     if (["get", "set", "reset"].includes(cmd)) {
       if (reserved(name ?? "")) throw new Error(ANSWER_HELP);
+      if (match && !projectName(match[1])) throw new Error("Project names must have 1 to 80 characters.");
       if (!row) {
         const suggestion = closest(name ?? "");
-        throw new Error(`Unknown setting "${name ?? ""}". Did you mean ${suggestion}? Allowed: ${allowedText(setting.get(suggestion)[2])}.`);
+        throw new Error(`Unknown setting "${name ?? ""}". Did you mean ${suggestion}? Allowed: ${allowedText(setting.get(suggestion)[2], builtinVoices())}.`);
       }
     }
     if (cmd === "set" || cmd === "reset") {
@@ -538,8 +551,18 @@ export function configCommand(args) {
       let old, warning;
       const after = updateConfig((c) => {
         warning = configProblem()?.message;
-        if (!valid(row, value, row[2] === "voice" ? voiceIds(c) : []))
-          throw new Error(`${row[0]}: Use ${allowedText(row[2])}.`);
+        const voices = row[2] === "voice" || row[2] === "voices" ? voiceIds(c) : [];
+        if (!valid(row, value, voices))
+          throw new Error(`${row[0]}: ${row[0].endsWith(".words") || row[0].endsWith(".spoken_name") ? "Use speakable text that fits the limit, or empty text to reset" : `Use ${allowedText(row[2], voices)}`}.`);
+        if (row[0] === "muted_until" && value !== null && Date.parse(value) <= Date.now()) throw new Error("Muted until must be in the future.");
+        if (value === true && ["live.enabled", "say_project_names"].includes(row[0]) && !installedModel() && !PROVIDERS.some((p) => keySource(p)))
+          throw new Error("Install a local voice or add a provider key on the settings page first.");
+        const fields = row[0] === "custom_voices" ? ["id", "provider", "provider_id", "name", "accent", "gender", "fallback"]
+          : row[0] === "locations" ? ["mac", "name"] : null;
+        if (fields && value.some((v) => Object.keys(v).some((key) => !fields.includes(key))))
+          throw new Error(`${row[0]}: Use only these fields: ${fields.join(", ")}.`);
+        if (row[0] === "custom_voices" && !builtinVoices().includes(c.voice) && !cleanCustomVoices(value).some((v) => v.id === c.voice))
+          throw new Error("Select another voice before removing the active voice.");
         old = readValue(c, row);
         change(c, row, value);
         if (row[0].startsWith("volume.") && Object.values(c.volume).filter(isObject).some((v) => !volumeOrder(v)))
@@ -559,9 +582,9 @@ export function configCommand(args) {
       const value = readValue(c, row);
       return print({ name: row[0], value }, [JSON.stringify(value)]);
     }
-    const projects = [...projectKeys(c)];
-    const all = [...rows, ...(projects.length ? projects : ["<name>"]).flatMap(projectRows)].map((r) => ({
-      name: r[0], value: readValue(c, r), default: r[1], allowed: allowedText(r[2]), description: r[3],
+    const projects = ["<name>", ...projectKeys(c)];
+    const all = [...rows, ...projects.flatMap(projectRows)].map((r) => ({
+      name: r[0], value: readValue(c, r), default: r[1], allowed: allowedText(r[2], r[2] === "voice" ? voiceIds(c) : []), description: r[3],
     }));
     const settings = cmd === "list" ? all : all.filter((r) => !equal(r.value, r.default));
     return print({ path: CONFIG_PATH, settings }, [CONFIG_PATH, ...settings.map((r) => cmd === "list"
