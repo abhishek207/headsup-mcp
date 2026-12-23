@@ -546,7 +546,7 @@ final class EndScrollView: NSScrollView {
     // Every way of scrolling moves the clip view's bounds.
     @objc func moved() {
         // Only the box at its real size says anything about what has been on screen.
-        guard window != nil, abs(contentView.bounds.height - box) <= 1, contentView.bounds.width > kCardW - 80,
+        guard window != nil, abs(contentView.bounds.height - box) <= 1, contentView.bounds.width > kCardW / 2,
               let tv = documentView as? NSTextView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         lm.ensureLayout(for: tc)
         let below = linesBelow(lm, tc, contentView.bounds.maxY)
@@ -709,7 +709,9 @@ class CardController: NSObject, ObservableObject {
         self.replyOpen = payload.kind == "text" || (!payload.isConfirm && openChange)
         self.duration = min(kMaxLife, max(0.05, payload.seconds ?? 60))
         if let raw = payload.detail, !trim(raw).isEmpty {
-            let textW = kCardW - 75, clipped = raw.count > kMaxDetailChars
+            // Scroll bars that are always on (usual with a mouse) narrow the text.
+            let bar = NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+            let textW = kCardW - 75 - bar, clipped = raw.count > kMaxDetailChars
             let prose = payload.isConfirm || payload.kind == "text" || payload.kind == "plan"
             let shown = clipped ? String(raw.prefix(kMaxDetailChars)) + "\n… [too long to show in full]" : raw
             let nsAttr = NSMutableAttributedString(attributedString: safeAttributed(shown, pal: pal, font: prose ? pal.nsFont(13) : pal.nsMono(12), ink: payload.isConfirm ? pal.ink2 : pal.ink))
@@ -804,8 +806,8 @@ class CardController: NSObject, ObservableObject {
                 func find(_ v: NSView) -> EndScrollView? { (v as? EndScrollView) ?? v.subviews.lazy.compactMap(find).first }
                 let window = NSWindow(contentRect: hv.frame, styleMask: .borderless, backing: .buffered, defer: false)
                 window.contentView = hv; hv.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-                if let sv = find(hv), let text = sv.documentView {
-                    text.scroll(NSPoint(x: 0, y: text.frame.height))
+                if let sv = find(hv), let text = sv.documentView as? NSTextView {
+                    text.sizeToFit(); text.scroll(NSPoint(x: 0, y: text.frame.height))
                     meta["end"] = [sv.box, sv.contentView.bounds.minY, sv.contentView.bounds.height, sv.contentView.bounds.width, text.frame.height]
                 }
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
