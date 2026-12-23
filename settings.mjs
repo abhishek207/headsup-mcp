@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigValueError, inspectConfig, patchConfig } from "./config.mjs";
-import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isPlaying, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, probeDetectors, recordAlerts, recordingCost, configProblem, updateConfig, spokenName, stopPlaying, textFor } from "./core.mjs";
+import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, playbackState, probeDetectors, recordAlerts, recordingCost, configProblem, updateConfig, resumePlayback, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
 import { MAC } from "./platform/common.mjs";
 import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
@@ -47,7 +47,10 @@ function bannerFor({ recovery, problems }) {
 
 async function state() {
   const checked = inspectConfig();
-  const { config } = checked, config_problem = bannerFor(checked), approval = popupApproved(config);
+  const { config } = checked, config_problem = bannerFor(checked);
+  const playback = playbackState();
+  if (playback.quietUntil && !(Date.parse(config.muted_until) > Date.parse(playback.quietUntil))) config.muted_until = playback.quietUntil;
+  const approval = popupApproved(config);
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, keySource(p)]));
   const [volume, device] = await Promise.all([getVolume().catch(() => null), outputDevice()]);
   const probe = probeDetectors();
@@ -69,7 +72,7 @@ async function state() {
     // Cooldown is pacing between alerts, not a reason the page should look "silent".
     blocked: reason && !reason.startsWith("cooldown") ? reason : null,
     history: loadHistory().slice(0, 25),
-    playing: isPlaying(),
+    ...playback,
     volume,
     device,
     idle: idleSeconds(),
@@ -139,6 +142,7 @@ export function parseTestBody(body) {
   if (!status) throw httpError(400, "unknown status");
   const opts = {
     force: true,
+    preview: true,
     source: "settings test",
     voice: typeof body.voice === "string" ? body.voice.slice(0, 80) : undefined,
     project: capText(body.project, 80),
@@ -261,6 +265,7 @@ const server = createServer(async (req, res) => {
         }
         return patchConfig(c, patch);
       });
+      if (patch.muted_until === null) resumePlayback();
       return json(200, await state());
     }
     if (req.method === "POST" && url.pathname === "/api/tray") {
@@ -285,14 +290,15 @@ const server = createServer(async (req, res) => {
       } finally { if (approvalPrompt === ctrl) approvalPrompt = null; }
       return json(200, await state());
     }
-    if (req.method === "GET" && url.pathname === "/api/playing") return json(200, { playing: isPlaying() });
-    if (req.method === "POST" && url.pathname === "/api/stop") return json(200, stopPlaying());
+    if (req.method === "GET" && url.pathname === "/api/playing") return json(200, playbackState());
+    if (req.method === "POST" && url.pathname === "/api/stop") return json(200, stopPlaying(await readBody(req)));
     if (req.method === "POST" && url.pathname === "/api/test") {
       const { status, opts } = parseTestBody(await readBody(req));
       const r = alert(status, opts);
       if (!r.ok) return json(400, { error: r.error });
       // Wait for any recording, so the page can say what played and what it cost.
       const p = await r.prepared;
+      if (p.stopped) return json(200, { played: false, note: p.stopped });
       return json(200, { played: true, line: p.line, live: p.live, note: p.note });
     }
     // Voices in the user's provider account (ElevenLabs) or Sarvam's speaker list. Free.
@@ -358,8 +364,9 @@ const server = createServer(async (req, res) => {
       const voice = voiceInfo(c.voice, c)?.provider === provider ? c.voice : provider === "sarvam" ? "indian-male" : "american-male";
       const r = alert("completed", { force: true, source: "settings test", voice, message: "Your key works." });
       if (!r.ok) return json(400, { error: r.error });
+      if (!r.played) return json(400, { error: r.reason });
       const p = await r.prepared;
-      return p.live ? json(200, { line: p.line, state: await state() }) : json(400, { error: p.note ?? "That key didn't work" });
+      return p.live ? json(200, { line: p.line, state: await state() }) : json(400, { error: p.stopped ?? p.note ?? "That key didn't work" });
     }
     // The local voice: download a model in the background (the page polls /api/local), switch
     // to the other one the same way, or delete it.

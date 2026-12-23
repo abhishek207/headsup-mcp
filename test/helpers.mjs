@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 process.env.HEADS_UP_HOME = mkdtempSync(join(tmpdir(), "heads-up-test-"));
 export const DATA = process.env.HEADS_UP_HOME;
+export const RUNTIME = process.env.HEADS_UP_RUNTIME = join(DATA, "playback");
 process.on("exit", () => rmSync(DATA, { recursive: true, force: true }));
 // Never read the real Keychain or environment keys: no test may spend the user's credits.
 process.env.HEADS_UP_NO_KEYCHAIN = "1";

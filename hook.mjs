@@ -169,6 +169,7 @@ function play(id, parts, pending, requestId) {
     sessionId,
     cwd,
     options: {
+      since: performance.timeOrigin,
       need: parts?.need,
       why: parts?.why,
       more: parts?.more,
