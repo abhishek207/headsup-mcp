@@ -175,13 +175,14 @@ test("settings API: Stop answers whether anything was playing, and cross-site St
   assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, null);
 });
 
-test("the page keeps Stop available for a second press after the queue is empty", async () => {
+test("the page keeps Stop available for a second press and ignores rapid double-clicks", async () => {
   const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
   const elements = new Map(), future = new Date(Date.now() + 600_000).toISOString();
   const state = { waiting: 0, config: { stop: { quiet_minutes: 10 } } };
-  let calls = 0;
+  let calls = 0, now = 1_000_000;
+  const FakeDate = Object.assign(function (...a) { return new Date(...a); }, { now: () => now, parse: Date.parse });
   const ctx = {
-    S: state, document: {}, clock: () => "later", toast() {}, refresh() {}, setTimeout() {},
+    S: state, Date: FakeDate, document: {}, clock: () => "later", toast() {}, refresh() {}, setTimeout() {},
     $(key) {
       if (!elements.has(key)) elements.set(key, { dataset: {}, contains: () => false, setAttribute() {} });
       return elements.get(key);
@@ -191,8 +192,13 @@ test("the page keeps Stop available for a second press after the queue is empty"
   runInNewContext(html.slice(html.indexOf("const PLAY_ICON"), html.indexOf("function stateView")), ctx);
   ctx.showPlaying(true);
   await ctx.stopNow();
-  assert.equal(elements.get("#stopBtn").hidden, false);
+  now += 200;
   await ctx.stopNow();
+  assert.equal(calls, 1, "nervous double-click within 1/3s counts once");
+  assert.equal(elements.get("#stopBtn").hidden, false);
+  now += 200;
+  await ctx.stopNow();
+  assert.equal(calls, 2);
   assert.equal(elements.get("#stopBtn").hidden, true);
   assert.equal(elements.get("#resumeBtn").hidden, false);
 });
@@ -452,6 +458,9 @@ test("settings page: report link starts disabled, banner stays mounted, and them
   assert.match(html, /id="configBanner"[\s\S]*id="configBannerList"[\s\S]*id="checkConfigBtn"/);
   assert.match(html, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
   assert.match(html, /id="stopBar"[^>]*role="region"[\s\S]*aria-live="polite"[\s\S]*id="stopBtn"[\s\S]*id="stopQuietBtn"[\s\S]*id="resumeBtn"/);
+  assert.match(html, /\.stop-bar\[data-mode="speaking"\][^}]*position:\s*sticky/);
+  assert.match(html, /e\.key === "Escape" && !e\.repeat/);
+  assert.doesNotMatch(html, /id="unmuteBtn"/);
   assert.match(html, /Quiet time after a second Stop[\s\S]*min="0"[^>]*max="240"[^>]*data-k="stop\.quiet_minutes"/);
   assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
   assert.match(html, /addEventListener\("storage"/);
