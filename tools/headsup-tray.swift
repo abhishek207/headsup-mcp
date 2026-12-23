@@ -597,13 +597,15 @@ struct ActionPill: View {
                     Capsule().fill(pal.accentGrad)
                         .overlay { if !pal.dark { Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom), lineWidth: 1) } }
                         .overlay(Capsule().fill(Color.white.opacity(hovered ? 0.08 : 0)))
+                } else if pal.dark {
+                    Capsule().fill((hovered ? pal.btnHover : pal.btnQuiet).su)
                 } else {
-                    Capsule().fill((hovered ? pal.btnHover : pal.btnQuiet).su).overlay { if !pal.dark { Capsule().strokeBorder(pal.edge.su, lineWidth: 1) } }
+                    ZStack { Capsule().fill(pal.edge.su); Capsule().fill((hovered ? pal.btnHover : pal.btnQuiet).su).padding(1) }
                 }
             }
         }
         .buttonStyle(.plain)
-        .shadow(color: pal.dark ? Color.black.opacity(kind == .primary ? 0.40 : 0.28) : (kind == .primary ? pal.accA.withAlphaComponent(0.28) : rgb(0x0F173C, 0.07)).su,
+        .shadow(color: pal.dark ? Color.black.opacity(kind == .primary ? 0.40 : 0.28) : (kind == .primary ? pal.accA.withAlphaComponent(0.28).su : .clear),
                 radius: kind == .primary ? (pal.dark ? 6 : 8) : 3, x: 0, y: kind == .primary ? (pal.dark ? 2.5 : 4) : 1.5)
         .onHover { hovered = $0 }
     }
@@ -651,26 +653,20 @@ class CardController: NSObject, ObservableObject {
 
     func guardReady() -> Bool { shownAt == 0 || ProcessInfo.processInfo.systemUptime - shownAt >= kGuardSec }
     func guardedDecision(_ d: String, text: String? = nil, choices: [String]? = nil) { if guardReady() { finishDecision(d, text: text, choices: choices) } }
-    func setEditing(_ active: Bool) { editing = active; syncTimer() }
-    func setHovered(_ inside: Bool) { hovered = inside; syncTimer() }
-
+    func setEditing(_ active: Bool) { editing = active; syncTimer() }; func setHovered(_ inside: Bool) { hovered = inside; syncTimer() }
     func stopVoice() {
         guard guardReady() else { return }
         cli.run(["stop"]); voiceStopped = true; stopBadgeTimer?.cancel()
         stopBadgeTimer = scheduleTimer(after: 1.6) { [weak self] in self?.voiceStopped = false }
     }
-
     private func teardown() {
         cdTimer?.cancel(); hardTimer?.cancel(); stopBadgeTimer?.cancel(); sigSrc?.cancel()
         if let m = guardMonitor { NSEvent.removeMonitor(m); guardMonitor = nil }
-        if lockFd >= 0 { close(lockFd); lockFd = -1 }
-        panel?.orderOut(nil)
+        if lockFd >= 0 { close(lockFd); lockFd = -1 }; panel?.orderOut(nil)
     }
-
     func finishQuietly() { guard !answered else { return }; answered = true; teardown(); exit(0) }
     func finishDecision(_ d: String, text: String? = nil, choices: [String]? = nil) {
-        guard !answered else { return }; answered = true; teardown()
-        emitResponse(id: payload.cleanId, decision: d, text: text, choices: choices); exit(0)
+        guard !answered else { return }; answered = true; teardown(); emitResponse(id: payload.cleanId, decision: d, text: text, choices: choices); exit(0)
     }
 
     func openReply() { guard !payload.isConfirm, guardReady() else { return }; replyOpen = true; resizePanel(); DispatchQueue.main.async { self.focusReply() } }
@@ -1102,11 +1098,10 @@ class TrayController: NSObject {
     }
 
     func makeHostView(_ snap: TraySnap, _ pal: Palette, offscreen: Bool) -> NSHostingView<TrayContentView> {
-        let view = TrayContentView(snap: snap, pal: pal, offscreen: offscreen) { [weak self] args, close in
-            self?.cli.run(args)
-            if close { self?.closePanel() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self?.reload() } }
-        }
-        let hv = NSHostingView(rootView: view); hv.appearance = NSAppearance(named: pal.dark ? .darkAqua : .aqua)
+        let hv = NSHostingView(rootView: TrayContentView(snap: snap, pal: pal, offscreen: offscreen) { [weak self] args, close in
+            self?.cli.run(args); if close { self?.closePanel() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self?.reload() } }
+        })
+        hv.appearance = NSAppearance(named: pal.dark ? .darkAqua : .aqua)
         hv.frame = NSRect(origin: .zero, size: NSSize(width: kTrayW, height: ceil(hv.fittingSize.height))); return hv
     }
 
