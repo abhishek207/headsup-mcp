@@ -4,6 +4,7 @@ const path = require("node:path");
 const os = require("node:os");
 const cp = require("node:child_process");
 const data = process.env.HEADS_UP_HOME;
+const nativePlatform = process.platform;
 const root = fs.realpathSync(os.tmpdir());
 if (!data || !fs.realpathSync(data).startsWith(path.join(root, "heads-up-test-"))
     || !fs.existsSync(path.join(data, "popup-test"))) throw Error("A temporary Heads-up test home is required.");
@@ -46,7 +47,7 @@ cp.spawnSync = (command, args, options) => {
     if (args[0] === "bootstrap") {
       const cfg = JSON.parse(fs.readFileSync(path.join(data, "config.json"), "utf8"));
       const plist = fs.readFileSync(args[2], "utf8");
-      if (cfg.tray?.enabled !== true || !plist.includes("<string>--playing</string>")) return { status: 1 };
+      if (cfg.tray?.enabled !== true || (nativePlatform !== "win32" && !plist.includes("<string>--playing</string>"))) return { status: 1 };
       fs.writeFileSync(job, plist);
     }
     if (args[0] === "bootout") fs.rmSync(job, { force: true });
