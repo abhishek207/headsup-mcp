@@ -155,9 +155,20 @@ test("settings API: the local voice unlocks project names and Claude's lines, an
 });
 
 test("settings API: Stop answers whether anything was playing, and cross-site Stop is refused", async () => {
-  assert.deepEqual(JSON.parse((await http("GET", "/api/playing")).body), { playing: false });
-  assert.deepEqual(JSON.parse((await post("/api/stop", {})).body), { stopped: false });
+  assert.deepEqual(JSON.parse((await http("GET", "/api/playing")).body), { playing: false, waiting: 0, quietUntil: null });
+  const first = JSON.parse((await post("/api/stop", {})).body);
+  assert.equal(first.stopped, false);
+  assert.equal(first.quietUntil, null);
+  assert.match(first.message, /Press Stop again/);
   assert.equal((await post("/api/stop", {}, { origin: "https://evil.example" })).status, 403);
+  assert.equal((await post("/api/stop", { quiet: true, minutes: 241 })).status, 400);
+  const second = JSON.parse((await post("/api/stop", { quiet: true, minutes: 1 })).body);
+  assert.match(second.message, /Quiet until/);
+  assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, second.quietUntil);
+  const preview = await post("/api/test", { status: "completed" });
+  assert.equal(JSON.parse(preview.body).played, true, "the page's Play button still works");
+  await post("/api/config", { muted_until: null });
+  assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, null);
 });
 
 test("config contract: say and sound defaults, exports, validation and persistence", async () => {

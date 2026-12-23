@@ -131,6 +131,7 @@ const rows = [
   ["theme", "auto", ["auto", "light", "dark"], "Settings page appearance."],
   ["voice", FALLBACK_VOICE, "voice", "Voice for alerts."],
   ["muted_until", null, "date", "Pause alerts until this time. For a duration, use headsup mute."],
+  ["stop.quiet_minutes", 10, [0, 240], "Minutes of quiet after a second Stop. Set to 0 to turn this off."],
   ["location_lock", false, "bool", "Speak only on saved networks."],
   ["locations", [], "locations", "Networks where alerts may play."],
   ...alertRows,

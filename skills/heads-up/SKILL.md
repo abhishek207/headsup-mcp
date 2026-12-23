@@ -26,4 +26,4 @@ Keep code, paths, links, IDs, personal names and secrets out of the spoken field
 
 If the tool says the alert was skipped or used its built-in line, carry on without retrying.
 
-For settings requests, follow [SETTINGS.md](SETTINGS.md).
+If the user asks to stop the alerts, run `headsup stop`. To stop and stay quiet for an hour, run `headsup stop --quiet 60`. For settings and more Stop options, see [SETTINGS.md](SETTINGS.md).

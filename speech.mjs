@@ -122,7 +122,8 @@ export function composed(voice, o, c) {
   return existsSync(out) ? out : null;
 }
 
-async function segment(voice, info, { id, text, track, part, fast, speed }, kind) {
+async function segment(voice, info, { id, text, track, part, fast, speed }, kind, signal) {
+  signal?.throwIfAborted();
   const dir = join(SEGMENTS, voice);
   const key = keyOf(id, text, fast, speed);
   const hit = cachedSegment(dir, key);
@@ -133,7 +134,7 @@ async function segment(voice, info, { id, text, track, part, fast, speed }, kind
     (part === "greeting" ? extractGreeting : extractMessage)(track, out);
     return out;
   }
-  const { data, ext } = await synth(info, text, { fast, speed });
+  const { data, ext } = await synth(info, text, { fast, speed, signal });
   if (info.provider !== "local") spend(info.provider, text.length, kind); // the local voice is free
   const out = join(dir, `${key}.${ext}`);
   writeFileSync(out, data);
@@ -160,7 +161,7 @@ export async function compose(voice, c, o) {
     if (!hasKey(info.provider)) throw new Skip(info.provider === "local" ? "the local voice isn't downloaded" : `no ${name} key`);
     if (info.provider !== "local" && o.budget !== undefined && spentToday(info.provider) + cost > o.budget) throw new Skip(`it would go over today's ${name} budget of ${o.budget} characters`);
   }
-  const [g, m] = [await segment(voice, info, parts[0], o.kind), await segment(voice, info, parts[1], o.kind)];
+  const [g, m] = [await segment(voice, info, parts[0], o.kind, o.signal), await segment(voice, info, parts[1], o.kind, o.signal)];
   mkdirSync(dirname(out), { recursive: true });
   joinClips(g, m, out, { local: info.provider === "local" });
   if (o.msgId === "live") {
@@ -381,9 +382,10 @@ export async function composeStream(voice, c, o, push) {
           next = i + 1;
           sendHits();
         }
-      });
+      }, o.signal);
     }
     await chain;
+    o.signal?.throwIfAborted();
     const msg = join(tmp, "message.wav");
     await concatClips(raw.slice(1), msg);
     mkdirSync(dirname(out), { recursive: true });

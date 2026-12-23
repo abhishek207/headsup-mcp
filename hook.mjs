@@ -152,6 +152,7 @@ async function unstash(session, message) {
 }
 
 function play(id, parts, pending) {
+  const since = performance.timeOrigin + performance.now();
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--play"], {
     detached: true,
     stdio: ["pipe", "ignore", "ignore"],
@@ -167,6 +168,7 @@ function play(id, parts, pending) {
     sessionId,
     cwd,
     options: {
+      since,
       need: parts?.need,
       why: parts?.why,
       more: parts?.more,

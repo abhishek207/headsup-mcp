@@ -4,7 +4,7 @@
 //   headsup settings     open the settings page
 //   headsup on | off     master switch
 //   headsup mute [min]   mute for N minutes (default 60); unmute to undo
-//   headsup stop         stop the alert that's speaking (and any waiting behind it)
+//   headsup stop [--quiet [min]]   stop and clear alerts; optionally stay quiet
 //   headsup config       inspect and change settings
 //   headsup status       show what would happen right now
 //   headsup test [id]    play an alert now, ignoring guardrails
@@ -18,7 +18,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PLATFORM_WORDS, ROOT, STATUSES, activeFocus, alert, blockedReason, currentLocation, detectorProblems, loadConfig, probeDetectors, projectFor, sessionTitle, stopPlaying } from "./core.mjs";
+import { PLATFORM_WORDS, ROOT, STATUSES, activeFocus, alert, blockedReason, currentLocation, detectorProblems, loadConfig, probeDetectors, projectFor, resumePlayback, sessionTitle, stopPlaying } from "./core.mjs";
 import { configCommand, configProblem, updateConfig } from "./config.mjs";
 import { openUrl } from "./platform/index.mjs";
 import { usageSummary } from "./speech.mjs";
@@ -83,12 +83,22 @@ switch (cmd) {
     break;
   }
   case "unmute":
+    try { resumePlayback(); }
+    catch (e) { console.error(e.message); process.exitCode = 1; break; }
     if (!editConfig((c) => ({ ...c, muted_until: null }))) break;
     console.log("Unmuted.");
     break;
-  case "stop":
-    console.log(stopPlaying().stopped ? "Stopped." : "Nothing is playing.");
+  case "stop": {
+    const min = process.argv[4];
+    if ((arg !== undefined && arg !== "--quiet") || (min !== undefined && !/^\d+$/.test(min)) || process.argv.length > 5) {
+      console.error("Usage: headsup stop [--quiet [minutes]]");
+      process.exitCode = 1;
+      break;
+    }
+    try { console.log(stopPlaying({ quiet: arg === "--quiet", minutes: min === undefined ? undefined : Number(min) }).message); }
+    catch (e) { console.error(e.message); process.exitCode = 1; }
     break;
+  }
   case "status": {
     const c = loadConfig();
     const problem = configProblem();
@@ -126,6 +136,7 @@ switch (cmd) {
       console.error(r.error);
       process.exit(1);
     }
+    if (!r.played) { console.log(r.reason); break; }
     console.log(`Playing "${r.line}"`);
     await r.done;
     break;
@@ -137,8 +148,9 @@ switch (cmd) {
       process.exit(1);
     }
     const r = alert("completed", { force: true, source: "cli test", message: words, project: projectFor(process.cwd()), title: sessionTitle() });
+    if (!r.played) { console.log(r.reason ?? r.error); break; }
     const p = await r.prepared;
-    console.log(p.live ? `Playing "${p.line}"` : `Playing "${p.line}" (yours wasn't spoken: ${p.note})`);
+    console.log(p.stopped ? "Stopped before speaking." : p.live ? `Playing "${p.line}"` : `Playing "${p.line}" (yours wasn't spoken: ${p.note})`);
     await r.done;
     break;
   }
@@ -209,7 +221,7 @@ switch (cmd) {
     break;
   }
   default:
-    console.log("Usage: headsup [settings | on | off | mute [minutes] | unmute | status | config | test [alert] | say <words> | usage | local [install [full | small] | remove] | install | uninstall | version | serve]");
+    console.log("Usage: headsup [settings | on | off | mute [minutes] | unmute | stop [--quiet [minutes]] | status | config | test [alert] | say <words> | usage | local [install [full | small] | remove] | install | uninstall | version | serve]");
     console.log("With no command, opens settings if stdin or stdout is a terminal; otherwise runs the MCP server on stdio.");
     console.log(`Alerts: ${Object.keys(STATUSES).join(", ")}`);
 }

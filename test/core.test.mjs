@@ -1,4 +1,4 @@
-import { DATA, quiet } from "./helpers.mjs";
+import { DATA, RUNTIME, quiet } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -200,7 +200,7 @@ test("alert: unknown status is an error, a blocked one is recorded as skipped", 
 });
 
 test("play lock: one at a time, and a dead holder's lock is taken over", async () => {
-  const lock = join(DATA, "playing.lock");
+  const lock = join(RUNTIME, "playing.lock");
   const order = [];
   await Promise.all([
     withPlayLock(async () => (order.push("a+"), await new Promise((r) => setTimeout(r, 300)), order.push("a-"))),
@@ -231,7 +231,7 @@ test("play lock: a tampered lock file can't put anything but a volume into the v
   process.env.PATH = `${bin}:${path}`;
   try {
     const before = { vol: '50\ndo shell script "touch /tmp/x"', muted: 'true\ndo shell script "touch /tmp/x"' };
-    writeFileSync(join(DATA, "playing.lock"), JSON.stringify({ pid: 2 ** 22 + 1, before }));
+    writeFileSync(join(RUNTIME, "playing.lock"), JSON.stringify({ pid: 2 ** 22 + 1, before }));
     assert.equal(await withPlayLock(async () => "ran", { waitMs: 1000 }), "ran");
     const expected = mac ? "set volume output volume 0\nset volume output muted false" : "set-sink-volume @DEFAULT_SINK@ 0%\nset-sink-mute @DEFAULT_SINK@ 0\n";
     assert.equal(readFileSync(seen, "utf8"), expected);
