@@ -516,7 +516,7 @@ test("/api/resolve: the winning values, the words and why it would not play, wit
   assert.equal(typeof answer.line, "string");
   assert.equal(await history(), before);
   assert.equal(JSON.parse((await post("/api/resolve", { alert: "approval" })).body).fields.greeting.value, "Hi");
-  for (const body of [{}, { alert: "nope" }, { alert: "approval", project: "__proto__" }]) assert.equal((await post("/api/resolve", body)).status, 400, JSON.stringify(body));
+  for (const body of [{}, { alert: "nope" }, { alert: "approval", project: "__proto__" }, { alert: "approval", project: " constructor " }]) assert.equal((await post("/api/resolve", body)).status, 400, JSON.stringify(body));
   for (const headers of [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }, { host: "evil.example" }]) {
     assert.equal((await post("/api/resolve", { alert: "approval" }, headers)).status, 403, JSON.stringify(headers));
   }
@@ -549,4 +549,17 @@ test("/api/chime serves the four chimes, and /api/test takes an alert name", asy
   assert.equal(parseTestBody({ alert: "approval", project: "my.app", voice: "indian-male" }).status, "approval");
   const r = await post("/api/test", { alert: "approval", project: "my.app", voice: "indian-male", preview: false });
   assert.match(r.body, /HEADS_UP_DISABLED/);
+});
+
+test("/api/state: a project's recorded greeting is looked for in the project's own voice", { skip: spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg not installed" }, async () => {
+  const { loadConfig, prepare, updateConfig } = await import("../core.mjs");
+  updateConfig((c) => ({ ...c, project_names: { ...c.project_names, enabled: true }, projects: { Voiced: { voice: "british-female" } } }));
+  process.env.HEADS_UP_FAKE_TTS = "1";
+  try {
+    await prepare("british-female", "completed", { project: "Voiced", force: true }, loadConfig());
+  } finally {
+    delete process.env.HEADS_UP_FAKE_TTS;
+  }
+  const { projects } = JSON.parse((await http("GET", "/api/state")).body);
+  assert.equal(projects.find((p) => p.name === "Voiced").recorded, true);
 });

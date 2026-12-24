@@ -203,7 +203,8 @@ if (event === "Notification") {
   const words = permissionWords(tool, input.tool_input);
   const kind = /^(AskUserQuestion|request_user_input)([._].*)?$|[._]request_user_input([._].*)?$/i.test(tool) ? "question" : /^ExitPlanMode$/i.test(tool) ? "plan" : "permission";
   const row = request(kind, tool, words?.need ?? "I need your approval.");
-  const parts = id && liveLocal(id) ? words : null;
+  // A question can be announced as "approval" or "input", which may use different voices.
+  const parts = id && (liveLocal(id) || (kind === "question" && liveLocal("input"))) ? words : null;
   if (args.includes("--stash-permission")) {
     stash(sessionId, parts && { tool: input.tool_name, ...parts });
   } else {
