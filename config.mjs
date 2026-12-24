@@ -232,14 +232,8 @@ const pathOf = (row) => row[5] ?? row[6];
 const memoryPath = (row) => row[7] ?? pathOf(row);
 const memoryRows = rows.filter(([name]) => name !== modelName).concat(legacyProjects);
 // Rows for the fields above. Index 8 marks them: they have no default and no legacy name.
-// Kept once made: every read of the settings asks for them again.
-const madeRows = new Map();
-function overrideRows(level, path) {
-  const key = JSON.stringify([level, path]);
-  if (!madeRows.has(key)) madeRows.set(key, LEVELS[level].map((field) =>
-    [[...path, field].join("."), undefined, ...FIELDS[field], null, [...path, ...field.split(".")], undefined, undefined, true]));
-  return madeRows.get(key);
-}
+const overrideRows = (level, path) => LEVELS[level].map((field) =>
+  [[...path, field].join("."), undefined, ...FIELDS[field], null, [...path, ...field.split(".")], undefined, undefined, true]);
 // The override rows for every alert and project present in a config or file.
 function overrideRowsIn(c) {
   const ids = (o) => entries(o).map(([id]) => id).filter((id) => Object.hasOwn(STATUSES, id));

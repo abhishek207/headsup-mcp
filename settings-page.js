@@ -61,11 +61,10 @@ const SET = [
   { key: "volume.auto", area: "sound", sec: "Volume", title: "Adjust the volume for alerts", kind: "bool",
     help: "Your own volume comes back right after. Off plays at whatever your {machine} is set to." },
   ...["speakers", "headphones"].map((device) => ({
-    key: "volume." + device, area: "sound", sec: "Volume", title: device === "speakers" ? "{speakers}" : "{headphones}",
-      kind: "own",
+    key: "volume." + device, area: "sound", sec: "Volume", title: `{${device}}`, kind: "own",
     paths: ["floor", "target", "cap"].map((stop) => `volume.${device}.${stop}`),
     show: (c) => Object.values(pickStops(c.volume[device])).join(", ") + "%",
-      find: device + " floor target cap limit lowest highest",
+    find: device + " floor target cap limit lowest highest",
   })),
   { key: "chime", area: "sound", sec: "Chime and repeat", title: "Chime", kind: "seg", options: CHIMES, tall: true,
     paths: ["chime", "chime_sound"], help: "A short sound before the voice, so you don't miss the first word." },
@@ -194,8 +193,7 @@ const say = (text = "") => text.replace(/\{(\w+)\}/g, (_, k) => k === "stopKeys"
   ? S.words.os === "macOS" ? "Command+Option+." : "Ctrl+Alt+." : S.words[k] ?? k);
 const alertName = (id) => ALERTS[id]?.[0] ?? id.replace(/_/g, " ");
 const builtInWords = (id) => S.templates.find((t) => t.id === id)?.text ?? "";
-const alertIds = () => [...S.templates.map((t) => t.id)].sort((a, b) => order(a) - order(b));
-const order = (id) => (Object.keys(ALERTS).indexOf(id) + 1) || 99;
+const alertIds = () => Object.keys(ALERTS);
 const projectNames = () => S.projects.map((p) => p.name);
 const mutedUntil = () => Date.parse(S.config.muted_until) > Date.now() ? S.config.muted_until : null;
 
@@ -324,16 +322,18 @@ const pathOf = (field, alert, project) => [
 const nameOf = (...at) => pathOf(...at).join(".");
 // What a set field goes back to on reset. The server works it out.
 function behind(field, alert, project) {
-  if (field === "say_name" || (field === "enabled" && !project)) return true;
+  // Silencing a project is shown on the project itself, so an alert's switch in it follows the alert's own.
+  if (field === "enabled" && alert && project) return S.config.statuses[alert];
+  if (field === "say_name" || field === "enabled") return true;
   if (field === "spoken_name") return S.projects.find((p) => p.name === project)?.default_name ?? project;
   if (field === "words" && !project) return builtInWords(alert);
   if (field === "quiet_times") return []; // extra ones add to the rest, so without them there are none
   return S.was[nameOf(field, alert, project)];
 }
+const mainChime = (c) => c.chime ? c.chime_sound : "off";
 // The value for everything, which a project follows when it has none of its own.
 const everything = (field) => ({
-  enabled: true, voice: S.config.voice, chime: S.config.chime ? S.config.chime_sound : "off",
-    greeting: S.config.greeting.text,
+  voice: S.config.voice, chime: mainChime(S.config), greeting: S.config.greeting.text,
   "volume.speakers": null, "volume.headphones": null, quiet_times: [],
 }[field]);
 const setFields = (alert, project) => FIELDS[kindOf(alert, project)].filter((f) =>
@@ -348,17 +348,17 @@ function shown(field, value) {
   if (field.startsWith("volume.")) return value == null ? "your main volume" : value + "%";
   return value ? `“${value}”` : "none";
 }
-// The few words beside a row: what is different there.
-function summary(alert, project, skip) {
-  const texts = {
-    enabled: (v) => v ? "On" : "Off", words: () => "Own words", greeting: (v) => v ? "Own greeting" : "No greeting",
-    quiet_times: () => "Quiet times", say_name: () => "No name", "volume.headphones": (v) => v + "% headphones",
-  };
-  return setFields(alert, project).filter((f) => f !== skip).map((f) => {
-    const value = chosen(f, alert, project);
-    return texts[f]?.(value) ?? shown(f, value);
-  });
-}
+// The few words beside a row: what is different there. Each one names what it is about, because
+// a bare "Off" or "55%" beside a project's name could be about anything.
+const SUMMARY = {
+  enabled: (on) => on ? "Alert on" : "Alert off", words: () => "Own words", voice: (id) => "Voice: " + voiceOf(id).name,
+  "volume.speakers": (v) => v + "% on speakers", "volume.headphones": (v) => v + "% in headphones",
+  chime: (id) => id === "off" ? "No chime" : CHIMES[id] + " chime", repeat: (n) => "Said " + TIMES[n].toLowerCase(),
+  greeting: (text) => text ? "Own greeting" : "No greeting", quiet_times: () => "Extra quiet times",
+  say_name: () => "Name not said", spoken_name: (name) => `“${name}”`,
+};
+const summary = (alert, project, skip) => setFields(alert, project).filter((f) => f !== skip)
+  .map((f) => SUMMARY[f](chosen(f, alert, project)));
 const alertsIn = (project) => alertIds().filter((id) => setFields(id, project).length);
 
 const pathsOf = (s) => s.paths ?? [s.key, ...(s.num ? [s.num[0]] : [])];
@@ -367,7 +367,7 @@ const isMine = (s) => s.changed ? s.changed(S.config)
 const pickStops = ({ floor, target, cap }) => ({ floor, target, cap });
 function shownRow(s, c) {
   if (s.show) return s.show(c);
-  const value = s.key === "chime" ? (c.chime ? c.chime_sound : "off") : get(c, s.key);
+  const value = s.key === "chime" ? mainChime(c) : get(c, s.key);
   const extra = s.num && !same(get(S.config, s.num[0]), get(S.defaults, s.num[0]))
     ? `${get(c, s.num[0]) / (s.num[4] ?? 1)} ${s.num[3]}` : "";
   if (s.kind === "bool") return list([value ? "on" : "off", extra]);
@@ -382,8 +382,8 @@ function changes() {
   const out = [];
   for (const s of SET) {
     if (isMine(s)) out.push({
-      row: s, group: "Everything", area: s.area, title: say(s.title), now: shownRow(s, S.config),
-        was: shownRow(s, S.defaults),
+      row: s, group: "Everything", area: s.area, title: say(s.title),
+      now: shownRow(s, S.config), was: shownRow(s, S.defaults),
       go: `data-act="goto" data-key="${s.key}"`, undo: `data-act="resetRow" data-key="${s.key}"`,
     });
   }
@@ -423,11 +423,6 @@ const ICON = {
   find: stroke("M10.5 6a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0M9.5 9.5L13 13", 14, 14),
   moon: (size) => stroke(AREAS[5][2], size),
 };
-const LOGO = `<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"
-  fill="#211C1A"/>
-  <g fill="none" stroke="#D3A4F0"><circle cx="32" cy="32" r="22" stroke-width="3" opacity=".42"/>
-  <circle cx="32" cy="32" r="14.5" stroke-width="3.5" opacity=".85"/></g><circle cx="32" cy="32" r="7.5"
-    fill="#E3B2EA"/></svg>`;
 
 // A control shows what is typed, else what is saved. An error sits beside its control and names it.
 const held = (key, saved) => M.drafts.has(key) ? M.drafts.get(key) : saved;
@@ -452,8 +447,13 @@ const slider = (value, [min, max, step = 1], attrs, label, text) => `<div class=
 const playing = (id) => M.sample === id || (S.playing && M.playing === id);
 // A round play button. It turns into Stop while its own sound plays, and waits while a line is recorded.
 const playBtn = (id, attrs, label, cls = "") => `<button class="round ${cls}" ${playing(id) ? 'data-act="stop"' : attrs}
-  data-play="${esc(id)}" aria-label="${esc(playing(id) ? "Stop" : label)}"${M.busy === id ? ' aria-busy="true"' : ""}
-  >${playing(id) ? ICON.stop : ICON.play}</button>`;
+  data-play="${esc(id)}" aria-label="${esc(playing(id) ? "Stop" : label)}"${busy(id)}>${playing(id) ? ICON.stop
+  : ICON.play}</button>`;
+const busy = (id) => M.busy === id ? ' aria-busy="true"' : "";
+const meter = (percent, attrs) => `<div class="meter" ${attrs}><i style="width:${percent}%"></i></div>`;
+// A text field with nothing saved behind it.
+const blank = (key, label, placeholder, max, cls) => `<input class="in ${cls}" maxlength="${max}" data-in="draft"
+  data-k="${key}" value="${esc(held(key, ""))}" placeholder="${placeholder}" aria-label="${label}"${fault(key)}>`;
 const alertChoices = () => alertIds().map((id) => [id, alertName(id)]);
 const projectChoices = () => projectNames().map((name) => [name, name]);
 const goto = (key, text) => `<button class="link" data-act="goto" data-key="${key}">${text}</button>`;
@@ -532,8 +532,8 @@ function hear(alert, project, big) {
     </div>
     <p class="say">“${esc(h.line)}”</p>
     <div class="hear-foot">
-      <button class="play" ${playing(id) ? 'data-act="stop"' : at("play", alert, project)}${M.busy === id
-        ? ' aria-busy="true"' : ""} >${playing(id) ? ICON.stop + "Stop"
+      <button class="play" ${playing(id) ? 'data-act="stop"' : at("play", alert, project)}${record ? ' data-told="yes"'
+        : ""}${busy(id)}>${playing(id) ? ICON.stop + "Stop"
         : ICON.play + (M.busy === id ? "Recording" : record ? "Record and play"
           : h.plays ? "Play" : "Play anyway")}</button>
       <div>${fact("voice", voice.from, big ? voiceName(voice.value) : speaker.name)}
@@ -592,7 +592,7 @@ function timesBody(rows) {
   return daily ? { quiet_hours: { enabled: true, start: first.start, end: first.end }, quiet_times: rest }
     : { quiet_hours: { enabled: false }, quiet_times: rows.map(({ days, start, end }) => ({ days, start, end })) };
 }
-function windowRows(rows, attrs, key, who) {
+function windowRows(rows, attrs, key) {
   const row = (w, i) => `<div class="win" role="group" aria-label="${w.daily ? "Quiet time, every day"
     : `Quiet time ${i + 1}`}">
     <div class="days" role="group" aria-label="Days">${Object.entries(DAYS).map(([id, name]) =>
@@ -605,7 +605,7 @@ function windowRows(rows, attrs, key, who) {
     ${w.daily ? '<span class="unit">Every day</span>' : w.start === w.end ? '<span class="unit">All day</span>'
       : ""}</div>`;
   return rows.map(row).join("") + err(key) + (rows.length < 10
-    ? `<button class="btn" data-act="winAdd" ${attrs}>Add a quiet time${who ? " for " + esc(who) : ""}</button>`
+    ? `<button class="btn" data-act="winAdd" ${attrs}>Add a quiet time</button>`
     : '<p class="hint">That is all 10. Remove one to add another.</p>');
 }
 function weekHTML(rows) {
@@ -634,7 +634,10 @@ const fieldAttrs = (f, alert, project) => `data-ch="field" data-k="${esc(fieldKe
   data-alert="${esc(alert)}" data-project="${esc(project)}"${fault(fieldKey(f, alert, project))}`;
 // Where a field's value comes from when it isn't set here. For an alert the server says.
 function follows(f, alert, project) {
-  if (f === "say_name" || f === "spoken_name") return { value: behind(f, alert, project), from: "everything" };
+  if (["enabled", "say_name", "spoken_name"].includes(f)) {
+    const value = behind(f, alert, project);
+    return { value, from: f === "enabled" && !value ? "alert" : "everything" };
+  }
   const found = alert && f !== "quiet_times" ? get(heard(alert, project)?.fields, f) : null;
   if (found) return found;
   return { value: { words: builtInWords(alert), repeat: S.config.repeat }[f] ?? everything(f), from: "everything" };
@@ -699,16 +702,17 @@ function field(f, alert, project) {
   if (f === "chime") return box(segs(CHIMES, value, "r-" + key, attrs, mine, "Chime"));
   if (f === "repeat") return box(segs(TIMES, value, "r-" + key, attrs, mine, FIELD.repeat));
   return box(`<p class="hint above">Added to your main quiet times.</p>${windowRows(held(key, saved ?? []),
-    `data-f="${f}" data-alert="${esc(alert)}" data-project="${esc(project)}"`, key,
-      alert ? alertName(alert) : project)}`);
+    `data-f="${f}" data-alert="${esc(alert)}" data-project="${esc(project)}"`, key)}`);
 }
 
 /* ---------- The sheet ---------- */
 const has = (parts, n, none) => `<span class="has${parts.length ? " yes" : ""}">${parts.length
   ? `${n > 1 ? `<span class="few">${count(n, "change")}</span>` : ""}<span>${esc(parts.join(", "))}</span>`
   : esc(none)}</span>`;
-const item = (name, own, open, none, { end = "", off = false } = {}) => `<div class="item slim${off ? " off" : ""}">
-  <button class="open" ${open}>${esc(name)}</button><div class="end">${has(own, own.length, none)}${end}</div></div>`;
+// A row that opens a sheet: its name, what is different there (total counts what is further in too), and its controls.
+const item = (name, open, own, none, { total = own.length, about = "", end = "", off = false, selected = false } = {}) =>
+  `<div class="item${about ? "" : " slim"}${off ? " off" : ""}${selected ? " sel" : ""}"><div><button class="open"
+  ${open}>${esc(name)}</button>${about}</div><div class="end">${has(own, total, none)}${end}</div></div>`;
 const sheetName = ({ alert, project }) => `${alert ? alertName(alert) : "All alerts"} in ${project || "every project"}`;
 
 function sheetHTML() {
@@ -722,11 +726,11 @@ function sheetHTML() {
     : last ? "Last alert " + when(last.t) : "";
   const inside = kind === "alert" && projectNames().length ? `<h3 class="grp">Different in one project?</h3>
       <p class="hint above">Open a project to change ${esc(alertName(alert))} only there.</p>
-      ${projectNames().map((p) => item(p, summary(alert, p), at("open", alert, p), "Same as above")).join("")}`
+      ${projectNames().map((p) => item(p, at("open", alert, p), summary(alert, p), "Same as above")).join("")}`
     : kind === "project" ? `<h3 class="grp">Each alert in ${esc(project)}</h3>${alertIds().map((id) => {
-      const only = chosen("enabled", id, project), on = held(fieldKey("enabled", id, project),
-        only ?? S.config.statuses[id]);
-      return item(alertName(id), summary(id, project), at("open", id, project), "", {
+      const on = held(fieldKey("enabled", id, project), chosen("enabled", id, project)
+        ?? behind("enabled", id, project));
+      return item(alertName(id), at("open", id, project), summary(id, project), "", {
         off: !on, end: sw(on, fieldAttrs("enabled", id, project), `${alertName(id)} in ${project}`),
       }) + err(fieldKey("enabled", id, project));
     }).join("")}` : "";
@@ -812,7 +816,7 @@ function stuck(s, on) {
     "add a key")} first.` : "";
 }
 function settingRow(key) {
-  const s = ROW[key], saved = key === "chime" ? (S.config.chime ? S.config.chime_sound : "off") : get(S.config, key);
+  const s = ROW[key], saved = key === "chime" ? mainChime(S.config) : get(S.config, key);
   const value = held(key, saved), attrs = `data-ch="setting" data-k="${key}"${fault(key)}`, title = say(s.title),
     mine = isMine(s);
   const no = s.kind === "bool" ? stuck(s, saved) : "", { tag, cant, text } = live(key);
@@ -825,8 +829,7 @@ function settingRow(key) {
         aria-label="${esc(title)}: ${unit}"><span class="unit">${unit}</span>`;
     error += err(path);
   }
-  if (s.kind === "bool") controls += sw(value, attrs + (key === "answer.popup" && M.busy === key ? ' aria-busy="true"'
-    : ""), title, no);
+  if (s.kind === "bool") controls += sw(value, attrs + busy(key), title, no);
   if (s.kind === "num") controls = `<input class="in" type="number" min="${s.min}" max="${s.max}" value="${esc(value)}"
     ${attrs} aria-label="${esc(title)}"><span class="unit">${s.unit}</span>`;
   if (s.kind === "text") controls = `<input class="in ${s.small ? "short" : "line"}" value="${esc(value)}"
@@ -905,12 +908,11 @@ function voiceRow(v) {
 }
 // What still has to be recorded in the main voice before every alert can use it.
 function mainVoiceNote() {
-  const v = voiceOf(S.config.voice), cost = S.recordCost[v.id] ?? 0, box = (text, button = "") =>
+  const v = voiceOf(S.config.voice), cost = S.recordCost, box = (text, button = "") =>
     `<div class="paid"><span>${text}</span>${button}</div>`;
   if (v.gone || !cost) return "";
-  const button = `<button class="btn" data-act="recordAll"${M.busy === "recordAll" ? ' aria-busy="true"'
-    : ""}>${M.busy === "recordAll"
-    ? "Recording" : "Record all"}</button>`;
+  const button = `<button class="btn" data-act="recordAll"${busy("recordAll")}>${busy("recordAll") ? "Recording"
+    : "Record all"}</button>`;
   if (!canRecord(v.provider)) return box(v.provider === "local"
     ? `<b>${esc(v.name)} needs the free voice below.</b> Until then you hear a built-in voice.`
     : `<b>${v.built ? "Your own words aren't recorded yet." : `${esc(v.name)} can't speak yet.`}</b> Until there is a key
@@ -935,9 +937,8 @@ function modelRow(m) {
     const pct = busy.total ? Math.floor(busy.done / busy.total * 100) : 0;
     const text = STEP[busy.step] ?? `Getting the ${busy.step === "engine" ? "engine"
       : "voice"}, ${pct}% of ${mb(busy.total)}`;
-    return row(m.label, `${text}<div class="meter" role="progressbar" aria-label="${m.label}" aria-valuenow="${pct}"
-      aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>`,
-        hearIt + '<button class="btn" disabled>Downloading</button>');
+    return row(m.label, text + meter(pct, `role="progressbar" aria-label="${m.label}" aria-valuenow="${pct}"`),
+      hearIt + '<button class="btn" disabled>Downloading</button>');
   }
   const use = here && L.measured ? L.measured : m;
   const text = here
@@ -1011,8 +1012,7 @@ function keyRow([id, use]) {
     : `No key yet. Needed to record ${use}.`;
   return row(name, text + err("key-" + id), `<input class="in key" type="password" id="key-${id}" autocomplete="off"
     spellcheck="false" placeholder="${from ? "Replace key" : "Paste your key"}" aria-label="${name} key"${fault("key-"
-      + id)}><button class="btn" data-act="saveKey" data-v="${id}"${M.busy === "key-" + id ? ' aria-busy="true"'
-      : ""}>Save</button>
+      + id)}><button class="btn" data-act="saveKey" data-v="${id}"${busy("key-" + id)}>Save</button>
     ${from ? `<button class="btn quiet" data-act="testKey" data-v="${id}">Test</button>` : ""}
     ${from === "keychain" ? `<button class="btn quiet" data-act="dropKey" data-v="${id}">Remove</button>` : ""}`,
       { cls: "tall" });
@@ -1060,31 +1060,32 @@ const PAGE = {
     const line = (id) => {
       const key = fieldKey("enabled", id, ""), on = held(key, S.config.statuses[id]), mine = setFields(id, "");
       const elsewhere = projectNames().filter((p) => setFields(id, p).length);
-      const total = mine.length + elsewhere.reduce((n, p) => n + setFields(id, p).length, 0);
-      const parts = [...summary(id, ""), ...(elsewhere.length ? [count(elsewhere.length, "project")] : [])],
-        name = alertName(id);
-      return `<div class="item${on ? "" : " off"}${M.sheet?.alert === id ? " sel" : ""}"><div><button class="open"
-        ${at("open", id, "")} >${name}</button><div class="d">${esc(chosen("words", id,
-          "") ?? builtInWords(id))}</div>${err(key)}</div>
-        <div class="end">${has(parts, total, "Default")}${playBtn(id + "|", at("play", id, ""), "Play " + name, "play1")}
-        ${sw(on, fieldAttrs("enabled", id, ""), name)}</div></div>`;
+      const parts = [...summary(id, ""), elsewhere.length && `Different in ${count(elsewhere.length, "project")}`];
+      return item(alertName(id), at("open", id, ""), parts.filter(Boolean), "Default", {
+        total: mine.length + elsewhere.reduce((n, p) => n + setFields(id, p).length, 0),
+        about: `<div class="d">${esc(chosen("words", id, "") ?? builtInWords(id))}</div>${err(key)}`,
+        end: playBtn(id + "|", at("play", id, ""), "Play " + alertName(id), "play1")
+          + sw(on, fieldAttrs("enabled", id, ""), alertName(id)),
+        off: !on, selected: M.sheet?.alert === id,
+      });
     };
-    const group = (id) => ALERTS[id]?.[2] ?? 3;
     return rowsIn("alerts", "The start of every alert") + GROUPS.map((name, i) => `<h2 class="grp">${name}</h2>
-      <div>${alertIds().filter((id) => group(id) === i).map(line).join("")}</div>`).join("");
+      <div>${alertIds().filter((id) => ALERTS[id][2] === i).map(line).join("")}</div>`).join("");
   },
   projects() {
     const line = (p) => {
       const key = fieldKey("enabled", "", p), on = held(key, chosen("enabled", "", p) ?? true), inside = alertsIn(p);
       const last = S.history.find((h) => h.project === p), mine = setFields("", p).filter((f) => f !== "enabled");
-      const total = mine.length + inside.reduce((n, id) => n + setFields(id, p).length, 0);
-      const parts = [...summary("", p, "enabled"), ...(inside.length ? [count(inside.length, "alert")] : [])];
-      return `<div class="item${on ? "" : " off"}${M.sheet?.project === p ? " sel" : ""}"><div><button class="open"
-        ${at("open", "", p)} >${esc(p)}</button>${on ? "" : '<span class="tag">Silenced</span>'}<div class="d">${last
-          ? "Last alert " + when(last.t)
-          : "No alerts lately"}</div>${err(key)}</div><div class="end">${has(parts, total, on ? "Default" : "")}
-        <button class="btn${on ? "" : " amber"}" data-act="silence" data-project="${esc(p)}" aria-label="${on ? "Silence"
-          : "Let speak"} ${esc(p)}">${on ? "Silence" : "Let speak"}</button></div></div>`;
+      const parts = [...summary("", p, "enabled"), inside.length && `${count(inside.length, "alert")} changed`];
+      const act = on ? "Silence" : "Let speak";
+      return item(p, at("open", "", p), parts.filter(Boolean), on ? "Default" : "", {
+        total: mine.length + inside.reduce((n, id) => n + setFields(id, p).length, 0),
+        about: `${on ? "" : '<span class="tag">Silenced</span>'}<div class="d">${last ? "Last alert " + when(last.t)
+          : "No alerts lately"}</div>${err(key)}`,
+        end: `<button class="btn${on ? "" : " amber"}" data-act="silence" data-project="${esc(p)}"
+          aria-label="${act} ${esc(p)}">${act}</button>`,
+        off: !on, selected: M.sheet?.project === p,
+      });
     };
     return rowsIn("projects", "Names") + `<h2 class="grp">Your
       projects</h2><div>${projectNames().map(line).join("")}</div>
@@ -1110,9 +1111,8 @@ const PAGE = {
       `<button class="btn" data-act="dropPlace" data-v="${esc(p.mac)}" aria-label="Remove
         ${esc(p.name)}">Remove</button>`, { cls: "keep" })).join("");
     const add = here ? "" : net ? row("This network isn't saved", "Name it to use it as a place." + err("place"),
-      `<input class="in short" placeholder="Home, Office" maxlength="40" data-in="draft" data-k="place"
-        value="${esc(held("place", ""))}"${fault("place")} aria-label="Name of this place"><button class="btn"
-          data-act="savePlace" data-v="${esc(net.mac)}">Save place</button>`)
+      `${blank("place", "Name of this place", "Home, Office", 40, "short")}<button class="btn" data-act="savePlace"
+        data-v="${esc(net.mac)}">Save place</button>`)
       : row("No network right now", "Connect to a network to save it as a place.", "");
     return `<section class="sec${isMine(s) ? " mark" : ""}" id="s-quiet_times"><div class="headline"><h2>Quiet times by
       day</h2>
@@ -1127,10 +1127,9 @@ const PAGE = {
     if (S.config.say.place) line[0] += ".";
     const example = `<div class="try"><p>“${line.join(" ")}”</p>${playBtn("example", 'data-act="hearExample"',
       "Play this example")}</div>`;
-    const attempt = row("Try a line", "Hear any sentence in your main voice." + err("tryLine"),
-      `<input class="in line" maxlength="400" placeholder="The build is green." data-in="draft" data-k="tryLine"
-        value="${esc(held("tryLine", ""))}"${fault("tryLine")} aria-label="Line to say"><button class="btn"
-          data-act="tryLine"${M.busy === "tryLine" ? ' aria-busy="true"' : ""}>Say it</button>`);
+    const attempt = row("Try a line", "Hear any sentence in your main voice.",
+      `${blank("tryLine", "Line to say", "The build is green.", 400, "line")}<button class="btn"
+        data-act="tryLine"${busy("tryLine")}>Say it</button>`);
     return rowsIn("agents", "When alerts play by themselves",
       `These play even if an agent forgets to alert you. Work running in the
       background never sets them off.`) + rowsIn("agents", "What agents may say", "", example + attempt) + instructions();
@@ -1153,14 +1152,12 @@ const PAGE = {
   keys() {
     const limit = S.config.live.daily_chars, used = S.usage.today;
     const lines = Object.keys(PROVIDER).filter((p) => S.keys[p] || used[p]);
-    const meter = (p) => `<div class="meter" role="img" aria-label="${num(used[p])} of ${num(limit)} ${PROVIDER[p]}
-      characters used today">
-      <i style="width:${Math.min(100, used[p] / (limit || 1) * 100)}%"></i></div><div class="headline"><b
-        class="num">${num(leftToday(p))}
-      ${PROVIDER[p]} characters left today</b><span class="unit num">${num(used[p])} of ${num(limit)} used</span></div>`;
+    const left = (p) => `${meter(Math.min(100, used[p] / (limit || 1) * 100), 'aria-hidden="true"')}
+      <div class="headline"><b class="num">${num(leftToday(p))} ${PROVIDER[p]} characters left today</b><span
+      class="unit num">${num(used[p])} of ${num(limit)} used</span></div>`;
     return `<section class="sec"><h2>Daily budget</h2><p>Only paid voices use it. The free voice and the built-in alerts
       never do.</p>
-      ${lines.map(meter).join("")}<div class="rows">${["live.daily_chars", "live.max_chars",
+      ${lines.map(left).join("")}<div class="rows">${["live.daily_chars", "live.max_chars",
         "live.fast"].map(settingRow).join("")}</div>
       </section>${costs()}<div id="s-keys">${sec("Keys", `Needed only for paid voices. A key goes into your ${S.words.keyStoreFull} and is
       never shown again.`, KEYS.map(keyRow).join(""))}</div>`;
@@ -1195,7 +1192,7 @@ function status() {
   if (!S) return ["off", "Checking", "One moment."];
   const waiting = S.waiting ? `${count(S.waiting, "alert")} waiting.` : "";
   if (S.playing) {
-    const [alert, project] = M.playing?.split("|") ?? [];
+    const [, alert, project] = M.playing?.match(/^(\w+)\|(.*)$/s) ?? [];
     return ["on", "Speaking", waiting || (own(ALERTS, alert) ? alertName(alert) + (project ? " in " + project : "")
       : "An alert is playing.")];
   }
@@ -1213,8 +1210,7 @@ function sideHTML() {
   const [tone, title, text] = status(), muted = S && mutedUntil(), changed = {}, loud = S && (S.playing || S.waiting);
   for (const c of S ? changes() : []) changed[c.area] = (changed[c.area] ?? 0) + 1;
   const stop = !loud && Date.now() < M.stopAgain ? "Stay quiet" : "Stop", off = S ? "" : " disabled";
-  const power = `<span class="switch"><input type="checkbox" role="switch" data-ch="power" aria-label="Heads-up"${
-    S && held("enabled", S.config.enabled) ? " checked" : ""}${off}><i></i></span>`;
+  const power = sw(S && held("enabled", S.config.enabled), 'data-ch="power"', "Heads-up", !S);
   const mute = (where) => {
     const phone = where === "phone", open = M.menu === where;
     return `<button class="${phone ? "round" : `btn${muted ? " amber" : ""}`}" data-act="muteMenu" data-v="${where}"
@@ -1232,7 +1228,7 @@ function sideHTML() {
         class="menuwrap">${mute("phone")}</span>
       <button class="round" data-act="stop" aria-label="${stop}"${off}>${ICON.stop}</button>${power}</div>
     ${tone === "on" && !loud ? "" : `<p class="phonewhy">${title}. ${esc(text)}</p>`}
-    <div class="brand">${LOGO}Heads-up${power}</div>
+    <div class="brand"><img src="/favicon.svg" width="26" height="26" alt="">Heads-up${power}</div>
     <div class="status" data-tone="${tone}" role="status"><b><span
       class="dot"></span>${title}</b><p>${esc(text)}</p></div>
     <div class="quick">${mute("side")}<button class="btn stop${loud ? " main"
@@ -1260,7 +1256,7 @@ function notices() {
         ? `<ul>${list.map((x) => `<li><code>${esc(x.name)}</code>
       ${esc(plain(x.message))}</li>`).join("")}</ul>` : ""}${p.kept?.length
         ? `<p>Kept: <code>${esc(p.kept.join(", "))}</code></p>` : ""}`,
-    `<button class="btn" data-act="recheck"${M.busy === "recheck" ? ' aria-busy="true"' : ""}>Check again</button>`)
+    `<button class="btn" data-act="recheck"${busy("recheck")}>Check again</button>`)
       : "");
 }
 
@@ -1272,7 +1268,7 @@ function mainHTML() {
         autocomplete="off" value="${esc(M.search?.q ?? "")}" data-in="search" role="combobox" aria-expanded="${open}"
           aria-controls="hits" aria-autocomplete="list"${hits.length ? ` aria-activedescendant="hit${on}"`
             : ""} aria-label="Search settings">
-        <div class="hits" id="hits" role="listbox" aria-label="Settings found"${open ? ""
+        <div class="hits" id="hits" role="listbox" tabindex="-1" aria-label="Settings found"${open ? ""
           : " hidden"}>${hits.map((h, i) => `<button ${h.go} role="option" id="hit${i}" tabindex="-1" class="${i === on
           ? "on" : ""}" aria-selected="${i === on}">${esc(h.title)}
           <small>${esc(h.about)}</small></button>`).join("") || `<p>Nothing matches
@@ -1327,7 +1323,7 @@ function fill(el, html) {
   fresh.innerHTML = html;
   morph(el, fresh.content);
 }
-function draw() {
+function drawAll() {
   const app = byId("app"), side = byId("side"), sheet = byId("sheet"), was = !sheet.hidden, open = Boolean(S && M.sheet);
   const focus = document.activeElement, inSheet = sheet.contains(focus);
   fill(side, sideHTML());
@@ -1346,6 +1342,13 @@ function draw() {
   if (focus !== document.body && !focus.isConnected) (open && inSheet ? sheet : byId("title")).focus({
     preventScroll: true });
   paint();
+}
+// Taking away a field that is being typed in saves it, which draws again: that waits for this one to end.
+let drawing = false;
+function draw() {
+  if (drawing) return drawSoon();
+  drawing = true;
+  try { drawAll(); } finally { drawing = false; }
 }
 let due = 0;
 const drawSoon = () => { due ||= requestAnimationFrame(() => { due = 0; draw(); }); };
@@ -1373,9 +1376,11 @@ function point(el, flash = true) {
   }
   control(el).focus({ preventScroll: true });
 }
+// Leaving a field saves what was typed in it.
+const leaveField = () => { if (document.activeElement?.closest("#sheet, #main")) document.activeElement.blur(); };
 let opener = null, lastFocus = null; // where to go back to, and the last thing used outside the sheet
 async function openSheet(next, field) {
-  if (document.activeElement?.closest("#sheet, #main")) document.activeElement.blur(); // saves what was typed
+  leaveField();
   if (!M.sheet) opener = lastFocus;
   M.sheet = next;
   M.search = M.menu = null;
@@ -1391,19 +1396,14 @@ async function openSheet(next, field) {
 }
 function closeSheet() {
   if (!M.sheet) return;
-  if (byId("sheet").contains(document.activeElement)) document.activeElement.blur();
+  leaveField();
   M.sheet = null;
   draw();
   (opener?.isConnected && opener.offsetParent ? opener : byId("title")).focus({ preventScroll: true });
 }
 function goArea(id, key) {
-  if (document.activeElement?.closest("#sheet, #main")) document.activeElement.blur();
-  M.area = id;
-  M.menu = M.search = null;
   if (location.hash.slice(1) !== id) history.pushState(null, "", "#" + id);
-  draw();
-  scrollTo(0, 0);
-  if (id === "overview") listenAgain();
+  route();
   if (key) point(byId("s-" + key));
   else byId("title").focus({ preventScroll: true });
 }
@@ -1421,7 +1421,7 @@ function results(q) {
     { title: "Saved places", about: "Quiet times", find: "locations network wifi", go: to("location_lock") },
     { title: "Report a problem", about: "Help", find: "bug github issue", go: 'data-act="report"' },
     ...alertIds().map((id) => ({ title: alertName(id), about: "Alert. " + (chosen("words", id, "") ?? builtInWords(id)),
-      find: `${ALERTS[id]?.[1]} wording ${id}`, go: at("open", id, "") })),
+      find: `${ALERTS[id][1]} wording ${id}`, go: at("open", id, "") })),
     ...projectNames().map((p) => ({ title: p, about: "Project", find: "silence", go: at("open", "", p) })),
     ...(words.length > 1 ? projectNames().flatMap((p) => alertIds().map((id) => ({ title: `${alertName(id)} in ${p}`,
       about: "One alert in one project", go: at("open", id, p) }))) : []),
@@ -1459,6 +1459,12 @@ function put(key, value, body, options) {
   draw();
   return save(body, key, options);
 }
+// Nothing to save after all: what was typed is what is saved.
+function forget(key) {
+  M.drafts.delete(key);
+  M.errors.delete(key);
+  draw();
+}
 const place = (el) => [el.dataset.f, el.dataset.alert ?? "", el.dataset.project ?? ""];
 const readField = (f, el) => el.type === "checkbox" ? el.checked : el.type === "range" || f === "repeat" ? +el.value
   : f === "greeting" ? el.value.trim() : el.value.trim() || undefined;
@@ -1469,28 +1475,26 @@ function saveField(el) {
   const saved = chosen(...where), other = saved === undefined ? follows(...where).value : behind(...where);
   // Choosing what it would be anyway puts a switch or a text back to its default.
   if ((el.type === "checkbox" || text) && value === other) value = undefined;
-  if (value === saved) {
-    M.drafts.delete(key);
-    M.errors.delete(key);
-    return draw();
-  }
+  // A switch pressed again while its first press is still being saved has to be sent too.
+  if (value === saved && !(el.type === "checkbox" && M.drafts.has(key))) return forget(key);
   return put(key, text ? el.value : value ?? other, fieldBody(value, ...where), { keep: text });
 }
 function saveSetting(el) {
   const key = el.dataset.k, typed = el.matches("[type=number], input:not([type])");
-  if (el.type === "number" && (el.value === "" || !Number.isFinite(+el.value))) {
-    M.drafts.set(key, el.value);
-    M.errors.set(key, "Type a number.");
-    return draw();
+  if (el.type === "number") {
+    // The page checks these itself, because the file may keep a number in another unit than the field shows.
+    const { value, min, max, dataset: { scale = 1 } } = el;
+    const wrong = value === "" ? "Type a number." : +value < +min || +value > +max || !Number.isInteger(value * scale)
+      ? `Use a number from ${min} to ${max} (whole numbers).` : "";
+    if (wrong) {
+      M.drafts.set(key, value);
+      M.errors.set(key, wrong);
+      return draw();
+    }
   }
-  const value = el.type === "checkbox" ? el.checked : el.type === "number"
-    ? Math.round(el.value * (el.dataset.scale ?? 1) * 1e6) / 1e6
+  const value = el.type === "checkbox" ? el.checked : el.type === "number" ? el.value * (el.dataset.scale ?? 1)
     : el.type === "range" || key === "repeat" ? +el.value : typed ? el.value.trim() : el.value;
-  if (typed && same(value, get(S.config, key))) {
-    M.drafts.delete(key);
-    M.errors.delete(key);
-    return draw();
-  }
+  if (typed && same(value, get(S.config, key))) return forget(key);
   const body = key === "chime" ? value === "off" ? { chime: false } : { chime: true, chime_sound: value }
     : nest(key.split("."), value);
   if (["tray.enabled", "tray.start_at_login"].includes(key)) {
@@ -1530,26 +1534,33 @@ function nowPlaying(id) {
   M.stopAgain = 0;
   draw();
 }
-// Plays out loud through Heads-up itself, exactly as an alert would.
-async function play(id, body, path = "/api/test") {
-  hush();
+// Shows a button as busy while its work runs.
+async function during(id, work) {
   M.busy = id;
   draw();
-  try {
-    await saving;
-    const answer = await api(path, body), said = answer.played !== false;
+  try { return await work(); } finally {
     M.busy = null;
+    draw();
+  }
+}
+// Plays out loud through Heads-up itself, exactly as an alert would. When a paid voice has to record the
+// line first, nothing plays until the person has seen what it needs.
+async function play(id, body, path = "/api/test") {
+  hush();
+  try {
+    const answer = await during(id, () => saving.then(() => api(path, { ask: true, ...body })));
+    if (answer.recording) {
+      const { voice, provider, chars, left } = answer.recording, { name } = voiceOf(voice);
+      return ask(`Record with ${esc(name)}?`, `This is a paid ${PROVIDER[provider]} voice. The line needs
+        ${count(chars, "character")} once. You have ${num(left)} left today.${chars > left
+          ? " Playing it here records it anyway." : ""}`, "Record and play", () => play(id, { ...body, ask: false }));
+    }
+    const said = answer.played !== false;
     if (answer.state) S = answer.state;
     if (said) nowPlaying(id);
     if (answer.note) toast(said ? `You heard the built-in line: ${answer.note}` : `Not played. ${why(answer.note)}`);
     await refresh();
-  } catch (error) {
-    M.busy = null;
-    M.errors.set(id, plain(error.message));
-    toast(`Not played: ${plain(error.message)}`);
-    M.errors.delete(id);
-  }
-  draw();
+  } catch (error) { toast(`Not played: ${plain(error.message)}`); }
 }
 const boxes = byId("dlg");
 function ask(title, text, yes, then) {
@@ -1560,17 +1571,6 @@ function ask(title, text, yes, then) {
   boxes.then = then;
   boxes.back = from;
   boxes.showModal();
-}
-// A sample line in one voice. A paid voice says what it costs first.
-async function sample(voice) {
-  const id = "voice " + voice, v = voiceOf(voice), alert = "completed", body = { status: alert, voice };
-  if (v.gone) return toast("That voice isn't here any more");
-  try {
-    const { recording } = await api("/api/resolve", { alert, set: { alerts: { [alert]: { voice } } } });
-    if (!recording?.chars || !canRecord(recording.provider)) return play(id, body);
-    ask(`Hear ${esc(v.name)}?`, `This is a paid ${PROVIDER[recording.provider]} voice. The line needs
-      ${count(recording.chars, "character")} once. You have ${num(recording.left)} left today.`, "Record and play", () => play(id, body));
-  } catch (error) { toast(`Not played: ${plain(error.message)}`); }
 }
 let lastStop = 0;
 async function stop() {
@@ -1656,6 +1656,12 @@ const muteUntil = (v) => {
   return t;
 };
 const focusMute = () => $$("[data-act=muteMenu]").find((b) => b.offsetParent)?.focus();
+function setMute(until, done) {
+  M.menu = null;
+  save({ muted_until: until }, "power", { done });
+  draw();
+  focusMute();
+}
 const draftText = (key, value) => { M.drafts.set(key, value); draw(); $(`[data-k="${key}"]`)?.focus(); };
 
 const ACT = {
@@ -1715,16 +1721,20 @@ const ACT = {
     if (back) save(back, null, { done: "Changes are back" });
   },
   silence(b) {
-    const { project } = b.dataset, where = ["enabled", "", project], on = chosen(...where) ?? true;
-    put(fieldKey(...where), !on, fieldBody(on ? false : undefined, ...where),
+    const { project } = b.dataset, where = ["enabled", "", project], key = fieldKey(...where);
+    const on = held(key, chosen(...where) ?? true);
+    put(key, !on, fieldBody(on ? false : undefined, ...where),
       { done: on ? `${project} is silenced` : `${project} can speak again` });
   },
   play(b) {
     const [, alert, project] = place(b);
-    play(`${alert}|${project}`, { alert, ...(project && { project }) });
+    play(`${alert}|${project}`, { alert, ...(project && { project }), ask: !b.dataset.told });
   },
   stop,
-  sample: (b) => sample(b.dataset.v),
+  sample({ dataset: { v: voice } }) {
+    if (voiceOf(voice).gone) return toast("That voice isn't here any more");
+    play("voice " + voice, { status: "completed", voice });
+  },
   listen: (b) => listen(b.dataset.play, b.dataset.src),
   hearChime() {
     const { chime, chime_sound: name } = S.config;
@@ -1734,31 +1744,18 @@ const ACT = {
   },
   hearTune: (b) => play("tune " + b.dataset.v, { status: "completed", tune: b.dataset.v }),
   hearExample: () => play("example", { status: EXAMPLE.status, detail: S.config.say.detail, ...exampleParts() }),
-  async tryLine() {
+  tryLine() {
     const message = held("tryLine", "").trim();
     if (!message) return draftText("tryLine", "");
-    const v = voiceOf(S.config.voice), go = () => play("tryLine", { status: "completed", message });
-    if (v.provider === "local" || !canRecord(v.provider)) return go();
-    ask("Say this line?", `${esc(v.name)} records it with your ${PROVIDER[v.provider]} key, for about
-      ${count(message.length, "character")}. You have ${num(leftToday(v.provider))} left today.`, "Say it", go);
+    play("tryLine", { status: "completed", message, voice: S.config.voice });
   },
   muteMenu(b) {
     M.menu = M.menu === b.dataset.v ? null : b.dataset.v;
     draw();
     $$(".menu button").find((el) => el.offsetParent)?.focus();
   },
-  mute(b) {
-    M.menu = null;
-    save({ muted_until: muteUntil(b.dataset.v).toISOString() }, "power");
-    draw();
-    focusMute();
-  },
-  unmute() {
-    M.menu = null;
-    save({ muted_until: null }, "power", { done: "Alerts can speak again" });
-    draw();
-    focusMute();
-  },
+  mute: (b) => setMute(muteUntil(b.dataset.v).toISOString()),
+  unmute: () => setMute(null, "Alerts can speak again"),
   areas() {
     M.menu = M.menu === "areas" ? null : "areas";
     draw();
@@ -1766,7 +1763,7 @@ const ACT = {
   changed: () => goArea(M.area === "changed" ? "overview" : "changed"),
   goto(b) {
     const { key } = b.dataset;
-    if (M.sheet && (innerWidth < 1240 || M.sheet.library)) M.sheet = null;
+    if (M.sheet?.library) M.sheet = null;
     goArea(key === "keys" ? "keys" : ROW[key].area, key);
   },
   winAdd: (b) => editTimes(b, (rows) => rows.push({ days: ["mon", "tue", "wed", "thu", "fri"], start: "22:00",
@@ -1785,18 +1782,11 @@ const ACT = {
       ok && toast(`${name} removed`, { custom_voices, voice }));
   },
   recordAll() {
-    const { voice } = S.config, v = voiceOf(voice), go = async () => {
-      M.busy = "recordAll";
-      draw();
-      const ok = await save({ voice }, "voice", { path: "/api/voices/record",
-        done: (r) => r.note ? `Stopped: ${r.note}` : "Every alert is ready" });
-      M.busy = null;
-      draw();
-      return ok;
-    };
+    const { voice } = S.config, v = voiceOf(voice);
+    const go = () => during("recordAll", () => save({ voice }, "voice", { path: "/api/voices/record",
+      done: (r) => r.note ? `Stopped: ${r.note}` : "Every alert is ready" }));
     if (v.provider === "local") return go();
-    ask("Record all your alerts?", `This uses ${count(S.recordCost[voice],
-      "character")} from your ${PROVIDER[v.provider]} account. You have
+    ask("Record all your alerts?", `This uses ${count(S.recordCost, "character")} from your ${PROVIDER[v.provider]} account. You have
       ${num(leftToday(v.provider))} left today. Recording here goes ahead even if it needs more.`, "Record all", go);
   },
   async localGet(b) {
@@ -1845,13 +1835,10 @@ const ACT = {
       draw();
       return el.focus();
     }
-    M.busy = id;
-    draw();
-    const ok = await save({ provider, key }, id, { path: "/api/key", done: `${PROVIDER[provider]} key saved` });
-    M.busy = null;
+    const ok = await during(id, () => save({ provider, key }, id, { path: "/api/key",
+      done: `${PROVIDER[provider]} key saved` }));
     if (ok) el.value = "";
     delete M.library.voices[provider];
-    draw();
   },
   testKey: (b) => play("key-" + b.dataset.v, { provider: b.dataset.v }, "/api/key/test"),
   dropKey(b) {
@@ -1861,17 +1848,16 @@ const ACT = {
   },
   retry: () => refresh(),
   async recheck() {
-    M.busy = "recheck";
-    draw();
-    const ok = await refresh();
-    M.busy = null;
-    draw();
-    if (ok) toast(S.config_problem ? "There is still a mistake in the file" : "Your settings file looks good");
+    if (await during("recheck", refresh)) toast(S.config_problem ? "There is still a mistake in the file" : "Your settings file looks good");
   },
   report: openReport,
-  reportCopy: () => fillReport().then(async (r) => { if (r) { await copy(r.body); toast("Copied"); } }).catch(() =>
-    toast("Couldn't copy the text")),
-  reportOpen: () => report?.truncated && copy(report.body).then(() => toast("Details copied. Paste them on GitHub"),
+  reportCopy: () => fillReport().then(async (r) => {
+    if (!r) return;
+    await navigator.clipboard.writeText(r.body);
+    toast("Copied");
+  }).catch(() => toast("Couldn't copy the text")),
+  reportOpen: () => report?.truncated && navigator.clipboard.writeText(report.body).then(
+    () => toast("Details copied. Paste them on GitHub"),
     () => toast("Couldn't copy the details. Use Copy text, then paste them on GitHub")),
   dlgNo: () => boxes.close(),
   dlgYes() {
@@ -1885,14 +1871,11 @@ const ACT = {
 async function approve(enabled) {
   const key = "answer.popup";
   M.errors.delete(key);
-  M.busy = key;
   if (enabled) toast(`Your ${S.words.machine} is asking you to confirm`);
-  draw();
   try {
-    S = await api("/api/popup-approval", { enabled });
+    S = await during(key, () => api("/api/popup-approval", { enabled }));
     if (enabled) toast("You can approve from the popup now");
   } catch (error) { M.errors.set(key, plain(error.message)); }
-  M.busy = null;
   draw();
 }
 
@@ -1941,7 +1924,7 @@ const INPUT = {
     M.drafts.set(fieldKey(...where), el.type === "range" ? value : el.value);
     clearTimeout(hearSoon);
     hearSoon = setTimeout(() => {
-      if (M.drafts.has(fieldKey(...where))) listenAgain(value === undefined ? undefined : fieldBody(value, ...where));
+      if (M.drafts.has(fieldKey(...where))) listenAgain(fieldBody(value, ...where));
     }, 200);
   },
   setting: (el) => { M.drafts.set(el.dataset.k, el.type === "range" ? +el.value : el.value); },
@@ -2000,17 +1983,6 @@ function openReport() {
   byId("reportTitle").focus();
   fillReport(true).catch(() => {});
 }
-async function copy(text) {
-  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
-  const back = document.activeElement, box = Object.assign(document.createElement("textarea"),
-    { value: text, readOnly: true, className: "sr" });
-  boxes.append(box);
-  box.select();
-  const ok = document.execCommand("copy");
-  box.remove();
-  back?.focus();
-  if (!ok) throw new Error("copy failed");
-}
 
 /* ---------- Light and dark ---------- */
 const THEMES = ["auto", "light", "dark"], darkSystem = matchMedia("(prefers-color-scheme: dark)");
@@ -2052,7 +2024,12 @@ function syncTheme() {
 }
 
 /* ---------- Clicks, keys and time ---------- */
-document.addEventListener("focusin", (e) => { if (e.target.closest("#main, #side")) lastFocus = e.target; });
+document.addEventListener("focusin", (e) => {
+  if (e.target.closest("#main, #side")) lastFocus = e.target;
+  if (!M.search || e.target.closest(".find")) return;
+  M.search = null;
+  drawSoon();
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]"), menu = M.menu && M.menu !== "areas" && !e.target.closest(".quick, .menuwrap");
   const away = M.search && !e.target.closest(".find"), areas = M.menu === "areas" && !e.target.closest("#side");
@@ -2091,11 +2068,6 @@ document.addEventListener("keydown", (e) => {
       draw();
       return $("#hits .on").scrollIntoView({ block: "nearest" });
     }
-    if (key === "Escape") {
-      e.preventDefault();
-      M.search = null;
-      return draw();
-    }
   }
   if (key === "/" && !el.matches("input, textarea, select") && !boxes.open) {
     e.preventDefault();
@@ -2112,6 +2084,11 @@ document.addEventListener("keydown", (e) => {
       { bubbles: true }));
   }
   if (key !== "Escape" || e.repeat || boxes.open || !S) return;
+  if (M.search) {
+    e.preventDefault();
+    M.search = null;
+    return draw();
+  }
   if (M.menu) {
     const areas = M.menu === "areas";
     M.menu = null;
@@ -2138,6 +2115,7 @@ addEventListener("resize", () => {
   resized = setTimeout(draw, 80);
 });
 function route() {
+  leaveField();
   const id = location.hash.slice(1);
   M.area = Object.hasOwn(PAGE, id) ? id : "overview";
   M.menu = M.search = null;

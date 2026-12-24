@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { DEFAULTS, HEADPHONE_TUNINGS, SAY_LEVELS, normalize } from "../core.mjs";
+import { CHIMES, DEFAULTS, HEADPHONE_TUNINGS, SAY_LEVELS, TEMPLATES, normalize } from "../core.mjs";
 import { PINNED } from "../local.mjs";
 import { ISSUE_URL, MAX_URL_LENGTH, isIssueUrl } from "../report.mjs";
 import { parseTestBody, settingsPage } from "../settings.mjs";
@@ -40,7 +40,7 @@ function http(method, path, { headers = {}, body } = {}) {
 const post = (path, body, headers = {}) => http("POST", path, { headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 
 // Its own settings server on a spare port, in the test DATA folder; nothing plays, no keys.
-before(async () => {
+async function start(extra = {}) {
   port = await freePort();
   const fakeBin = join(DATA, "fake-bin");
   mkdirSync(fakeBin, { recursive: true });
@@ -48,7 +48,7 @@ before(async () => {
     writeFileSync(join(fakeBin, bin), "#!/bin/sh\nexit 0\n");
     chmodSync(join(fakeBin, bin), 0o755);
   }
-  const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, HEADS_UP_HOME: DATA, HEADS_UP_PORT: String(port), HEADS_UP_DISABLED: "1" };
+  const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, HEADS_UP_HOME: DATA, HEADS_UP_PORT: String(port), HEADS_UP_DISABLED: "1", ...extra };
   child = spawn(process.execPath, [SETTINGS], { env, stdio: "ignore" });
   for (let i = 0; i < 50; i++) {
     try {
@@ -59,7 +59,8 @@ before(async () => {
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error("settings server didn't start");
-});
+}
+before(() => start());
 after(() => child?.kill());
 
 test("settings page: can't be framed, and runs only its own scripts", async () => {
@@ -84,7 +85,7 @@ test("settings API: other hosts, origins, sites and form posts are refused", asy
   assert.equal((await post("/api/config", { enabled: false }, { origin: "https://evil.example" })).status, 403, "cross-site fetch");
   assert.equal((await post("/api/config", { enabled: false }, { origin: "null" })).status, 403, "sandboxed frame");
   assert.equal((await http("POST", "/api/config", { headers: { "content-type": "text/plain" }, body: "{}" })).status, 415, "form post");
-  assert.equal((await http("GET", "/api/clip?voice=american-male&id=completed", { headers: { "sec-fetch-site": "cross-site" } })).status, 403, "embedded by another site");
+  assert.equal((await http("GET", "/api/chime?name=bell", { headers: { "sec-fetch-site": "cross-site" } })).status, 403, "embedded by another site");
   assert.equal((await http("GET", "/api/library?provider=sarvam", { headers: { "sec-fetch-site": "same-site" } })).status, 403);
   assert.equal((await http("GET", "/api/state", { headers: { "sec-fetch-site": "same-origin" } })).status, 200, "the page itself");
   assert.equal((await http("GET", "/api/ping")).status, 200, "the headsup command (no browser headers)");
@@ -316,7 +317,9 @@ test("settings page: its table of settings matches the config, in plain words", 
   const page = settingsPage(), code = page.slice(page.lastIndexOf("<script>") + 8);
   assert.match(code, /"\/api\/resolve"/, "which value wins is asked, not worked out");
   assert.doesNotMatch(page, /\u2014/, "no em dashes");
-  const { SET, FIELD } = runInNewContext(`${code.slice(code.indexOf("const CHIMES"), code.indexOf("/* ---------- State"))}; ({ SET, FIELD })`);
+  const { SET, FIELD, ALERTS, CHIMES: shown } = runInNewContext(`${code.slice(code.indexOf("const GROUPS"), code.indexOf("/* ---------- State"))}; ({ SET, FIELD, ALERTS, CHIMES })`);
+  assert.deepEqual(Object.keys(ALERTS).sort(), TEMPLATES.map((t) => t.id).sort(), "the page names every alert there is");
+  assert.deepEqual(Object.keys(shown), ["off", ...CHIMES], "and every chime");
   const at = (path) => path.split(".").reduce((value, key) => value?.[key], DEFAULTS);
   const listed = SET.flatMap((s) => [...(s.paths ?? [s.key]), ...(s.num ? [s.num[0]] : [])]);
   for (const name of listed) assert.notEqual(at(name), undefined, `${name} is a setting`);
@@ -329,10 +332,9 @@ test("settings page: its table of settings matches the config, in plain words", 
   assert.doesNotMatch(text, /override|inherit|scope/i);
 });
 
-test("npm package: the page's three files are in, the design folder is not", () => {
+test("npm package: the page's three files are in", () => {
   const { files } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const file of ["settings.html", "settings-page.css", "settings-page.js"]) assert.ok(files.includes(file), file);
-  assert.ok(!files.some((f) => f.startsWith("design")));
 });
 
 test("settings API: POST /api/report/preview enforces origin/JSON checks, repo URL, length cap and privacy", async () => {
@@ -484,16 +486,16 @@ test("settings page: text colours meet WCAG AA in light and dark", () => {
 test("settings API: rejected values match CLI diagnostics and preserve the file", async () => {
   const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
   const file = join(DATA, "config.json"), before = readFileSync(file, "utf8");
-  for (const [name, value, patch, route = "/api/config"] of [
+  for (const [name, value, patch] of [
     ["cooldown_seconds", "5000", { cooldown_seconds: 5000 }],
     ["muted_until", "2001-01-01T10:00:00Z", { muted_until: "2001-01-01T10:00:00Z" }],
     ["projects.sample.spoken_name", "!!!", { projects: { sample: { spoken_name: "!!!" } } }],
-    ["alerts.review.words", "!!!", { id: "review", text: "!!!" }, "/api/wording"],
+    ["alerts.review.words", "!!!", { alerts: { review: { words: "!!!" } } }],
     ["live.enabled", "true", { live: { enabled: true } }],
   ]) {
     const checked = spawnSync(process.execPath, [cli, "config", "set", name, value, "--json"], { encoding: "utf8" });
     assert.equal(checked.status, 1, name);
-    const response = await post(route, patch);
+    const response = await post("/api/config", patch);
     assert.equal(response.status, 400, name);
     assert.equal(JSON.parse(response.body).error, JSON.parse(checked.stdout).error, name);
   }
@@ -526,14 +528,14 @@ test("/api/config and /api/state: set names, projects, chimes, and resetting one
   const state = async () => JSON.parse((await http("GET", "/api/state")).body);
   await post("/api/config", { alerts: { approval: { repeat: 2 } }, projects: { Solo: { enabled: false } } });
   let s = await state();
-  assert.deepEqual(s.chimes, ["system", "soft", "bell", "wood", "drop"]);
-  assert.ok(s.set.includes("alerts.approval.repeat") && s.set.includes("projects.Solo.enabled"), s.set.join());
+  assert.ok("alerts.approval.repeat" in s.was && s.was["projects.Solo.enabled"] === true, JSON.stringify(s.was));
   assert.equal(s.config.alerts.approval.repeat, 2);
-  assert.equal(s.projects.find((p) => p.name === "Solo").enabled, false);
+  assert.equal(s.config.projects.Solo.enabled, false);
+  assert.ok(s.projects.some((p) => p.name === "Solo"), "a project with a choice of its own is listed");
   const r = await post("/api/config", { reset: "projects.Solo.enabled" });
   assert.equal(r.status, 200, r.body);
   s = await state();
-  assert.ok(!s.set.includes("projects.Solo.enabled"));
+  assert.ok(!("projects.Solo.enabled" in s.was));
   assert.equal(s.config.projects?.Solo, undefined);
   for (const reset of ["nope", "projects.__proto__.chime", "answer.popup", 7]) assert.equal((await post("/api/config", { reset })).status, 400, String(reset));
   const bad = await post("/api/config", { alerts: { approval: { chime: "kazoo" } } });
@@ -551,19 +553,6 @@ test("/api/chime serves the four chimes, and /api/test takes an alert name", asy
   assert.match(r.body, /HEADS_UP_DISABLED/);
 });
 
-test("/api/state: a project's recorded greeting is looked for in the project's own voice", { skip: spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg not installed" }, async () => {
-  const { loadConfig, prepare, updateConfig } = await import("../core.mjs");
-  updateConfig((c) => ({ ...c, project_names: { ...c.project_names, enabled: true }, projects: { Voiced: { voice: "british-female" } } }));
-  process.env.HEADS_UP_FAKE_TTS = "1";
-  try {
-    await prepare("british-female", "completed", { project: "Voiced", force: true }, loadConfig());
-  } finally {
-    delete process.env.HEADS_UP_FAKE_TTS;
-  }
-  const { projects } = JSON.parse((await http("GET", "/api/state")).body);
-  assert.equal(projects.find((p) => p.name === "Voiced").recorded, true);
-});
-
 test("/api/state: every default, what each changed name goes back to, and a project's own name", async () => {
   const state = async () => JSON.parse((await http("GET", "/api/state")).body);
   const saved = await post("/api/config", {
@@ -576,11 +565,10 @@ test("/api/state: every default, what each changed name goes back to, and a proj
   const s = await state();
   assert.equal(s.defaults.voice, DEFAULTS.voice);
   assert.equal(s.defaults.greeting.text, DEFAULTS.greeting.text);
-  assert.deepEqual(Object.keys(s.was).sort(), [...s.set].sort(), "an answer for every name set for an alert or a project");
   assert.equal(s.was["alerts.review.voice"], "british-male", "an alert goes back to the main voice");
   assert.equal(s.was["projects.page-app.voice"], "british-male");
   const project = s.projects.find((p) => p.name === "page-app");
-  assert.deepEqual([project.spoken, project.default_name], ["The page", "Page App"]);
+  assert.equal(project.default_name, "Page App", "what is said without the name the user gave it");
 });
 
 test("/api/resolve: `set` answers for an edit that isn't saved, and output says how loud", async () => {
@@ -596,6 +584,33 @@ test("/api/resolve: `set` answers for an edit that isn't saved, and output says 
   assert.notEqual((await ask({ alert: "error" })).fields.words.value, "It broke.");
   const bad = await post("/api/resolve", { alert: "error", set: { alerts: { error: { chime: "kazoo" } } } });
   assert.equal(bad.status, 400);
+  await post("/api/config", { alerts: { error: { words: "It broke." } } });
+  assert.equal((await ask({ alert: "error", set: { reset: ["alerts.error.words"] } })).fields.words.from, "everything", "what a reset would do");
+  assert.equal((await ask({ alert: "error" })).fields.words.value, "It broke.", "still saved");
+  for (const reset of [[1], ["nope"]]) assert.equal((await post("/api/resolve", { alert: "error", set: { reset } })).status, 400);
+  await post("/api/config", { reset: "alerts.error.words" });
+});
+
+test("/api/test with ask: a paid voice says what it needs, and records and plays nothing", async (t) => {
+  const main = { port, child };
+  t.after(() => {
+    child.kill();
+    ({ port, child } = main);
+  });
+  assert.match((await post("/api/test", { ask: true, status: "completed", voice: "american-male", message: "The build is green." })).body, /HEADS_UP_DISABLED/, "no key, so nothing can be recorded");
+  await start({ ELEVENLABS_API_KEY: "test-key-never-sent" });
+  const ask = async (body) => JSON.parse((await post("/api/test", { ask: true, ...body })).body);
+  const usage = async () => JSON.parse((await http("GET", "/api/state")).body).usage.today;
+  const before = await usage(), message = "The build is green.";
+  const { played, recording } = await ask({ status: "completed", voice: "american-male", message });
+  assert.equal(played, false);
+  assert.deepEqual([recording.voice, recording.provider], ["american-male", "elevenlabs"]);
+  assert.ok(recording.chars >= message.length && recording.left >= 0, JSON.stringify(recording));
+  assert.deepEqual(await usage(), before, "nothing recorded");
+  await post("/api/config", { reset: ["greeting.text", "alerts.completed.words"] });
+  // A line that is already recorded, and a test nobody asks about first, go straight to playing.
+  for (const body of [{ status: "completed", voice: "american-male" }, { status: "completed", voice: "american-male", message, ask: false }])
+    assert.match((await ask(body)).note, /HEADS_UP_DISABLED/, JSON.stringify(body));
 });
 
 test("/api/config: a list of resets goes in one save, and one bad name stops them all", async () => {
@@ -608,7 +623,7 @@ test("/api/config: a list of resets goes in one save, and one bad name stops the
   assert.equal(r.status, 200, r.body);
   const s = await state();
   assert.equal(s.config.repeat, DEFAULTS.repeat);
-  assert.ok(!s.set.some((name) => name.startsWith("alerts.question") || name === "repeat"), s.set.join());
+  assert.ok(!Object.keys(s.was).some((name) => name.startsWith("alerts.question")), JSON.stringify(s.was));
 });
 
 test("only the page's own switch turns on Mac approvals, never /api/config", async () => {

@@ -46,12 +46,8 @@ function readJson(path, fallback) {
 // Every voice the user can pick: the built-in ones, then library voices they added.
 export const listVoices = (c = null) => [...builtinVoices(), ...(c?.custom_voices ?? []).map((v) => v.id)];
 
-export function findClip(voice, status) {
-  for (const ext of ["mp3", "wav", "m4a", "aiff"]) {
-    const file = join(VOICES, voice, `${status}.${ext}`);
-    if (existsSync(file)) return file;
-  }
-}
+export const findClip = (voice, status) =>
+  ["mp3", "wav", "m4a", "aiff"].map((ext) => join(VOICES, voice, `${status}.${ext}`)).find(existsSync);
 export const clipFor = (voice, status) => findClip(voice, status) ?? findClip(FALLBACK_VOICE, status);
 
 export function currentLocation(c = loadConfig(), nets = currentNetworks()) {
@@ -770,20 +766,15 @@ export async function prepare(voice, status, { project = null, message = null, f
 
 // Characters needed to record these alerts in a voice ("Hello." + each line); 0 when
 // they're built in or already recorded.
-export const recordingCost = (voice, c = loadConfig(), ids = Object.keys(STATUSES)) => recordingCosts([voice], c, ids)[voice];
-// The same for several voices at once: { voice: characters }. The words are worked out only once.
-export function recordingCosts(voices, c = loadConfig(), ids = Object.keys(STATUSES)) {
-  const lines = ids.map((id) => ({ id, ...greetingFor(id, c, null), text: textFor(id, c), standard: TEMPLATES.find((t) => t.id === id).text }));
-  return Object.fromEntries(voices.map((voice) => {
-    const parts = lines.flatMap(({ id, greet, greetId, text, standard }) => {
-      const track = findClip(voice, id);
-      return [
-        ...(greet ? [{ id: greetId, text: greet, track: greet === GREETING ? track : null }] : []),
-        { id, text, track: text === standard ? track : null },
-      ];
-    });
-    return [voice, costOf(voice, [...new Map(parts.map((p) => [`${p.id}\n${p.text}`, p])).values()])];
-  }));
+export function recordingCost(voice, c = loadConfig(), ids = Object.keys(STATUSES)) {
+  const parts = ids.flatMap((id) => {
+    const { greet, greetId } = greetingFor(id, c, null), text = textFor(id, c), track = findClip(voice, id);
+    return [
+      ...(greet ? [{ id: greetId, text: greet, track: greet === GREETING ? track : null }] : []),
+      { id, text, track: text === TEMPLATES.find((t) => t.id === id).text ? track : null },
+    ];
+  });
+  return costOf(voice, [...new Map(parts.map((p) => [`${p.id}\n${p.text}`, p])).values()]);
 }
 
 // Records these alerts in a voice now (a page action, so no daily budget). Returns the
@@ -837,21 +828,33 @@ function currentOutput() {
   return output.now;
 }
 
+// What a paid voice still has to record for a line, and what is left of today's budget. Null for the free voice.
+function paidRecording(voice, chars, c) {
+  const { provider } = voiceInfo(voice, c) ?? {};
+  return provider && provider !== "local" ? { provider, chars, left: Math.max(0, c.live.daily_chars - spentToday(provider)) } : null;
+}
+
+// The same for a test, which alert() below would record without asking.
+export async function testRecording(status, { voice, project = null, ...opts }, c = loadConfig()) {
+  const use = voice && listVoices(c).includes(voice) ? voice : choose(c, { alert: status, project }).voice.value;
+  const message = saidFor(c, status, use, { ...opts, project }).said;
+  const { chars } = await prepare(use, status, { project, message, force: true, dry: true }, c);
+  return { voice: use, ...paidRecording(use, chars, c) };
+}
+
 // What an alert for this project would say right now and whether it would play, for the
 // settings page. Records nothing and plays nothing.
 // c: settings to try out before they're saved.
 export async function preview(status, project = null, c = loadConfig()) {
   const now = Date.now(), fields = choose(c, { alert: status, project });
-  const voice = fields.voice.value, info = voiceInfo(voice, c);
+  const voice = fields.voice.value;
   const message = c.live.enabled ? saidFor(c, status, voice, { project }).said : "";
   const { line, note, chars } = await prepare(voice, status, { project, message, dry: true }, c);
   const reason = whyNot(status, c, project, now, stopState());
-  const paid = info && info.provider !== "local"
-    ? { provider: info.provider, chars, left: Math.max(0, c.live.daily_chars - spentToday(info.provider)) } : null;
   const [current, out] = await currentOutput();
   const device = out.headphones ? "headphones" : "speakers", asked = fields.volume[device].value ?? undefined;
   const set = current && (c.volume.auto || asked !== undefined) ? alertVolume(current, c.volume[device], asked) : null;
-  return { alert: status, project, fields, line, note: note ?? null, plays: !reason, reason: reason ?? null, recording: paid,
+  return { alert: status, project, fields, line, note: note ?? null, plays: !reason, reason: reason ?? null, recording: paidRecording(voice, chars, c),
     output: { device, volume: set ?? current?.vol ?? null } };
 }
 
