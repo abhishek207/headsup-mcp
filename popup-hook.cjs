@@ -41,7 +41,8 @@ async function answerRequest(input, agent) {
   const { loadConfig, popupBlocked, projectFor, quietEnd, sessionTitle } = await import("./core.mjs");
   const { cleanCard, describeTool, popupApproved, showCard, visible } = await import("./popup.mjs");
   const c = loadConfig();
-  if (!c.popup.enabled || popupBlocked(c)) return null;
+  const project = typeof cwd === "string" ? projectFor(cwd) : null;
+  if (!c.popup.enabled || popupBlocked(c, project)) return null;
   const kind = text ? "text" : question ? "question" : plan ? "plan" : "permission";
   const transcript = typeof input.transcript_path === "string" && isAbsolute(input.transcript_path) ? input.transcript_path : null;
   const row = { transcript, card: true, callId: input.tool_use_id ?? input.call_id ?? null };
@@ -69,7 +70,6 @@ async function answerRequest(input, agent) {
   if (question && questions.some((q) => Array.isArray(q?.options) && q.options.some((o) => invisible(o?.label)))) return null;
   let deadline;
   const app = process.env.CLAUDE_CODE_ENTRYPOINT === "t3-code" ? "t3" : agent;
-  const project = typeof cwd === "string" ? projectFor(cwd) : null;
   const title = sessionTitle(process.env, session);
   const answers = [];
   let decision;
@@ -111,7 +111,7 @@ async function answerRequest(input, agent) {
   else result = hook({ permissionDecision: "deny", permissionDecisionReason: message });
   const reply = JSON.stringify(result) + "\n";
   const latest = loadConfig();
-  if (!latest.popup.enabled || popupBlocked(latest) || decision === "accept" && (!popupApproved(latest) || plan && !planMatches(args))
+  if (!latest.popup.enabled || popupBlocked(latest, project) || decision === "accept" && (!popupApproved(latest) || plan && !planMatches(args))
     || Date.now() >= deadline || !waiting()) return null;
   return reply;
 }

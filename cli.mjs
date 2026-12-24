@@ -128,7 +128,7 @@ switch (cmd) {
     }
     const here = currentLocation(c);
     // Away detection is reported on its own line: running this command always counts as activity.
-    const reason = blockedReason("completed", { ...c, away: { ...c.away, enabled: false } });
+    const reason = blockedReason("completed", { ...c, alerts: undefined, away: { ...c.away, enabled: false } });
     console.log(`Alerts:   ${reason ? `blocked (${reason})` : "active"}`);
     console.log(`Away:     ${c.away.enabled ? `speaks after ${c.away.idle_seconds}s without keyboard or mouse input` : "off"}`);
     console.log(`Hooks:    permission ${c.hooks.permission ? "on" : "off"}, long tasks ${c.hooks.long_turn ? `on (${Math.round(c.hooks.long_turn_seconds / 60)} min)` : "off"}, reminder ${c.remind.enabled ? "on" : "off"}`);

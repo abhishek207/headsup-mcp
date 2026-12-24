@@ -23,7 +23,7 @@ const NOTE_RULES = [
   [/local voice failed|invalid wav|sherpa|onnx/i, "local_voice_failed"], [/ffmpeg|audio player|couldn't play|afplay|pw-play|paplay/i, "playback_failed"],
   [/budget|daily limit.*project names/i, "budget_limit"], [/recording failed/i, "recording_failed"], [/no sound output/i, "no_audio_output"],
   [/disabled by/i, "disabled_by_env"], [/live messages are switched off/i, "live_off"], [/switched off/i, "switched_off"], [/muted/i, "muted"],
-  [/quiet hours/i, "quiet_hours"], [/location/i, "location_blocked"], [/focus|do not disturb/i, "focus_active"],
+  [/quiet (hours|time)/i, "quiet_hours"], [/location/i, "location_blocked"], [/focus|do not disturb/i, "focus_active"],
   [/camera|microphone|on a call/i, "call_active"], [/at the keyboard/i, "user_active"], [/cooldown/i, "cooldown"],
   [/hourly limit/i, "hourly_limit"], [/pressed stop/i, "stopped_by_user"], [/unknown voice/i, "unknown_voice"], [/config/i, "config_error"],
 ];

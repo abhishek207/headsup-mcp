@@ -141,29 +141,42 @@ async function segment(voice, info, { id, text, track, part, fast, speed }, kind
   return out;
 }
 
+// What compose() would record for this line: the clip, the voice, the pieces and their cost
+// in characters. An empty greeting means the message alone.
+export function recording(voice, c, o) {
+  const speed = speedOf(voice, c);
+  const out = clipPath(voice, { ...o, speed });
+  const parts = [
+    ...(o.greet ? [{ id: o.greetId, text: o.greet, track: o.greetTrack, part: "greeting", speed }] : []),
+    { id: o.msgId, text: o.text, track: o.msgTrack, part: "message", fast: o.fast, speed },
+  ];
+  return { out, parts, info: voiceInfo(voice, c), cost: existsSync(out) ? 0 : costOf(voice, parts) };
+}
+
+// Throws Skip when that recording can't be made without breaking a limit.
+export function recordable(voice, c, o) {
+  const r = recording(voice, c, o);
+  if (existsSync(r.out)) return r;
+  if (!r.info) throw new Skip(`unknown voice ${voice}`);
+  if (r.cost) {
+    const name = PROVIDER_NAMES[r.info.provider];
+    if (!hasKey(r.info.provider)) throw new Skip(r.info.provider === "local" ? "the local voice isn't downloaded" : `no ${name} key`);
+    if (r.info.provider !== "local" && o.budget !== undefined && spentToday(r.info.provider) + r.cost > o.budget) throw new Skip(`it would go over today's ${name} budget of ${o.budget} characters`);
+  }
+  return r;
+}
+
 // Greeting + 0.6s + message in a voice, cached as one clip. o: { greet, greetId, greetTrack,
 // text, msgId, msgTrack, fast, budget, kind }. budget: today's character limit for this
 // provider (leave out for things the user asked for on the page; the local voice has none).
 // Throws Skip when it can't record without breaking a limit, or the provider's error.
 export async function compose(voice, c, o) {
-  const speed = speedOf(voice, c);
-  const out = clipPath(voice, { ...o, speed });
+  const { out, info, parts } = recordable(voice, c, o);
   if (existsSync(out)) return out;
-  const info = voiceInfo(voice, c);
-  if (!info) throw new Skip(`unknown voice ${voice}`);
-  const parts = [
-    { id: o.greetId, text: o.greet, track: o.greetTrack, part: "greeting", speed },
-    { id: o.msgId, text: o.text, track: o.msgTrack, part: "message", fast: o.fast, speed },
-  ];
-  const cost = costOf(voice, parts);
-  if (cost) {
-    const name = PROVIDER_NAMES[info.provider];
-    if (!hasKey(info.provider)) throw new Skip(info.provider === "local" ? "the local voice isn't downloaded" : `no ${name} key`);
-    if (info.provider !== "local" && o.budget !== undefined && spentToday(info.provider) + cost > o.budget) throw new Skip(`it would go over today's ${name} budget of ${o.budget} characters`);
-  }
-  const [g, m] = [await segment(voice, info, parts[0], o.kind, o.signal), await segment(voice, info, parts[1], o.kind, o.signal)];
+  const files = [];
+  for (const part of parts) files.push(await segment(voice, info, part, o.kind, o.signal));
   mkdirSync(dirname(out), { recursive: true });
-  joinClips(g, m, out, { local: info.provider === "local" });
+  joinClips(files.length > 1 ? files[0] : null, files.at(-1), out, { local: info.provider === "local" });
   if (o.msgId === "live") {
     prune(join(SEGMENTS, voice), "live-");
     prune(dirname(out), "live-");
@@ -188,7 +201,7 @@ export function sentences(text) {
 const opening = (text) => sentenceList(text).find((s, i) => i === 0 && /^(?:Thread: |This is )/.test(s) && s.length < text.length) ?? "";
 
 export const streamable = (voice, c, o) =>
-  voiceInfo(voice, c)?.provider === "local" && !composed(voice, o, c) && hasKey("local") &&
+  voiceInfo(voice, c)?.provider === "local" && Boolean(o.greet) && !composed(voice, o, c) && hasKey("local") &&
   (Boolean(opening(o.text)) || sentences(o.text).length > 1);
 
 // A split can advance the first pace measurement when the cached opening is ready to play.

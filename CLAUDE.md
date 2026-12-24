@@ -14,7 +14,7 @@ Claude Code / Codex plugin (local MCP server + skill + hooks for macOS, Linux an
 | `paths.mjs` | `ROOT` (code + built-in voices; the plugin cache copy when installed), `DATA` (`$HEADS_UP_HOME`, else `defaultData()`: `~/Library/Application Support/heads-up`, `$XDG_DATA_HOME/heads-up` or `~/.local/share/heads-up`, `%LOCALAPPDATA%\heads-up`), `HELPER` (`media-in-use` on macOS, `headsup-win.exe` on Windows, null on Linux; `DATA/bin` first). Writes `DATA/root` so the `headsup` shim finds the current copy. |
 | `platform/` | The only OS-specific code. `index.mjs` picks `darwin.mjs`, `linux.mjs` or `win32.mjs` and re-exports one interface (header lists it): `words` (UI and status wording: Focus vs Do Not Disturb, Keychain vs keyring), `chimes`, `extraPath`, `play`, `audioReady`, `getVolume`/`setVolume`, `outputDevice` (+ headphones guess), `mediaInUse`, `callsReady`/`callsSetup`, `focusReadable`/`activeFocus`/`focusUnreadable`, `idleSeconds`, `currentNetworks`, `playStream` (raw 16-bit mono 44.1 kHz in, optional ffmpeg audio filter, no gaps; null where unsupported), `secretRead`/`secretSave`/`secretDelete`/`secretDeleteHint`, `openUrl`. Parsers are exported pure functions with fixture tests. `common.mjs`: `has`/`which` (PATH lookup, no shell), `clamp`, `MAC`, `C_LOCALE`. |
 | `storage.mjs` | Atomic writes and short file locks shared by settings and alert history. |
-| `config.mjs` | Settings table, `normalize()`, file names and legacy mirrors, recovery, locked writes and config commands. |
+| `config.mjs` | Settings table, `normalize()`, file names and legacy mirrors, recovery, locked writes, config commands, the override fields (`FIELDS`, `LEVELS`) and `resolve()`, the one place that says which level wins. |
 | `core.mjs` | Re-exports settings and handles guardrails (`blockedReason`), detectors (location, idle, mic/camera, Focus), project names, volume safety, playback queue, `prepare()` (which clip and words, with fallbacks), `alert()`. |
 | `sound.mjs` | Playback-time headphone/earphone tone tuning (`HEADPHONE_TUNINGS`, `headphoneFilter`, async `tunedFile` cached in `DATA/cache/tuned` with pruning and fallback to original if ffmpeg is missing/fails). Never alters saved recordings. |
 | `say.mjs` | Pure spoken-line composition and hook text extraction. Exports `SAY_LEVELS`; all alert parts pass through `cleanMessage()`. |
@@ -32,6 +32,7 @@ Claude Code / Codex plugin (local MCP server + skill + hooks for macOS, Linux an
 | `popup-hook.cjs`, `popup.mjs`, `tray.mjs` | Mac popup answers and the menu bar icon. The hook is CommonJS so that with popups off it costs Node's start-up and one file read. `describeTool()` words the card so that equal cards mean equal inputs (`test/card.test.mjs`). |
 | `templates.json` | Greeting + the 20 alerts (`id`, `text`, `when`). `when` feeds the MCP tool description. |
 | `voices.json` | The 7 voices: accent, gender, speaker, provider, provider voice id. |
+| `assets/chimes/`, `tools/chimes.mjs` | The four chimes (`soft`, `bell`, `wood`, `drop`; `system` is the computer's own), made from sine tones. |
 | `voices/<voice>/<id>.mp3` | 140 built-in clips ("Hello." + 0.6 s + message, −16 LUFS mono). |
 | `tools/local-bench.mjs` | Measures the local voice on this machine (load time, RTF, peak memory; `--both` adds the other model). Not in the npm package. |
 | `tools/generate.mjs` | Rebuilds clips; caches raw segments in `DATA/segments` keyed by text hash so only changed text costs credits. `--dry-run` first, always. |
@@ -65,6 +66,18 @@ Claude Code / Codex plugin (local MCP server + skill + hooks for macOS, Linux an
 - Local voice audio goes through `LOCAL_FX` (a gentle compressor) before loudnorm: Kokoro's peaks sit ~20 dB over its loudness, and loudnorm alone limited them hard enough that the owner heard it as unclear.
 - Keep the page's design language: liquid glass on an indigo/violet/cyan gradient, SF Pro (system font), one accent gradient for "on", amber only for "silent now", sentence case, no all-caps labels.
 - Dark mode is warm charcoal with a violet-to-rose accent: no blue or navy, no glows, no edge lines. Depth comes from shadow and fill only (the owner's call). Colours and depth are CSS variables on `:root` and both dark blocks; change them there, not in component rules.
+
+## One alert, one project
+
+Any of these can be changed when the user asks, with `headsup config set <name> <value>` (`reset <name>` undoes it, `headsup config help` shows more):
+
+- `alerts.approval.chime bell` (with `chime false`: a chime for approvals only)
+- `projects.kosh.voice british-female`
+- `projects.kosh.alerts.review.repeat 2`
+- `projects.scratch.enabled false`
+- `greeting.text "Hey"`
+
+Rules: `resolve(config, {alert, project})` is the only copy of the winning order (project alert, project, alert, everything, one field at a time). Playback, hooks, popups, reminders and `POST /api/resolve` all ask it. Override values are written only when set, unknown keys stay in the file, and 1.9.0 and 1.10.0 must keep reading and saving it (`test/old-versions.test.mjs`, needs the git tags). `__proto__`, `constructor` and `prototype` are never project names.
 
 ## Testing without noise
 

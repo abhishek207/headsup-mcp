@@ -190,6 +190,22 @@ Use the command for edits when possible. For a hand edit, run `headsup config ch
 
 If the JSON is broken, Heads-up uses `config.last-good.json` or keeps alerts off if it has no backup. The next successful save keeps a copy of the broken file. `headsup status` tells you what it's using.
 
+### One alert or one project
+
+Voice, volume, chime, repeat, greeting and quiet times can be set for everything, for one alert, for one project, or for one alert inside a project. The most specific value wins. Off, mute, Stop, quiet times and a switched-off project beat everything. If you change nothing, alerts sound as before.
+
+```bash
+headsup config set greeting.text "Hey"                                  # everything
+headsup config set chime false                                          # no chime...
+headsup config set alerts.approval.chime bell                           # ...except for approvals
+headsup config set projects.kosh.voice british-female                   # one project
+headsup config set projects.kosh.alerts.review.repeat 2                 # one alert in one project
+headsup config set quiet_times '[{"days":["sat","sun"],"start":"00:00","end":"00:00"}]'
+headsup config reset projects.kosh.voice                                # follow the level above again
+```
+
+There are four chimes besides your computer's own: `soft`, `bell`, `wood` and `drop`. `headsup config help` shows more, and the [settings guide](skills/heads-up/SETTINGS.md) says what can be set where. A new greeting or new words are recorded in your voice, which uses characters on a paid voice. Without a key or the local voice, Heads-up says "Hello.".
+
 ### Spoken alert detail
 
 The `say.detail` setting controls how much live alerts say. Each level respects the voice's character limit. Set `say.place` to `false` to leave out the opening location.

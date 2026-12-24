@@ -11,20 +11,22 @@ import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DATA, ROOT, claudeAppData } from "./paths.mjs";
 import * as platform from "./platform/index.mjs";
-import { Skip, cleanMessage, compose, composeStream, costOf, streamable, voiceInfo } from "./speech.mjs";
+import { Skip, cleanMessage, compose, composeStream, costOf, recordable, recording, spentToday, streamable, voiceInfo } from "./speech.mjs";
 import { HEADPHONE_TUNINGS, headphoneFilter, tunedFile } from "./sound.mjs";
 import { cleanTitle, SAY_LEVELS, sayLine } from "./say.mjs";
 import { withFileLock, writeJson } from "./storage.mjs";
 import { cachedSegment, pcmOf, pcmSeconds, segKey, silence, wavOf } from "./tts.mjs";
 
-import { ConfigValueError, FALLBACK_VOICE, GREETING, STATUSES, TEMPLATES, builtinVoices, loadConfig } from "./config.mjs";
+import { ConfigValueError, FALLBACK_VOICE, GREETING, STATUSES, TEMPLATES, builtinVoices, loadConfig, resolve as choose } from "./config.mjs";
 
 export { DATA, ROOT, HEADPHONE_TUNINGS, SAY_LEVELS };
-export { AGENT_INSTRUCTIONS_MAX, HARD_CAP, DEFAULTS, GREETING, STATUSES, TEMPLATES, builtinVoices, configProblem, libraryVoiceId, loadConfig, normalize, saveConfig, updateConfig } from "./config.mjs";
+export { AGENT_INSTRUCTIONS_MAX, CHIMES, HARD_CAP, DEFAULTS, GREETING, STATUSES, TEMPLATES, builtinVoices, configProblem, libraryVoiceId, loadConfig, normalize, resolve as resolveChoices, saveConfig, updateConfig } from "./config.mjs";
 export const { words: PLATFORM_WORDS, getVolume, outputDevice, currentNetworks, idleSeconds, mediaInUse, focusReadable, activeFocus } = platform;
 const STATE = join(DATA, "state.json");
 const VOICES = join(ROOT, "voices");
-const chime = () => platform.chimes.find(existsSync) ?? null;
+// The sound file of a chime: "system" is the computer's own, the rest ship in assets/chimes.
+export const chimeFile = (name) => name === "off" ? null
+  : name === "system" ? platform.chimes.find(existsSync) ?? null : join(ROOT, "assets", "chimes", `${name}.mp3`);
 // What the MCP server adds to its instructions and the tool description, so every agent reads the
 // user's instructions when a session starts. Empty when there are none.
 export const agentInstructions = (c) =>
@@ -80,6 +82,17 @@ function inQuietHours({ start, end }, now = new Date()) {
   return s <= e ? mins >= s && mins < e : mins >= s || mins < e; // window may cross midnight
 }
 
+const DAY_OF = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+// A quiet_times window. One that ends at or before its start runs into the next day, and
+// belongs to the day it starts.
+function inWindow({ days, start, end }, now) {
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const [s, e] = [start, end].map((t) => t.split(":").reduce((h, m) => h * 60 + Number(m)));
+  const today = days.includes(DAY_OF[now.getDay()]);
+  if (s < e) return today && mins >= s && mins < e;
+  return (today && mins >= s) || (mins < e && days.includes(DAY_OF[(now.getDay() + 6) % 7]));
+}
+
 const hhmm = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // What the call and Focus detectors can see right now.
@@ -99,10 +112,10 @@ export function detectorProblems(c = loadConfig(), probe = probeDetectors()) {
 // The reason an alert is skipped while Focus (macOS) or Do Not Disturb (Linux, Windows) is on.
 export const focusReason = (name) => (name === platform.words.focus ? `${name} is on` : `${platform.words.focus} is on (${name})`);
 
-export const popupBlocked = (c) => platform.screenLocked?.() || blockedReason(null, c);
+export const popupBlocked = (c, project) => platform.screenLocked?.() || blockedReason(null, c, Date.now(), project);
 
 // Returns null if the alert may play, otherwise the reason it is blocked.
-export function blockedReason(status, c = loadConfig(), now = Date.now()) {
+export function blockedReason(status, c = loadConfig(), now = Date.now(), project = null) {
   if (status !== null) {
     if (process.env.HEADS_UP_DISABLED === "1") return "disabled by HEADS_UP_DISABLED=1";
     if (!c.enabled) return "voice alerts are switched off";
@@ -110,8 +123,14 @@ export function blockedReason(status, c = loadConfig(), now = Date.now()) {
   }
   const mutedUntil = Math.max(Date.parse(c.muted_until) || 0, Date.parse(quietEnd(now)) || 0);
   if (mutedUntil > now) return `muted until ${hhmm(mutedUntil)}`;
-  if (status !== null && !c.statuses[status]) return `the "${status}" alert is switched off`;
+  const { enabled, quiet_times } = choose(c, { alert: status, project });
+  if (!enabled.value && (status !== null || enabled.from === "project")) {
+    if (enabled.from === "project") return "this project is switched off";
+    return `the "${status}" alert is switched off${enabled.from === "project alert" ? " for this project" : ""}`;
+  }
   if (c.quiet_hours.enabled && inQuietHours(c.quiet_hours, new Date(now))) return `quiet hours (${c.quiet_hours.start}–${c.quiet_hours.end})`;
+  const quiet = quiet_times.value.find((w) => inWindow(w, new Date(now)));
+  if (quiet) return `quiet time (${quiet.start}–${quiet.end})`;
   if (c.location_lock) {
     if (!c.locations.length) return "location lock is on but no locations are saved";
     if (!currentLocation(c).location) return "not at a saved location";
@@ -338,7 +357,7 @@ function watchCalls(c, stop) {
 // when a long line is still being made. Resolves to null, or to why it was stopped.
 // tune ("headphones" | "speakers"): test-only tone override (only with force); volume caps
 // always follow the real output device.
-const play = (items, c, requested, { cancelled, force = false, tune = null, id, dir }) =>
+const play = (items, c, requested, { cancelled, force = false, tune = null, id, dir, chosen = {} }) =>
   withPlayLock(async (remember) => {
     if (cancelled()) return "you pressed Stop";
     let before = null;
@@ -368,7 +387,7 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id, 
     try {
       // Detect the output device once per alert (needed for headphone tuning even when
       // volume.auto is off). Volume caps always follow the real device, never the override.
-      const needVol = c.volume.auto || requested !== undefined;
+      const needVol = c.volume.auto || requested !== undefined || Object.values(chosen).some((v) => v !== null);
       const override = force && (tune === "headphones" || tune === "speakers") ? tune : null;
       const needDevice = needVol || (c.sound.headphones !== "off" && !override);
       const [current, device] = await Promise.all([
@@ -377,8 +396,11 @@ const play = (items, c, requested, { cancelled, force = false, tune = null, id, 
       ]);
       if (stopCurrent()) return why;
       const realHeadphones = device ? device.headphones : true;
-      if (current) {
-        const vol = alertVolume(current, realHeadphones ? c.volume.headphones : c.volume.speakers, requested);
+      // A volume the user set for this alert or project beats the agent's.
+      const kind = realHeadphones ? "headphones" : "speakers";
+      const asked = chosen[kind] ?? requested;
+      if (current && (c.volume.auto || asked !== undefined)) {
+        const vol = alertVolume(current, c.volume[kind], asked);
         if (vol !== null) {
           const restore = { ...current, set: vol };
           remember(restore);
@@ -628,12 +650,23 @@ export function spokenName(project, c = loadConfig()) {
 }
 
 const namesProject = (project, c) => Boolean(project && c.project_names.enabled && !c.project_names.muted.includes(project));
-const projectGreeting = (project, c) => cleanMessage(`Hello from ${spokenName(project, c)}.`, Infinity);
 const nameId = (project) => `hello-from-${slug(project)}`;
+const spoken = (text) => cleanMessage(text, Infinity);
 
-// Whether "Hello from <project>." is already recorded in this voice (no credits needed).
-export const nameRecorded = (voice, project, c = loadConfig()) =>
-  Boolean(cachedSegment(join(SEGMENTS, voice), segKey(nameId(project), projectGreeting(project, c))));
+// The words before an alert. The greeting for everything gets the project's name added
+// (just the name when it's empty); a project's or alert's own greeting is said as written.
+export function greetingFor(status, c, project) {
+  const { value, from } = choose(c, { alert: status, project }).greeting;
+  const named = from === "everything" && namesProject(project, c);
+  const text = !named ? value : value ? `${value} from ${spokenName(project, c)}` : spokenName(project, c);
+  return { greet: spoken(text), greetId: named ? nameId(project) : "greeting", named };
+}
+
+// Whether the greeting with this project is already recorded in this voice (no credits needed).
+export function nameRecorded(voice, project, c = loadConfig(), status) {
+  const { greet, greetId } = greetingFor(status, c, project);
+  return Boolean(cachedSegment(join(SEGMENTS, voice), segKey(greetId, greet)));
+}
 
 function namesMadeToday() {
   const start = new Date().setHours(0, 0, 0, 0);
@@ -648,7 +681,7 @@ function namesMadeToday() {
 }
 
 // The alert's words: the user's own wording if they changed it, else the built-in line.
-export const textFor = (status, c = loadConfig()) => Object.hasOwn(c.wording, status) ? c.wording[status] : TEMPLATES.find((t) => t.id === status)?.text;
+export const textFor = (status, c = loadConfig(), project = null) => choose(c, { alert: status, project }).words.value;
 
 // The clip to play and the words in it: { file, line, live, note }. Tries what was asked for
 // first (Claude's own message, a project name, edited wording, a library voice), then the
@@ -658,31 +691,49 @@ export const textFor = (status, c = loadConfig()) => Object.hasOwn(c.wording, st
 // note says why the first choice wasn't possible ("no ElevenLabs key").
 // stream (a feed from alert): lets a long local line start playing after its first sentence;
 // the result then has stream (the pieces) and done (the finished clip) instead of file.
-export async function prepare(voice, status, { project = null, message = null, force = false, kind = null, stream = null, signal } = {}, c = loadConfig()) {
+// dry: work out the line without recording or playing anything; chars is then what the
+// first choice still needs.
+export async function prepare(voice, status, { project = null, message = null, force = false, kind = null, stream = null, signal, dry = false } = {}, c = loadConfig()) {
   const t = TEMPLATES.find((x) => x.id === status);
   const builtin = findClip(voice, status); // null for library voices
   const fallback = builtin ?? clipFor(voiceInfo(voice, c)?.fallback ?? FALLBACK_VOICE, status);
   const free = voiceInfo(voice, c)?.provider === "local";
   let note = null;
+  // Best first: the chosen greeting (with the name, then without), then the built-in "Hello.".
   const greetings = [];
-  if (namesProject(project, c)) {
-    if (free || nameRecorded(voice, project, c) || namesMadeToday() < MAX_NEW_NAMES_PER_DAY) greetings.push({ greet: projectGreeting(project, c), greetId: nameId(project) });
+  const best = greetingFor(status, c, project);
+  if (!best.named) greetings.push(best);
+  else {
+    if (free || nameRecorded(voice, project, c, status) || namesMadeToday() < MAX_NEW_NAMES_PER_DAY) greetings.push(best);
     else note = `the daily limit of ${MAX_NEW_NAMES_PER_DAY} new project names is reached`;
+    greetings.push(greetingFor(status, c, null));
   }
-  greetings.push({ greet: GREETING, greetId: "greeting", greetTrack: builtin });
-  const wording = textFor(status, c);
+  if (!greetings.some((g) => g.greet === GREETING)) greetings.push({ greet: GREETING, greetId: "greeting" });
+  for (const g of greetings) if (g.greet === GREETING) g.greetTrack = builtin;
+  const wording = textFor(status, c, project);
   const messages = [{ text: wording, msgId: status, msgTrack: wording === t.text ? builtin : null }];
   if (message && (c.live.enabled || force)) messages.unshift({ text: message, msgId: "live", fast: c.live.fast, live: true });
   else if (message) note = "live messages are switched off";
   // What the characters are logged as on the page: tests, Claude's lines, names, wording or new voices.
   const kindOf = (g, m) => kind ?? (force ? "test" : m.live ? "live" : g.greetId !== "greeting" ? "names" : builtin ? "wording" : "voices");
   const budget = force ? undefined : c.live.daily_chars;
+  let chars;
   for (const m of messages) {
     for (const g of greetings) {
       signal?.throwIfAborted();
-      const line = `${g.greet} ${m.text}`;
-      if (g.greetTrack && m.msgTrack) return { file: builtin, line, live: false, note };
+      const line = [g.greet, m.text].filter(Boolean).join(" ");
+      if (g.greetTrack && m.msgTrack) return { file: builtin, line, live: false, note, ...(dry && { chars: chars ?? 0 }) };
       const o = { ...g, ...m, budget, kind: kindOf(g, m), signal };
+      if (dry) {
+        chars ??= recording(voice, c, o).cost;
+        try {
+          recordable(voice, c, o);
+          return { line, live: Boolean(m.live), note, chars };
+        } catch (e) {
+          note ??= e.message;
+          continue;
+        }
+      }
       if (stream && !stream.used && m.live && streamable(voice, c, o)) {
         stream.used = true; // one try: a failure falls back to the clips below
         let started;
@@ -706,15 +757,20 @@ export async function prepare(voice, status, { project = null, message = null, f
       }
     }
   }
-  return { file: fallback, line: STATUSES[status], live: false, note };
+  return { file: fallback, line: STATUSES[status], live: false, note, ...(dry && { chars: chars ?? 0 }) };
 }
 
 // Characters needed to record these alerts in a voice ("Hello." + each line); 0 when
 // they're built in or already recorded.
 export function recordingCost(voice, c = loadConfig(), ids = Object.keys(STATUSES)) {
-  const track = (id) => findClip(voice, id);
-  const parts = ids.map((id) => ({ id, text: textFor(id, c), track: textFor(id, c) === TEMPLATES.find((t) => t.id === id).text ? track(id) : null }));
-  return costOf(voice, [{ id: "greeting", text: GREETING, track: track(ids[0]) }, ...parts]);
+  const parts = ids.flatMap((id) => {
+    const { greet, greetId } = greetingFor(id, c, null), text = textFor(id, c), track = findClip(voice, id);
+    return [
+      ...(greet ? [{ id: greetId, text: greet, track: greet === GREETING ? track : null }] : []),
+      { id, text, track: text === TEMPLATES.find((t) => t.id === id).text ? track : null },
+    ];
+  });
+  return costOf(voice, [...new Map(parts.map((p) => [`${p.id}\n${p.text}`, p])).values()]);
 }
 
 // Records these alerts in a voice now (a page action, so no daily budget). Returns the
@@ -735,6 +791,42 @@ export async function recordAlerts(voice, c = loadConfig(), ids = Object.keys(ST
 // Alerts are queued so overlapping calls never fight over the volume restore.
 let queue = Promise.resolve();
 
+// The words an agent's alert adds to the alert's own line: its where/need/why/more, or for
+// the local voice the chat title or project. "" when there are none.
+function saidFor(c, status, voice, { project, title = null, where, need, why, more, message, detail, force = false, hook = false }) {
+  const free = voiceInfo(voice, c)?.provider === "local";
+  const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
+  const thread = cleanTitle(title);
+  const knownProject = free && project && !greetingFor(status, c, project).named && !c.project_names.muted.includes(project) ? spokenName(project, c) : "";
+  const script = { detail: level, limit: maxChars(voice, c), place: c.say.place, title: thread };
+  // The voice or live switch may have changed since the hook queued this alert.
+  const said = !hook || (free && c.live.enabled) ? sayLine({ ...script, where, project: knownProject, need, why, more, message }) : "";
+  // Keep the existing local title for stock hook alerts. A missing hook payload
+  // falls back to the same status wording, even if a project is known.
+  const fallbackProject = hook ? "" : knownProject;
+  const placed = !said && c.say.place && free && (thread || fallbackProject)
+    ? sayLine({ ...script, project: fallbackProject, message: textFor(status, c, project) }) : "";
+  return { said: said || placed, thread, level };
+}
+
+const whyNot = (status, c, project, now, stop) => {
+  const until = quietEnd(now, stop);
+  return until ? quietMessage(until) : blockedReason(status, c, now, project);
+};
+
+// What an alert for this project would say right now and whether it would play, for the
+// settings page. Records nothing and plays nothing.
+export async function preview(status, project = null) {
+  const c = loadConfig(), now = Date.now(), fields = choose(c, { alert: status, project });
+  const voice = fields.voice.value, info = voiceInfo(voice, c);
+  const message = c.live.enabled ? saidFor(c, status, voice, { project }).said : "";
+  const { line, note, chars } = await prepare(voice, status, { project, message, dry: true }, c);
+  const reason = whyNot(status, c, project, now, stopState());
+  const paid = info && info.provider !== "local"
+    ? { provider: info.provider, chars, left: Math.max(0, c.live.daily_chars - spentToday(info.provider)) } : null;
+  return { alert: status, project, fields, line, note: note ?? null, plays: !reason, reason: reason ?? null, recording: paid };
+}
+
 // Checks guardrails, records the outcome and starts playback in the background.
 // force=true (test buttons) skips the guardrails but never the volume caps.
 // project: name to announce ("Hello from <project>."); message: Claude's own words to say
@@ -743,29 +835,17 @@ let queue = Promise.resolve();
 // The longest line Claude may say in a voice: the local voice's own limit, else the paid one.
 export const maxChars = (voice, c) => (voiceInfo(voice, c)?.provider === "local" ? c.local.max_chars : c.live.max_chars);
 
-export function alert(status, { repeat = 1, volume, force = false, preview = false, since = Date.now(), source = "claude", app = "other", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
+export function alert(status, { repeat = 1, volume, force = false, preview: previewing = false, since = Date.now(), source = "claude", app = "other", voice, project = null, title = null, where, need, why, more, message, detail, tune = null, meta = {} } = {}) {
   if (!Object.hasOwn(STATUSES, status)) return { ok: false, error: `Unknown status "${status}". Use one of: ${Object.keys(STATUSES).join(", ")}.` };
   const dir = playDir(), stop = stopState(dir);
   const c = loadConfig();
-  const useVoice = voice && listVoices(c).includes(voice) ? voice : c.voice;
+  const chosen = choose(c, { alert: status, project });
+  const useVoice = voice && listVoices(c).includes(voice) ? voice : chosen.voice.value;
   if (!clipFor(voiceInfo(useVoice, c)?.fallback ?? useVoice, status)) return { ok: false, error: `Voice "${useVoice}" has no clip for "${status}".` };
-  const thread = cleanTitle(title);
-  const free = voiceInfo(useVoice, c)?.provider === "local";
-  const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
-  const namedGreeting = namesProject(project, c);
-  const knownProject = free && project && !namedGreeting && !c.project_names.muted.includes(project) ? spokenName(project, c) : "";
-  const script = { detail: level, limit: maxChars(useVoice, c), place: c.say.place, title: thread };
-  const hook = source.startsWith("hook:");
-  // The voice or live switch may have changed since the hook queued this alert.
-  let said = !hook || (free && c.live.enabled) ? sayLine({ ...script, where, project: knownProject, need, why, more, message }) : "";
-  // Keep the existing local title for stock hook alerts. A missing hook payload
-  // falls back to the same status wording, even if a project is known.
-  const fallbackProject = hook ? "" : knownProject;
-  if (!said && c.say.place && free && (thread || fallbackProject)) {
-    said = sayLine({ ...script, project: fallbackProject, message: textFor(status, c) });
-  }
-  const now = Date.now(), until = preview ? null : quietEnd(now, stop);
-  const reason = until ? quietMessage(until) : (stop?.t > since && stop.t <= now) ? "you pressed Stop" : force ? null : blockedReason(status, c);
+  const { said, thread, level } = saidFor(c, status, useVoice, { project, title, where, need, why, more, message, detail, force, hook: source.startsWith("hook:") });
+  const now = Date.now(), until = previewing ? null : quietEnd(now, stop);
+  const reason = until ? quietMessage(until) : (stop?.t > since && stop.t <= now) ? "you pressed Stop"
+    : process.env.HEADS_UP_DISABLED === "1" ? "disabled by HEADS_UP_DISABLED=1" : force ? null : blockedReason(status, c, now, project);
   // Record before synthesis so Stop can see that notify_user already alerted.
   const id = reason ? undefined : randomUUID();
   const row = { status, source, app, voice: useVoice, ...(project && { project }), ...(thread && { thread }), ...meta, detail: level };
@@ -776,10 +856,10 @@ export function alert(status, { repeat = 1, volume, force = false, preview = fal
   const cancelled = () => {
     const current = playDir(), marker = stopState(current), now = Date.now();
     return (current === dir ? marker && stopId(marker) !== stopId(stop) : marker?.t > since && marker.t <= now) ||
-      (!preview && quietEnd(now, marker));
+      (!previewing && quietEnd(now, marker));
   };
   const vol = Number.isFinite(volume) ? Math.min(100, Math.max(0, volume)) : undefined;
-  const times = clamp(repeat, 1, 3, 1);
+  const times = Math.max(chosen.repeat.value, clamp(repeat, 1, 3, 1));
   // Recording starts now, in parallel with any alert still playing; playback waits its turn.
   const stream = feed(), render = new AbortController();
   const recording = prepare(useVoice, status, { project, message: said, force, stream, signal: render.signal }, c).catch((e) => ({
@@ -809,8 +889,9 @@ export function alert(status, { repeat = 1, volume, force = false, preview = fal
   queue = queue
     .then(async () => {
       const p = await prepared;
-      const bell = c.chime ? chime() : null;
-      const stopped = p.stopped ?? await play(sequence(p, times, bell), c, vol, { cancelled, force, tune, id: ticket, dir });
+      const bell = chimeFile(chosen.chime.value);
+      const own = { speakers: chosen.volume.speakers.value, headphones: chosen.volume.headphones.value };
+      const stopped = p.stopped ?? await play(sequence(p, times, bell), c, vol, { cancelled, force, tune, id: ticket, dir, chosen: own });
       if (stopped) stoppedLog = record({ status, source, app, voice: useVoice, ...(project && { project }), result: "stopped", reason: stopped });
     })
     .catch((e) => process.stderr.write(`heads-up: ${e.message}\n`))
@@ -819,7 +900,6 @@ export function alert(status, { repeat = 1, volume, force = false, preview = fal
       if (cancelled()) render.abort();
       try { if (dir) rmSync(join(dir, ticket), { force: true }); } catch {}
     });
-  const greet = namedGreeting ? projectGreeting(project, c) : GREETING;
-  const line = `${greet} ${said && (c.live.enabled || force) ? said : textFor(status, c)}`;
+  const line = [greetingFor(status, c, project).greet, said && (c.live.enabled || force) ? said : chosen.words.value].filter(Boolean).join(" ");
   return { ok: true, played: true, line, prepared, done: queue.then(() => Promise.all([described ?? logged, stoppedLog])) };
 }

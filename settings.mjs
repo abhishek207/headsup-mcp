@@ -7,8 +7,8 @@ import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync 
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ConfigValueError, inspectConfig, patchConfig } from "./config.mjs";
-import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, clipFor, currentLocation, detectorProblems, findClip, getVolume, idleSeconds, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, playbackState, probeDetectors, recordAlerts, recordingCost, configProblem, updateConfig, resumePlayback, spokenName, stopPlaying, textFor } from "./core.mjs";
+import { BANNED, CHIMES, ConfigValueError, inspectConfig, patchConfig, resetSetting, setOverrides } from "./config.mjs";
+import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, chimeFile, clipFor, currentLocation, detectorProblems, findClip, getVolume, greetingFor, idleSeconds, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, playbackState, preview, probeDetectors, recordAlerts, recordingCost, resolveChoices, configProblem, updateConfig, resumePlayback, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
 import { MAC } from "./platform/common.mjs";
 import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
@@ -55,7 +55,7 @@ async function state() {
   // Overall state: ignore per-alert switches (shown separately) and away
   // detection (you're always at the keyboard while using this page).
   const allOn = Object.fromEntries(Object.keys(config.statuses).map((s) => [s, true]));
-  const reason = blockedReason("completed", { ...config, statuses: allOn, away: { ...config.away, enabled: false } });
+  const reason = blockedReason("completed", { ...config, statuses: allOn, alerts: undefined, away: { ...config.away, enabled: false } });
   return {
     config,
     popup: { mac: mac(), ready: trayReady(), approval, running: config.tray.enabled && trayRunning(),
@@ -66,6 +66,9 @@ async function state() {
     voiceInfo: readJson("voices.json", {}),
     templates: TEMPLATES,
     hardCap: HARD_CAP,
+    chimes: CHIMES,
+    // The names of the per-alert and per-project settings that are set.
+    set: setOverrides(config).map((row) => row[0]),
     here: currentLocation(config),
     // Cooldown is pacing between alerts, not a reason the page should look "silent".
     blocked: reason && !reason.startsWith("cooldown") ? reason : null,
@@ -97,18 +100,19 @@ async function state() {
   };
 }
 
-// Projects seen in the alert log, plus any with a saved alias or mute.
+// Projects seen in the alert log, plus any with a saved alias, mute or choice of their own.
 function projects(c) {
-  const names = new Set([
+  const seen = [
     ...loadHistory().map((h) => h.project).filter(Boolean),
     ...Object.keys(c.project_names.aliases),
     ...c.project_names.muted,
-  ]);
-  return [...names].filter(isProjectName).sort((a, b) => a.localeCompare(b)).map((name) => ({
+  ].filter(isProjectName);
+  return [...new Set([...seen, ...Object.keys(c.projects ?? {})])].sort((a, b) => a.localeCompare(b)).map((name) => ({
     name,
     spoken: spokenName(name, c),
     alias: c.project_names.aliases[name] ?? "",
     muted: c.project_names.muted.includes(name),
+    enabled: c.projects?.[name]?.enabled !== false,
     recorded: nameRecorded(c.voice, name, c),
   }));
 }
@@ -129,6 +133,12 @@ const TEST_PARTS = [
 ];
 const capText = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) || null : null);
 
+// A project name from the page, matched exactly. Null when none is given.
+const projectParam = (v) => {
+  if (BANNED.has(v)) throw httpError(400, "unknown project");
+  return capText(v, 80);
+};
+
 export function parseTestBody(body) {
   if (body.detail !== undefined && body.detail !== null && !SAY_LEVELS.includes(body.detail)) {
     throw httpError(400, "unknown detail level");
@@ -136,14 +146,14 @@ export function parseTestBody(body) {
   if (body.tune !== undefined && body.tune !== null && !TEST_TUNES.includes(body.tune)) {
     throw httpError(400, "unknown sound target");
   }
-  const status = typeof body.status === "string" && TEMPLATES.some((t) => t.id === body.status) ? body.status : null;
-  if (!status) throw httpError(400, "unknown status");
+  const status = body.status ?? body.alert;
+  if (!TEMPLATES.some((t) => t.id === status)) throw httpError(400, "unknown status");
   const opts = {
     force: true,
     preview: body.preview !== false,
     source: "settings test",
     voice: typeof body.voice === "string" ? body.voice.slice(0, 80) : undefined,
-    project: capText(body.project, 80),
+    project: projectParam(body.project),
     message: capText(body.message, 2000),
   };
   for (const [key, max] of TEST_PARTS) {
@@ -242,7 +252,7 @@ const server = createServer(async (req, res) => {
       if (!listVoices(c).includes(voice) || !TEMPLATES.some((t) => t.id === id)) return json(404, { error: "unknown clip" });
       // The recorded version if the wording or voice isn't built in, else the built-in track.
       const text = textFor(id, c);
-      const own = composed(voice, { greet: GREETING, greetId: "greeting", text, msgId: id }, c);
+      const own = composed(voice, { ...greetingFor(id, c, null), text, msgId: id }, c);
       const builtIn = text === TEMPLATES.find((t) => t.id === id).text && findClip(voice, id);
       const file = own ?? builtIn ?? clipFor(voiceInfo(voice, c)?.fallback ?? voice, id);
       if (!file) return json(404, { error: "missing clip" });
@@ -250,7 +260,8 @@ const server = createServer(async (req, res) => {
       return createReadStream(file).pipe(res);
     }
     if (req.method === "POST" && url.pathname === "/api/config") {
-      const { themeIfMissing, location, answer, ...patch } = await readBody(req);
+      const { themeIfMissing, location, answer, reset, ...patch } = await readBody(req);
+      if (reset !== undefined && typeof reset !== "string") return json(400, { error: "Reset takes one setting name." });
       const { enabled, start_at_login } = patch.tray ?? {};
       if (mac() && (enabled ?? start_at_login) !== undefined) {
         const now = loadConfig(), next = patchConfig(now, patch).tray;
@@ -270,7 +281,8 @@ const server = createServer(async (req, res) => {
           if (location.remove) patch.locations = c.locations.filter((l) => l.mac !== mac);
           else if (!c.locations.some((l) => l.mac === mac)) patch.locations = [...c.locations, { mac, name: location.name }];
         }
-        return patchConfig(c, patch);
+        const next = patchConfig(c, patch);
+        return reset === undefined ? next : resetSetting(next, reset);
       });
       if (patch.muted_until === null) resumePlayback();
       return json(200, await state());
@@ -296,6 +308,19 @@ const server = createServer(async (req, res) => {
         catch (e) { if (enabled) revokePopup(); throw e; }
       } finally { if (approvalPrompt === ctrl) approvalPrompt = null; }
       return json(200, await state());
+    }
+    // What an alert would say for a project, whether it would play, and why. Records and plays nothing.
+    if (req.method === "POST" && url.pathname === "/api/resolve") {
+      const { alert: id, project } = await readBody(req);
+      if (!TEMPLATES.some((t) => t.id === id)) return json(400, { error: "unknown alert" });
+      return json(200, await preview(id, projectParam(project)));
+    }
+    // The chimes that ship with Heads-up, so the page can play a sample.
+    if (req.method === "GET" && url.pathname === "/api/chime") {
+      const name = url.searchParams.get("name");
+      if (!CHIMES.includes(name) || name === "system") return json(404, { error: "unknown chime" });
+      res.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "max-age=3600" });
+      return createReadStream(chimeFile(name)).pipe(res);
     }
     if (req.method === "GET" && url.pathname === "/api/playing") return json(200, playbackState());
     if (req.method === "POST" && url.pathname === "/api/stop") return json(200, stopPlaying(await readBody(req)));
@@ -348,7 +373,7 @@ const server = createServer(async (req, res) => {
       const { id, text } = await readBody(req);
       if (!TEMPLATES.some((t) => t.id === id)) return json(400, { error: "unknown alert" });
       const next = updateConfig((c) => patchConfig(c, { alerts: { [id]: { words: text } } }));
-      const r = next.wording[id] ? await recordAlerts(next.voice, next, [id], "wording") : { spent: 0, note: null };
+      const r = next.wording[id] ? await recordAlerts(resolveChoices(next, { alert: id }).voice.value, next, [id], "wording") : { spent: 0, note: null };
       return json(200, { ...r, state: await state() });
     }
     // Provider keys go straight into the OS key store; they're never stored in config or sent back.
