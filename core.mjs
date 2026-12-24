@@ -46,8 +46,12 @@ function readJson(path, fallback) {
 // Every voice the user can pick: the built-in ones, then library voices they added.
 export const listVoices = (c = null) => [...builtinVoices(), ...(c?.custom_voices ?? []).map((v) => v.id)];
 
-export const findClip = (voice, status) =>
-  ["mp3", "wav", "m4a", "aiff"].map((ext) => join(VOICES, voice, `${status}.${ext}`)).find(existsSync);
+export function findClip(voice, status) {
+  for (const ext of ["mp3", "wav", "m4a", "aiff"]) {
+    const file = join(VOICES, voice, `${status}.${ext}`);
+    if (existsSync(file)) return file;
+  }
+}
 export const clipFor = (voice, status) => findClip(voice, status) ?? findClip(FALLBACK_VOICE, status);
 
 export function currentLocation(c = loadConfig(), nets = currentNetworks()) {
@@ -766,15 +770,20 @@ export async function prepare(voice, status, { project = null, message = null, f
 
 // Characters needed to record these alerts in a voice ("Hello." + each line); 0 when
 // they're built in or already recorded.
-export function recordingCost(voice, c = loadConfig(), ids = Object.keys(STATUSES)) {
-  const parts = ids.flatMap((id) => {
-    const { greet, greetId } = greetingFor(id, c, null), text = textFor(id, c), track = findClip(voice, id);
-    return [
-      ...(greet ? [{ id: greetId, text: greet, track: greet === GREETING ? track : null }] : []),
-      { id, text, track: text === TEMPLATES.find((t) => t.id === id).text ? track : null },
-    ];
-  });
-  return costOf(voice, [...new Map(parts.map((p) => [`${p.id}\n${p.text}`, p])).values()]);
+export const recordingCost = (voice, c = loadConfig(), ids = Object.keys(STATUSES)) => recordingCosts([voice], c, ids)[voice];
+// The same for several voices at once: { voice: characters }. The words are worked out only once.
+export function recordingCosts(voices, c = loadConfig(), ids = Object.keys(STATUSES)) {
+  const lines = ids.map((id) => ({ id, ...greetingFor(id, c, null), text: textFor(id, c), standard: TEMPLATES.find((t) => t.id === id).text }));
+  return Object.fromEntries(voices.map((voice) => {
+    const parts = lines.flatMap(({ id, greet, greetId, text, standard }) => {
+      const track = findClip(voice, id);
+      return [
+        ...(greet ? [{ id: greetId, text: greet, track: greet === GREETING ? track : null }] : []),
+        { id, text, track: text === standard ? track : null },
+      ];
+    });
+    return [voice, costOf(voice, [...new Map(parts.map((p) => [`${p.id}\n${p.text}`, p])).values()])];
+  }));
 }
 
 // Records these alerts in a voice now (a page action, so no daily budget). Returns the

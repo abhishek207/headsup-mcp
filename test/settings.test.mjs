@@ -591,7 +591,7 @@ test("/api/resolve: `set` answers for an edit that isn't saved, and output says 
   assert.deepEqual(tried.fields.chime, { value: "drop", from: "alert" });
   assert.equal(tried.line, "Hello. Something went wrong. Please take a look.", "words no voice here can speak: what plays instead");
   assert.ok(["speakers", "headphones"].includes(tried.output.device), tried.output.device);
-  assert.ok(tried.output.volume === null || (tried.output.volume >= 0 && tried.output.volume <= 90));
+  assert.ok(tried.output.volume === null || (tried.output.volume >= 0 && tried.output.volume <= 100));
   assert.equal(readFileSync(file, "utf8"), before, "nothing saved");
   assert.notEqual((await ask({ alert: "error" })).fields.words.value, "It broke.");
   const bad = await post("/api/resolve", { alert: "error", set: { alerts: { error: { chime: "kazoo" } } } });

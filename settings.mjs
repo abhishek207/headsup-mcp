@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BANNED, CHIMES, ConfigValueError, DEFAULTS, inspectConfig, normalize, patchConfig, resetSetting, setOverrides } from "./config.mjs";
-import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, chimeFile, clipFor, currentLocation, detectorProblems, findClip, getVolume, greetingFor, idleSeconds, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, playbackState, preview, probeDetectors, recordAlerts, recordingCost, resolveChoices, configProblem, updateConfig, resumePlayback, spokenName, stopPlaying, textFor } from "./core.mjs";
+import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, chimeFile, clipFor, currentLocation, detectorProblems, findClip, getVolume, greetingFor, idleSeconds, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, playbackState, preview, probeDetectors, recordAlerts, recordingCosts, resolveChoices, configProblem, updateConfig, resumePlayback, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
 import { MAC } from "./platform/common.mjs";
 import { buildReport, formatIssueBody, isIssueUrl, issueUrl } from "./report.mjs";
@@ -97,7 +97,7 @@ async function state() {
     usage: usageSummary(),
     account: { elevenlabs: keys.elevenlabs ? await elevenAccount() : null },
     // Characters still needed to record every alert in each voice (built-in voices: only edited lines).
-    recordCost: Object.fromEntries(listVoices(config).map((v) => [v, recordingCost(v, config)])),
+    recordCost: recordingCosts(listVoices(config), config),
     // The user's instructions for agents, exactly as agents will read them.
     agents: { max: AGENT_INSTRUCTIONS_MAX, preview: agentInstructions(config) },
     config_problem,
