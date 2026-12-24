@@ -247,8 +247,7 @@ function overrideRowsIn(c) {
 }
 // The override rows that hold a value.
 export const setOverrides = (c) => overrideRowsIn(c).filter((row) => get(c, row[5]) !== undefined);
-const setting = new Map([...rows, ...legacyProjects, ...TEMPLATES.flatMap(({ id }) => overrideRows("alert", ["alerts", id]))]
-  .flatMap((row) => [[row[0], row], ...(row[4] ? [[row[4], row]] : [])]));
+const setting = new Map([...rows, ...legacyProjects].flatMap((row) => [[row[0], row], ...(row[4] ? [[row[4], row]] : [])]));
 setting.set("hooks.idle_reminder", setting.get("remind.enabled"));
 const numeric = (allowed) => Array.isArray(allowed) && typeof allowed[0] === "number";
 const limits = ([lo, hi, step = 1]) => `Number from ${lo} to ${hi} (${step === 1 ? "whole numbers" : `steps of ${step}`})`;
@@ -729,7 +728,9 @@ function closest(name) {
     }
     return line.at(-1);
   };
-  return [...setting.keys()].map((key) => [key, distance(key)]).reduce((a, b) => a[1] <= b[1] ? a : b)[0];
+  // Every alert's own settings are built only when asked for: at load they'd slow every start.
+  const alerts = TEMPLATES.flatMap(({ id }) => overrideRows("alert", ["alerts", id]).map((row) => row[0]));
+  return [...setting.keys(), ...alerts].map((key) => [key, distance(key)]).reduce((a, b) => a[1] <= b[1] ? a : b)[0];
 }
 function parseValue(text, allowed) {
   if (text === undefined) return undefined;
@@ -744,6 +745,9 @@ function parseValue(text, allowed) {
 function rowFor(name = "") {
   if (reserved(name)) throw new ConfigValueError(ANSWER_HELP);
   if (setting.has(name)) return setting.get(name);
+  const id = name.match(/^alerts\.(\w+)\./)?.[1];
+  const own = Object.hasOwn(STATUSES, id) && overrideRows("alert", ["alerts", id]).find((r) => r[0] === name);
+  if (own) return own;
   const fields = (level) => LEVELS[level].join("|").replaceAll(".", "\\.");
   const inAlert = name.match(new RegExp(`^projects\\.([\\s\\S]*)\\.alerts\\.(${Object.keys(STATUSES).join("|")})\\.(?:${fields("projectAlert")})$`));
   const match = inAlert ?? name.match(new RegExp(`^projects\\.([\\s\\S]*)\\.(?:say_name|spoken_name|${fields("project")})$`));
@@ -757,7 +761,7 @@ function rowFor(name = "") {
     if (row) return row;
   }
   const suggestion = closest(name);
-  throw new ConfigValueError(`Unknown setting "${name}". Did you mean ${suggestion}? Allowed: ${allowedText(setting.get(suggestion)[2], builtinVoices())}.`);
+  throw new ConfigValueError(`Unknown setting "${name}". Did you mean ${suggestion}? Allowed: ${allowedText(rowFor(suggestion)[2], builtinVoices())}.`);
 }
 
 // Clear one setting, on an open config: a default comes back, an override is removed.
