@@ -62,7 +62,7 @@ if (event === "UserPromptSubmit") {
   log(`${tag} turn started`);
   process.exit(0);
 }
-const { alert, loadConfig, loadHistory, projectFor, sessionKey, sessionTitle } = await import("./core.mjs");
+const { alert, loadConfig, loadHistory, projectFor, resolveChoices, sessionKey, sessionTitle } = await import("./core.mjs");
 const { cleanTitle, permissionWords, stopWords } = await import("./say.mjs");
 const { cleanMessage, voiceInfo } = await import("./speech.mjs");
 const cwd = typeof input.cwd === "string" ? input.cwd : null;
@@ -103,7 +103,9 @@ if (playing) {
 
 let c;
 try { c = loadConfig(); } catch (e) { storageError(e); process.exit(0); }
-const liveLocal = c.live.enabled && voiceInfo(c.voice, c)?.provider === "local";
+// Whether this alert speaks in the local voice, which can say richer lines. Voices can differ
+// by alert and project.
+const liveLocal = (id) => c.live.enabled && voiceInfo(resolveChoices(c, { alert: id, project: projectFor(cwd) }).voice.value, c)?.provider === "local";
 
 function readTurns() {
   try {
@@ -194,14 +196,14 @@ function notificationAlert({ notification_type: type, message = "" }) {
 if (event === "Notification") {
   const id = notificationAlert(input);
   log(`${tag} type=${input.notification_type ?? "-"} -> ${id ?? "no alert"}`);
-  if (id) play(id, null, { message: input.message, live: liveLocal && Boolean(sessionId) });
+  if (id) play(id, null, { message: input.message, live: liveLocal(id) && Boolean(sessionId) });
 } else if (event === "PermissionRequest") {
   const id = c.hooks.permission ? "approval" : null;
   const tool = typeof input.tool_name === "string" && /^[\w.-]{1,170}$/.test(input.tool_name) ? input.tool_name : null;
   const words = permissionWords(tool, input.tool_input);
   const kind = /^(AskUserQuestion|request_user_input)([._].*)?$|[._]request_user_input([._].*)?$/i.test(tool) ? "question" : /^ExitPlanMode$/i.test(tool) ? "plan" : "permission";
   const row = request(kind, tool, words?.need ?? "I need your approval.");
-  const parts = id && liveLocal ? words : null;
+  const parts = id && liveLocal(id) ? words : null;
   if (args.includes("--stash-permission")) {
     stash(sessionId, parts && { tool: input.tool_name, ...parts });
   } else {
@@ -224,9 +226,11 @@ if (event === "Notification") {
     // Claude already called notify_user this turn and chose the alert; don't double up.
     log(`${tag} turn ${secs}s, Claude already alerted`);
   } else {
-    const parts = liveLocal ? (words ?? stopWords(last)) : null;
+    const rich = words ?? stopWords(last);
     const isQuestion = typeof last === "string" && last.trim().endsWith("?");
-    const id = parts?.status ?? (isQuestion ? "input" : "completed");
+    const stock = isQuestion ? "input" : "completed";
+    const parts = liveLocal(rich?.status ?? stock) ? rich : null;
+    const id = parts?.status ?? stock;
     log(`${tag} turn ${secs}s -> ${id}`);
     play(id, parts, null, row?.id);
   }

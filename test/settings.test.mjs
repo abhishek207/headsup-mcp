@@ -168,9 +168,10 @@ test("settings API: Stop answers whether anything was playing, and cross-site St
   assert.match(second.message, /Quiet until/);
   assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, second.quietUntil);
   const automatic = await post("/api/test", { status: "completed", preview: false });
-  assert.equal(JSON.parse(automatic.body).played, false, "save previews respect quiet");
+  assert.match(JSON.parse(automatic.body).note, /^Quiet until/, "save previews respect quiet");
   const preview = await post("/api/test", { status: "completed" });
-  assert.equal(JSON.parse(preview.body).played, true, "the page's Play button still works");
+  // Play gets past quiet time; this server's kill switch is what stops it.
+  assert.deepEqual(JSON.parse(preview.body), { played: false, note: "disabled by HEADS_UP_DISABLED=1" }, "quiet doesn't stop the Play button");
   await post("/api/config", { muted_until: null });
   assert.equal(JSON.parse((await http("GET", "/api/playing")).body).quietUntil, null);
 });
@@ -289,12 +290,12 @@ test("settings API: POST /api/test validates detail, tune and message parts stri
   for (const detail of SAY_LEVELS) {
     const r = await post("/api/test", { status: "review", detail, where: "Kosh", need: "Need review.", why: "Two tests failed.", more: "Refund timed out.", extra: "ignored" });
     assert.equal(r.status, 200, detail);
-    assert.equal(JSON.parse(r.body).played, true);
+    assert.match(JSON.parse(r.body).note, /HEADS_UP_DISABLED/, "accepted, and the kill switch holds");
   }
   for (const tune of ["headphones", "speakers"]) {
     const r = await post("/api/test", { status: "completed", tune, repeat: 3, volume: 100 });
     assert.equal(r.status, 200, tune);
-    assert.equal(JSON.parse(r.body).played, true);
+    assert.match(JSON.parse(r.body).note, /HEADS_UP_DISABLED/);
   }
   for (const bad of ["huge", "", "__proto__", "constructor", 1]) {
     assert.equal((await post("/api/test", { status: "review", detail: bad })).status, 400, "detail=" + bad);
@@ -497,4 +498,55 @@ test("settings API: rejected values match CLI diagnostics and preserve the file"
     assert.equal(JSON.parse(response.body).error, JSON.parse(checked.stdout).error, name);
   }
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("/api/resolve: the winning values, the words and why it would not play, with nothing recorded", async () => {
+  const save = await post("/api/config", { greeting: { text: "Hi" }, projects: { "my.app": { greeting: "Boss", volume: { speakers: 55 }, alerts: { approval: { chime: "bell", words: "Look." } } } } });
+  assert.equal(save.status, 200, save.body);
+  const history = async () => JSON.parse((await http("GET", "/api/state")).body).history.length;
+  const before = await history();
+  const r = await post("/api/resolve", { alert: "approval", project: "my.app" });
+  assert.equal(r.status, 200, r.body);
+  const answer = JSON.parse(r.body);
+  assert.deepEqual(answer.fields.greeting, { value: "Boss", from: "project" });
+  assert.deepEqual(answer.fields.chime, { value: "bell", from: "project alert" });
+  assert.deepEqual(answer.fields.volume.speakers, { value: 55, from: "project" });
+  assert.deepEqual(answer.fields.volume.headphones, { value: null, from: "everything" });
+  assert.deepEqual([answer.plays, answer.reason], [false, "disabled by HEADS_UP_DISABLED=1"]);
+  assert.equal(typeof answer.line, "string");
+  assert.equal(await history(), before);
+  assert.equal(JSON.parse((await post("/api/resolve", { alert: "approval" })).body).fields.greeting.value, "Hi");
+  for (const body of [{}, { alert: "nope" }, { alert: "approval", project: "__proto__" }]) assert.equal((await post("/api/resolve", body)).status, 400, JSON.stringify(body));
+  for (const headers of [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }, { host: "evil.example" }]) {
+    assert.equal((await post("/api/resolve", { alert: "approval" }, headers)).status, 403, JSON.stringify(headers));
+  }
+});
+
+test("/api/config and /api/state: set names, projects, chimes, and resetting one field", async () => {
+  const state = async () => JSON.parse((await http("GET", "/api/state")).body);
+  await post("/api/config", { alerts: { approval: { repeat: 2 } }, projects: { Solo: { enabled: false } } });
+  let s = await state();
+  assert.deepEqual(s.chimes, ["system", "soft", "bell", "wood", "drop"]);
+  assert.ok(s.set.includes("alerts.approval.repeat") && s.set.includes("projects.Solo.enabled"), s.set.join());
+  assert.equal(s.config.alerts.approval.repeat, 2);
+  assert.equal(s.projects.find((p) => p.name === "Solo").enabled, false);
+  const r = await post("/api/config", { reset: "projects.Solo.enabled" });
+  assert.equal(r.status, 200, r.body);
+  s = await state();
+  assert.ok(!s.set.includes("projects.Solo.enabled"));
+  assert.equal(s.config.projects?.Solo, undefined);
+  for (const reset of ["nope", "projects.__proto__.chime", "answer.popup", 7]) assert.equal((await post("/api/config", { reset })).status, 400, String(reset));
+  const bad = await post("/api/config", { alerts: { approval: { chime: "kazoo" } } });
+  assert.equal(bad.status, 400, bad.body);
+});
+
+test("/api/chime serves the four chimes, and /api/test takes an alert name", async () => {
+  for (const name of ["soft", "bell", "wood", "drop"]) {
+    const r = await http("GET", `/api/chime?name=${name}`);
+    assert.deepEqual([r.status, r.headers["content-type"]], [200, "audio/mpeg"], name);
+  }
+  for (const name of ["system", "../paths.mjs", ""]) assert.equal((await http("GET", `/api/chime?name=${encodeURIComponent(name)}`)).status, 404, name);
+  assert.equal(parseTestBody({ alert: "approval", project: "my.app", voice: "indian-male" }).status, "approval");
+  const r = await post("/api/test", { alert: "approval", project: "my.app", voice: "indian-male", preview: false });
+  assert.match(r.body, /HEADS_UP_DISABLED/);
 });

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { DATA } from "./paths.mjs";
 import { takeFileLock, withFileLock } from "./storage.mjs";
 import { reminderMark, listWaiting } from "./requests.mjs";
+import { resolve } from "./config.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const lock = join(DATA, "reminder-lock-0");
@@ -16,14 +17,18 @@ export function startReminder() {
   } catch {}
 }
 
+const remindsAny = (c) => c.statuses.reminder || Object.values(c.projects ?? {}).some((p) => p.alerts?.reminder?.enabled);
+
 export async function remindDue(c, alert) {
-  if (!c.remind.enabled || !c.enabled || !c.statuses.reminder) return null;
+  // The reminder can be off for everything and on for one project, or the other way round.
+  if (!c.remind.enabled || !c.enabled || !remindsAny(c)) return null;
   let next = Infinity;
   for (const row of listWaiting({ reminders: true })) {
     const due = Date.parse(row.t) + c.remind.after_minutes * 60_000;
     const tool = row.kind !== "text";
     if (due > Date.now()) next = Math.min(next, due);
-    else if (reminderMark(row.id, "reminded") && (tool ? c.hooks.permission : c.hooks.long_turn)) {
+    else if (reminderMark(row.id, "reminded") && resolve(c, { alert: "reminder", project: row.project }).enabled.value
+      && (tool ? c.hooks.permission : c.hooks.long_turn)) {
       await alert(row.alarm === "approval" ? "approval" : "input", { source: "hook:Reminder", app: row.app, project: row.project, title: row.title,
         need: row.need, meta: { session: row.session } }).done;
     }
@@ -42,7 +47,7 @@ if (process.argv[1] === script && process.argv[2] === "--worker") {
       for (;;) {
         const c = loadConfig();
         const next = await remindDue(c, alert);
-        if (next === null) { retry = c.remind.enabled && c.enabled && c.statuses.reminder; break; }
+        if (next === null) { retry = c.remind.enabled && c.enabled && remindsAny(c); break; }
         await new Promise((ok) => {
           const timer = setTimeout(ok, Math.max(0, next - Date.now()));
           wake = () => { clearTimeout(timer); ok(); };

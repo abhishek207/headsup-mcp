@@ -230,11 +230,14 @@ export const LOCAL_FX = "acompressor=threshold=-34dB:ratio=4:attack=3:release=60
 const joinArgs = (greetFile, msgFile, out, local) => {
   const trim = "silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse";
   const fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono";
+  const master = `${local ? LOCAL_FX : ""}loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.15[o]`;
   return [
     "-y", "-loglevel", "error",
-    "-i", greetFile, "-i", msgFile,
+    ...(greetFile ? ["-i", greetFile] : []), "-i", msgFile,
     "-filter_complex",
-    `[0:a]${fmt},${trim}[g];[1:a]${fmt},${trim}[m];anullsrc=r=44100:cl=mono,atrim=0:${PAUSE_S}[p];[g][p][m]concat=n=3:v=0:a=1,${local ? LOCAL_FX : ""}loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.15[o]`,
+    // No greeting file: the message alone, trimmed and levelled the same way.
+    greetFile ? `[0:a]${fmt},${trim}[g];[1:a]${fmt},${trim}[m];anullsrc=r=44100:cl=mono,atrim=0:${PAUSE_S}[p];[g][p][m]concat=n=3:v=0:a=1,${master}`
+      : `[0:a]${fmt},${trim},${master}`,
     "-map", "[o]", "-ar", "44100", "-ac", "1", "-b:a", "128k", out,
   ];
 };
