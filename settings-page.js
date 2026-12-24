@@ -521,8 +521,8 @@ function hear(alert, project, big) {
   const speaker = voiceOf(voice.value);
 
   return `<section class="${cls}${h.plays ? "" : " silent"}${playing(id) ? " live" : ""}" aria-label="You will hear">
-    <div class="hear-top"><h3>You will hear</h3>${head}<span class="r">${device === "headphones" ? "In"
-      : "On"} ${device}</span></div>
+    <div class="hear-top"><h3>You will hear</h3>${head}<span class="r">${S.device.name === "unknown" ? ""
+      : (device === "headphones" ? "In " : "On ") + device}</span></div>
     <div class="score">
       ${part("chime", chime.from, "chime", chime.value, chime.value === "off" ? "No chime" : CHIMES[chime.value])}
       ${part(named || "greeting", named ? "project" : greeting.from, hello ? "voice" : "flat", hello,
@@ -1203,8 +1203,8 @@ function status() {
   if (S.blocked) return S.config.enabled ? ["amber", "Silent", why(S.blocked)]
     : ["off", "Off", "No alerts until you turn it on."];
   if (S.config.away.enabled) return ["on", "Ready", "Alerts play when you step away."];
-  return ["on", "Ready", `Alerts play ${S.device.headphones && S.device.name !== "unknown" ? "in your headphones"
-    : "out loud"}.`];
+  return ["on", "Ready", S.device.name === "unknown" ? "Alerts are on."
+    : `Alerts play ${S.device.headphones ? "in your headphones" : "out loud"}.`];
 }
 const areaName = () => AREAS.find(([id]) => id === M.area)?.[1] ?? "Changed";
 const MUTES = [["15", "15 minutes"], ["60", "1 hour"], ["240", "4 hours"], ["am", "Until 8 in the morning"]];
@@ -2103,7 +2103,10 @@ document.addEventListener("keydown", (e) => {
   }
   if (key === "Enter") {
     const act = ENTER[el.dataset.k ?? el.id];
-    if (act) return $(`[data-act="${act}"]`, el.closest(".row")).click();
+    if (act) {
+      e.preventDefault(); // else the same key press answers the question this may open
+      return $(`[data-act="${act}"]`, el.closest(".row")).click();
+    }
     if (el.dataset.k === "agent_instructions" && (e.metaKey || e.ctrlKey)) return $('[data-act="saveDraft"]').click();
     if (el.dataset.ch && el.matches("input:not([type]), [type=number]")) return el.dispatchEvent(new Event("change",
       { bubbles: true }));

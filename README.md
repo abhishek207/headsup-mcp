@@ -26,7 +26,7 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
   - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
   - Quiet hours, a gap between alerts, and an hourly limit.
 - **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
-- **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only.
+- **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only. Change anything for every alert, one alert, one project, or one alert in one project. "You will hear" shows what an alert will say and where each part comes from, and Changed lists what you set, with a reset on each line.
 
 ## Requirements
 
@@ -218,7 +218,7 @@ With live speech on and the free local voice selected, permission and long-turn 
 
 ### Instructions for agents
 
-The settings page has a box where you tell agents when to alert you and what to say, for example "Start with what you need from me, then name the task" or "Don't alert me for tasks that took under 5 minutes". Heads-up keeps the text in its own config and hands it to every agent when a session starts, in the MCP server's instructions and the `notify_user` tool description. Nothing is written into your CLAUDE.md or skill files, so plugin updates never wipe it. Sessions already open pick up a change after a restart. Your switches, quiet times and volume caps still decide what plays.
+On the settings page, Agents has a box where you tell agents when to alert you and what to say, for example "Start with what you need from me, then name the task" or "Don't alert me for tasks that took under 5 minutes". Heads-up keeps the text in its own config and hands it to every agent when a session starts, in the MCP server's instructions and the `notify_user` tool description. Nothing is written into your CLAUDE.md or skill files, so plugin updates never wipe it. Sessions already open pick up a change after a restart. Your switches, quiet times and volume caps still decide what plays.
 
 ## Let your agent change the settings
 
@@ -226,7 +226,7 @@ With the plugin installed, ask your agent "Keep Heads-up quiet from 11 at night 
 
 ## Local voice
 
-A free voice that runs on your computer, for people who want project names and Claude's own words without paying for a key. It's off until you download it. On the settings page, under Local voice, play the sample of each model and of each of the 12 voices, download the one you like, then pick one of its 12 voices under Voice, "On this Mac" ("On this computer" on Linux, "On this PC" on Windows). It runs on macOS (Apple silicon and Intel) and Linux (x64 and arm64). Windows x64 is early and has yet to run on a real PC. From a terminal: `headsup local install` (full quality) or `headsup local install small`.
+A free voice that runs on your computer, for people who want project names and Claude's own words without paying for a key. It's off until you download it. On the settings page, open Voices, play the sample of each size, download the one you like, then choose Add a voice to hear its 12 voices and add one. It runs on macOS (Apple silicon and Intel) and Linux (x64 and arm64). Windows x64 is early and has yet to run on a real PC. From a terminal: `headsup local install` (full quality) or `headsup local install small`.
 
 | Model | Sound | Download | On disk | Each new line (M4 MacBook Air) |
 |---|---|---|---|---|
@@ -298,7 +298,7 @@ No. The built-in alerts play without a key. If you want spoken project names or 
 ## Troubleshooting
 
 - `hook.log` in the data folder has one line per hook decision and why.
-- The settings page's "Recent alerts" shows every alert, played or skipped, with the reason.
+- Recent on the settings page shows the last alerts, played or skipped, with the reason.
 - `HEADS_UP_DISABLED=1` silences everything for one process (handy for tests).
 - "No sound output on this machine" means Heads-up found no sound server (an SSH session, a container, a Linux box without PipeWire or PulseAudio). If sound does reach you some other way, set `HEADS_UP_ASSUME_AUDIO=1`.
 - Linux: `headsup status` says which detectors can't see anything on your desktop (Do Not Disturb on some desktops, idle time on KDE Wayland), and those checks are simply skipped there.
