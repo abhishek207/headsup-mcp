@@ -68,7 +68,7 @@ To clear one field so it follows the level above again (or goes back to its defa
 
 ## POST /api/resolve
 
-Records nothing and plays nothing. Body: `{"alert":"review","project":"kosh"}` (`project` is optional).
+Records nothing and plays nothing. Body: `{"alert":"review","project":"kosh"}` (`project` is optional). An unknown alert or a reserved project name answers 400.
 
 ```jsonc
 {
