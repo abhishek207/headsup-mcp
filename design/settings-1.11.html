@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heads-up settings</title>
+<script>
+  try { const t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+</script>
+<style>
+  /* Heads-up 1.11. Glass is only for what floats: the areas, the top bar, the sheet and menus.
+     Rows sit straight on the page. The "You will hear" display is made of the logo's own
+     material, warm charcoal with a lilac to rose ping, and is the only dark object in light mode.
+     One accent means "yours" or "on". Amber means "silent". */
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Inter, system-ui, sans-serif;
+    --base: #F0EEF6; --wash-a: rgba(140, 118, 232, .26); --wash-b: rgba(186, 150, 226, .22);
+    --glass: rgba(255, 255, 255, .60); --sheet: rgba(252, 251, 255, .82); --menu: rgba(255, 255, 255, .94);
+    --edge: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 0 0 .5px rgba(255, 255, 255, .6);
+    --lift: 0 1px 2px rgba(38, 24, 92, .05), 0 18px 44px -20px rgba(38, 24, 92, .30);
+    --ink: #1C1830; --ink-2: #514B69; --ink-3: #625C7A;
+    --accent-a: #4B37C6; --accent-b: #7A3CD6; --accent: linear-gradient(120deg, var(--accent-a), var(--accent-b)); --on-accent: #fff;
+    --accent-ink: #4A33B4; --accent-soft: rgba(91, 63, 208, .10);
+    --amber: #844600; --amber-soft: rgba(233, 156, 36, .20); --amber-dot: #C26B00;
+    --field: rgba(255, 255, 255, .86); --fill: rgba(56, 38, 120, .075); --fill-2: rgba(56, 38, 120, .13);
+    --raise: #fff; --raise-lift: 0 1px 3px rgba(38, 24, 92, .18); --line: rgba(56, 38, 120, .10);
+    --track: rgba(56, 38, 120, .20); --field-line: rgba(56, 38, 120, .14);
+    --screen: linear-gradient(165deg, #2C2624, #1B1716); --screen-lift: 0 1px 2px rgba(30, 20, 20, .25), 0 16px 32px -18px rgba(30, 18, 30, .55);
+    color-scheme: light;
+  }
+  /* Dark: warm charcoal, no blue, no glow, no edge lines. Depth is fill and shadow only.
+     The real page repeats this block once under prefers-color-scheme; here a two-line script sets data-theme. */
+  :root[data-theme="dark"] {
+    --base: #131110; --wash-a: rgba(214, 150, 190, .055); --wash-b: rgba(255, 214, 170, .035);
+    --glass: rgba(43, 39, 36, .72); --sheet: rgba(38, 34, 32, .90); --menu: rgba(54, 49, 46, .97);
+    --edge: 0 0 0 transparent; --lift: 0 1px 2px rgba(0, 0, 0, .35), 0 22px 48px -20px rgba(0, 0, 0, .75);
+    --ink: #F4EFEB; --ink-2: #C0B7AF; --ink-3: #A99F97;
+    --accent-a: #C6A5FF; --accent-b: #F2A3CD; --on-accent: #1E1318;
+    --accent-ink: #D9C1FF; --accent-soft: rgba(212, 176, 255, .13);
+    --amber: #F7BF55; --amber-soft: rgba(247, 191, 85, .14); --amber-dot: #F7BF55;
+    --field: rgba(255, 242, 230, .075); --fill: rgba(255, 240, 228, .055); --fill-2: rgba(255, 240, 228, .105);
+    --raise: rgba(255, 240, 228, .17); --raise-lift: 0 1px 3px rgba(0, 0, 0, .35); --line: rgba(255, 240, 228, .055);
+    --track: rgba(255, 240, 228, .17); --field-line: transparent;
+    --screen: linear-gradient(165deg, #211D1B, #181413); --screen-lift: 0 1px 2px rgba(0, 0, 0, .3);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding: 90px 0 40px; }
+  body { margin: 0; background: var(--base); color: var(--ink); font: 400 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: radial-gradient(70vw 60vh at 0 0, var(--wash-a), transparent 70%), radial-gradient(60vw 70vh at 100% 100%, var(--wash-b), transparent 70%); }
+  button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; text-align: left; }
+  h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; } ul, ol { list-style: none; }
+  a { color: var(--accent-ink); }
+  :focus-visible { outline: 2.5px solid var(--accent-ink); outline-offset: 2px; border-radius: 8px; }
+  svg { display: block; flex: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .num, time, input[type=number], input[type=time] { font-variant-numeric: tabular-nums; }
+  .glass { background: var(--glass); -webkit-backdrop-filter: blur(30px) saturate(170%); backdrop-filter: blur(30px) saturate(170%); box-shadow: var(--edge), var(--lift); }
+
+  /* Frame */
+  .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; gap: 0 28px; padding: 12px; }
+  .app.open { grid-template-columns: 248px minmax(0, 1fr) 440px; }
+  .side { position: sticky; top: 12px; height: calc(100vh - 24px); border-radius: 22px; padding: 16px 12px 12px; display: flex; flex-direction: column; overflow: auto; scrollbar-width: none; }
+  main { min-width: 0; container-type: inline-size; padding-bottom: 80px; }
+  .page, .bar { max-width: 980px; margin-inline: auto; }
+  .page { padding: 0 18px; }
+  .scrim { display: none; }
+  .sheet { position: sticky; top: 12px; height: calc(100vh - 24px); border-radius: 22px; background: var(--sheet); display: flex; flex-direction: column; overflow: hidden; }
+  .sheet:focus { outline: none; }
+
+  /* Left: status and areas */
+  .brand { display: flex; align-items: center; gap: 9px; padding: 0 8px; font-weight: 600; }
+  .brand .logo { width: 26px; height: 26px; }
+  .brand .switch { margin-left: auto; }
+  .status { padding: 16px 8px 12px; }
+  .status b { display: flex; align-items: center; gap: 9px; font-size: 21px; font-weight: 700; letter-spacing: -.022em; line-height: 1.2; }
+  .status p { margin-top: 4px; font-size: 13px; color: var(--ink-2); line-height: 1.4; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; }
+  [data-tone=amber] .dot { background: var(--amber-dot); } [data-tone=off] .dot { background: none; box-shadow: inset 0 0 0 2px var(--ink-3); }
+  .quick { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 4px 12px; }
+  .quick .btn { width: 100%; }
+  nav ul { display: grid; gap: 1px; }
+  nav a { white-space: nowrap; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 10px; color: var(--ink); text-decoration: none; font-weight: 500; }
+  nav a svg { color: var(--ink-2); }
+  nav a:hover { background: var(--fill); }
+  nav a[aria-current] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+  nav a[aria-current] svg { color: inherit; }
+  nav .n { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--accent-ink); }
+  .foot { margin-top: auto; padding: 14px 4px 0; display: grid; gap: 8px; }
+  .link { color: var(--accent-ink); font-weight: 550; } .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .foot .link { padding: 4px 6px; font-size: 13px; color: var(--ink-2); }
+  .phonebar, .phonewhy { display: none; }
+
+  /* Top bar */
+  .bar { position: sticky; top: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 8px 8px 18px; border-radius: 17px; margin-bottom: 24px; }
+  .bar h1 { font-size: 19px; font-weight: 700; letter-spacing: -.02em; margin-right: auto; white-space: nowrap; }
+  .bar .btn { flex: none; }
+  .find { position: relative; flex: 0 1 260px; min-width: 120px; }
+  .find > svg { position: absolute; left: 11px; top: 11px; color: var(--ink-2); pointer-events: none; }
+  .find input { width: 100%; padding-left: 33px; }
+  .hits { position: absolute; top: 44px; right: 0; width: min(400px, calc(100vw - 32px)); padding: 6px; border-radius: 16px; z-index: 30; max-height: 400px; overflow: auto; }
+  .hits button { display: block; width: 100%; padding: 8px 12px; border-radius: 10px; }
+  .hits button small { display: block; color: var(--ink-2); font-size: 12.5px; }
+  .hits button:hover, .hits button.on { background: var(--accent-soft); }
+  .hits p { padding: 10px 12px; color: var(--ink-2); font-size: 13px; }
+  .menu, .hits { background: var(--menu); box-shadow: var(--edge), var(--lift); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); }
+  .menu { position: absolute; top: 44px; left: 4px; z-index: 30; min-width: 232px; padding: 6px; border-radius: 14px; }
+  .menu button { display: block; width: 100%; padding: 8px 12px; border-radius: 9px; font-weight: 500; } .menu button:hover { background: var(--accent-soft); }
+  .menu p { padding: 6px 12px; font-size: 12.5px; color: var(--ink-2); }
+
+  /* Controls */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 11px; background: var(--fill-2); font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+  .btn:hover { background: color-mix(in srgb, var(--ink) 9%, var(--fill-2)); }
+  .btn.main { background: var(--accent); color: var(--on-accent); } .btn.main:hover { filter: brightness(1.07); }
+  .bar .num { color: var(--accent-ink); }
+  .btn.on { background: var(--accent-soft); color: var(--accent-ink); }
+  .btn.quiet { background: none; color: var(--ink-2); } .btn.quiet:hover { background: var(--fill); }
+  .btn.amber { background: var(--amber-soft); color: var(--amber); }
+  .btn[disabled] { color: var(--ink-3); background: var(--fill); cursor: default; filter: none; }
+  .round { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); flex: none; }
+  .round:hover { background: var(--fill-2); color: var(--ink); }
+  .switch { position: relative; width: 40px; height: 24px; flex: none; display: inline-block; }
+  .switch input { position: absolute; inset: -6px; width: calc(100% + 12px); height: calc(100% + 12px); margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+  .switch i { position: absolute; inset: 0; border-radius: 12px; background: var(--track); transition: background .18s; }
+  .switch i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(20, 10, 30, .3); transition: transform .22s cubic-bezier(.3, 1.3, .6, 1); }
+  .switch input:checked + i { background: var(--accent); } .switch input:checked + i::after { transform: translateX(16px); }
+  .switch input:focus-visible + i { outline: 2.5px solid var(--accent-ink); outline-offset: 2px; }
+  .switch input:disabled + i { opacity: .5; }
+  .in, select.in { height: 36px; padding: 0 11px; border-radius: 11px; border: 1px solid var(--field-line); background: var(--field); min-width: 0; }
+  textarea.in { height: auto; padding: 9px 11px; line-height: 1.45; resize: vertical; display: block; width: 100%; }
+  .in::placeholder { color: var(--ink-3); opacity: 1; } .in:focus { outline: 2.5px solid var(--accent-ink); outline-offset: -1px; }
+  .in.dflt { color: var(--ink-2); }
+  input[type=number].in { width: 74px; } input[type=time].in { width: 104px; } input[type=time]::-webkit-calendar-picker-indicator { display: none; }
+  .pickbox { position: relative; flex: 1; min-width: 0; } .pickbox select { width: 100%; appearance: none; -webkit-appearance: none; padding-right: 30px; text-overflow: ellipsis; }
+  .pickbox svg { position: absolute; right: 11px; top: 13px; color: var(--ink-2); pointer-events: none; }
+  select option, select optgroup { background: #fff; color: #1C1830; } [data-theme=dark] option, [data-theme=dark] optgroup { background: #2B2724; color: #F4EFEB; }
+  .unit { color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; border-radius: 11px; background: var(--fill-2); min-width: 0; }
+  .seg label { position: relative; } .seg input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; width: 100%; height: 100%; }
+  .seg span { display: grid; place-items: center; height: 30px; padding: 0 9px; border-radius: 8.5px; font-size: 13px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
+  .seg input:hover + span { color: var(--ink); }
+  .seg input:checked + span { background: var(--raise); color: var(--ink); font-weight: 600; box-shadow: var(--raise-lift); }
+  .seg.mine input:checked + span { color: var(--accent-ink); }
+  .seg input:focus-visible + span { outline: 2.5px solid var(--accent-ink); outline-offset: 1px; }
+  .slide { display: flex; align-items: center; gap: 12px; } .slide output { width: 40px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type=range] { appearance: none; -webkit-appearance: none; flex: 1; width: 100%; min-width: 0; height: 24px; margin: 0; background: none; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 5px; background: linear-gradient(90deg, var(--lit, var(--ink-3)) var(--p, 50%), var(--track) 0); }
+  input[type=range]::-moz-range-track { height: 5px; border-radius: 5px; background: linear-gradient(90deg, var(--lit, var(--ink-3)) var(--p, 50%), var(--track) 0); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -7.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(20, 10, 30, .35), 0 0 0 .5px rgba(20, 10, 30, .12); }
+  input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(20, 10, 30, .35); }
+  .mine input[type=range], input[type=range].mine { --lit: var(--accent-ink); }
+
+  /* Page rows */
+  section.sec { margin-bottom: 34px; }
+  .sec h2, .grp { font-size: 15px; font-weight: 650; letter-spacing: -.008em; }
+  .sec > :is(h2, .headline) + p, .lede { color: var(--ink-2); max-width: 64ch; margin-top: 2px; }
+  .lede { margin: -6px 0 24px; }
+  .rows { margin-top: 2px; }
+  .row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 18px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
+  .rows > .row:first-child { border-top-color: transparent; }
+  .row .t { font-weight: 550; } .row .d { color: var(--ink-2); font-size: 13px; max-width: 62ch; text-wrap: pretty; }
+  .row .ctl { display: flex; align-items: center; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+  .row.tall { grid-template-columns: minmax(0, 1fr); row-gap: 10px; } .row.tall .ctl { justify-content: flex-start; }
+  .headline .ctl { flex: none; flex-wrap: nowrap; }
+  .state { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+  button.state { color: var(--accent-ink); font-weight: 600; padding: 3px 0; } button.state:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .mark::before { content: ""; position: absolute; left: -13px; top: 13px; bottom: 13px; width: 3px; border-radius: 3px; background: var(--accent-ink); }
+  .flash { animation: flash 1.6s ease-out; } @keyframes flash { 0%, 40% { background: var(--accent-soft); } }
+
+  /* Rows that open the sheet */
+  .item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 54px; padding: 7px 12px; margin: 0 -12px; border-radius: 13px; }
+  .item:hover { background: var(--fill); } .item.sel { background: var(--accent-soft); }
+  .item .open { font-weight: 600; } .item .open::after { content: ""; position: absolute; inset: 0; border-radius: 13px; }
+  .item .open:focus-visible { outline: none; } .item .open:focus-visible::after { outline: 2.5px solid var(--accent-ink); outline-offset: -2px; }
+  .item .d { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .end { display: flex; align-items: center; gap: 8px; } .item .end > :is(button, .switch) { z-index: 1; }
+  .item .has { font-size: 13px; color: var(--ink-3); text-align: right; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 4px; } .item .has.yes { color: var(--accent-ink); font-weight: 600; } .has .few { display: none; }
+  .item.off .open { color: var(--ink-2); } .item.off .open { font-weight: 500; }
+  .tag { font-size: 12.5px; font-weight: 600; color: var(--amber); margin-left: 8px; }
+  .grp { margin: 24px 0 4px; } .rows + .grp { margin-top: 28px; }
+
+  /* You will hear */
+  .hear { background: var(--screen); box-shadow: var(--screen-lift); color: #F6F0EC; border-radius: 18px; padding: 15px 16px 14px; --dim: #BDB1A9; }
+  .hear :focus-visible { outline-color: #E3CBFF; }
+  .hear-top { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; font-size: 13px; color: var(--dim); } .hear-top h3 { font-size: 13px; font-weight: 650; color: #F6F0EC; } .hear-top .r { margin-left: auto; }
+  .score { display: grid; grid-template-columns: 68px 92px minmax(0, 1fr) 68px; gap: 0 8px; margin: 10px -5px 0; }
+  .score button { min-width: 0; padding: 4px 5px 5px; border-radius: 10px; } .score button:hover, .fact:hover { background: rgba(255, 240, 230, .07); }
+  .bars { display: flex; align-items: center; gap: 2px; height: 66px; overflow: hidden; }
+  .bars i { flex: none; width: 3px; border-radius: 2px; background: #8A7E77; transition: height .25s; }
+  .mineseg .bars i { background: linear-gradient(#FBC3DC, #BE9BFF); } .bars i.done { background: #fff; }
+  .hear b { display: block; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .hear small { display: block; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .hear .mineseg small { color: #DCC2FF; }
+  .say { font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: -.018em; margin: 12px 0 12px; text-wrap: balance; overflow-wrap: anywhere; } .say span { color: var(--dim); }
+  .hear-foot, .hear-foot div { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; } .hear-foot div { gap: 2px; flex-wrap: nowrap; margin-left: -6px; } .hero .hear-foot { gap: 6px 22px; }
+  .play { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 12px; border-radius: 12px; background: linear-gradient(120deg, #C6A5FF, #F2A3CD); color: #1E1318; font-weight: 650; white-space: nowrap; } .play:hover { filter: brightness(1.07); }
+  .fact { flex: none; padding: 4px 6px; border-radius: 9px; min-width: 0; }
+  .hush { display: flex; gap: 8px; margin-top: 12px; padding: 9px 11px; border-radius: 11px; background: rgba(247, 191, 85, .15); color: #FBD48B; font-size: 13px; line-height: 1.4; } .hush svg { margin-top: 1px; }
+  .cost { margin-top: 12px; font-size: 13px; line-height: 1.45; color: #D9CFC8; }
+  .silent .bars i { height: 3px !important; background: #8A7E77; }
+  .hero { padding: 22px 24px 20px; border-radius: 22px; } .hero .bars { height: 104px; } .hero .say { font-size: 29px; margin: 18px 0 18px; letter-spacing: -.026em; } .hero .score { grid-template-columns: 104px 150px minmax(0, 1fr) 104px; gap: 0 14px; margin-top: 14px; } .hero .hear-top, .hero h3 { font-size: 14px; }
+  .hero .pick { color: #F6F0EC; font-weight: 600; }
+
+  /* Sheet */
+  .sheet header { display: flex; align-items: flex-start; gap: 8px; padding: 16px 12px 10px 20px; } .sheet header > div { flex: 1; min-width: 0; }
+  .sheet h2 { font-size: 20px; font-weight: 700; letter-spacing: -.022em; line-height: 1.3; } .sheet h2 .in-word { color: var(--ink-2); font-weight: 500; }
+  .sheet header p { color: var(--ink-2); font-size: 13px; margin-top: 1px; }
+  .body { overflow: auto; padding: 4px 20px 28px; flex: 1; scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+  .pick { position: relative; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 7px; } .pick select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 14px; font-weight: 400; letter-spacing: 0; }
+  .pick svg { opacity: .65; } .pick:hover { background: var(--fill); } .pick:focus-within { outline: 2.5px solid var(--accent-ink); outline-offset: 2px; } .hear .pick:focus-within { outline-color: #E3CBFF; } .hear .pick:hover { background: rgba(255, 240, 230, .09); }
+  .fld { position: relative; padding: 14px 0 0; } .fld .mark::before { left: -11px; }
+  .fld.mark::before { left: -12px; top: 16px; bottom: 2px; }
+  .fh { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; } .fh .t { font-weight: 600; } .fh .state { margin-left: auto; } .fh .count { font-size: 12.5px; color: var(--ink-3); }
+  .fld.line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; } .fld.line .t { font-weight: 600; } .fld.line .d { font-size: 13px; color: var(--ink-2); }
+  .hint { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; line-height: 1.45; }
+  .body h3.grp { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .paid { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--fill); font-size: 13px; color: var(--ink-2); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+  .paid b { color: var(--ink); font-weight: 600; }
+
+  /* Quiet times */
+  .week { display: grid; grid-template-columns: 34px 1fr; gap: 5px 8px; margin: 14px 0 6px; font-size: 12px; color: var(--ink-2); }
+  .week .day { position: relative; height: 18px; border-radius: 6px; background: var(--fill); overflow: hidden; } .week .day i { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--ink-3) 62%, transparent); } .week .day i.x { background: var(--accent-ink); opacity: .75; }
+  .week .now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  .week .hrs { display: flex; justify-content: space-between; } .week .today { color: var(--ink); font-weight: 600; }
+  .win { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 8px 0; } .win + .btn { margin-top: 6px; }
+  .days { display: flex; gap: 3px; } .days label { position: relative; } .days input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+  .days span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: var(--fill-2); font-size: 12.5px; font-weight: 600; color: var(--ink-2); } .days input:checked + span { background: var(--accent-ink); color: var(--base); } .days input:focus-visible + span { outline: 2.5px solid var(--accent-ink); outline-offset: 2px; }
+
+  /* Volume: three stops on one line */
+  .levels { position: relative; height: 24px; margin: 10px 0 8px; } .levels input { position: absolute; inset: 0; pointer-events: none; --p: 0% !important; }
+  .levels input::-webkit-slider-runnable-track { background: none; } .levels input::-moz-range-track { background: none; } .levels input::-webkit-slider-thumb { pointer-events: auto; } .levels input::-moz-range-thumb { pointer-events: auto; }
+  .levels input[data-stop=target]::-webkit-slider-thumb { background: var(--accent-ink); box-shadow: 0 0 0 3px #fff, 0 1px 5px 3px rgba(20, 10, 30, .3); width: 16px; height: 16px; margin-top: -5.5px; }
+  .levels input[data-stop=target]::-moz-range-thumb { background: var(--accent-ink); box-shadow: 0 0 0 3px #fff; width: 15px; height: 15px; }
+  .levels .rail { position: absolute; left: 0; right: 0; top: 9.5px; height: 5px; border-radius: 5px; background: var(--track); } .levels .rail i { position: absolute; top: 0; bottom: 0; border-radius: 5px; background: var(--accent-ink); opacity: .55; }
+  .stops { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; font-size: 13px; color: var(--ink-2); } .stops b { display: block; color: var(--ink); font-weight: 600; } .stops label { display: grid; gap: 4px; } .stops .in { width: 70px; }
+
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 9px 18px; margin-top: 12px; } .facts dt { color: var(--ink-2); } .facts dd { text-align: right; font-weight: 550; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 52px; margin-top: 32px; }
+  .headline { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .log { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 0 10px; padding: 9px 12px; margin: 0 -12px; border-radius: 12px; position: relative; } .log:hover { background: var(--fill); } .log time { color: var(--ink-2); font-size: 13px; padding-top: 1px; } .log .open { font-weight: 550; } .log .open::after { content: ""; position: absolute; inset: 0; } .log .d { font-size: 13px; color: var(--ink-2); } .log.miss .open { font-weight: 500; color: var(--ink-2); }
+  .log .why { color: var(--amber); }
+  .meter { height: 8px; border-radius: 8px; background: var(--track); overflow: hidden; margin: 12px 0 8px; } .meter i { display: block; height: 100%; background: var(--accent-ink); border-radius: 8px; }
+  .notice { display: flex; gap: 12px; align-items: center; padding: 13px 16px; border-radius: 15px; background: var(--amber-soft); margin-bottom: 20px; } .notice div { flex: 1; } .notice b { font-weight: 650; } .notice p { font-size: 13px; color: var(--ink-2); } code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .empty { padding: 44px 0; text-align: center; color: var(--ink-2); } .empty b { display: block; font-size: 17px; color: var(--ink); margin-bottom: 4px; }
+  .try { padding: 12px 14px; border-radius: 13px; background: var(--fill); display: flex; gap: 14px; align-items: center; justify-content: space-between; }
+  .ideas { display: grid; gap: 2px; margin: 8px 0; } .ideas button { padding: 5px 0; font-size: 13px; color: var(--accent-ink); font-weight: 500; } .ideas button[disabled] { color: var(--ink-3); cursor: default; }
+  details summary { cursor: pointer; font-weight: 550; padding: 6px 0; } details pre { margin: 6px 0; padding: 12px 14px; border-radius: 12px; background: var(--fill); font: 13px/1.5 var(--font); white-space: pre-wrap; }
+  .voice { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 50px; padding: 5px 12px; margin: 0 -12px; border-radius: 12px; position: relative; } .voice:hover { background: var(--fill); }
+  .voice > input { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); } .voice > input:checked { background: var(--on-accent); box-shadow: inset 0 0 0 6px var(--accent-ink); } .voice > input::after { content: ""; position: absolute; inset: 0; border-radius: 12px; cursor: pointer; }
+  .voice .end { display: flex; gap: 6px; align-items: center; z-index: 1; } .voice .t { font-weight: 600; } .voice .d { font-size: 13px; color: var(--ink-2); }
+  .vgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 44px; margin-top: 6px; }
+  .desk { display: grid; place-items: center; padding: 30px 16px; margin-top: 10px; border-radius: 20px; background: var(--fill); } .desk.no .card { opacity: .5; }
+  .card { width: min(410px, 100%); padding: 16px 18px 18px; border-radius: 20px; background: var(--menu); box-shadow: var(--lift); font-size: 13px; color: var(--ink-2); } .card b { display: block; margin-top: 8px; font-size: 17px; font-weight: 700; letter-spacing: -.02em; color: var(--ink); } .card code { display: block; margin: 12px 0 14px; padding: 11px 13px; border-radius: 12px; background: var(--fill); color: var(--ink); } .card .btn { height: 34px; margin-right: 6px; border-radius: 17px; cursor: default; }
+  footer { margin-top: 40px; font-size: 12.5px; color: var(--ink-3); }
+
+  dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border: 0; border-radius: 22px; background: var(--menu); color: var(--ink); box-shadow: var(--edge), var(--lift); } dialog::backdrop { background: rgba(15, 10, 14, .42); }
+  dialog h2 { font-size: 19px; font-weight: 700; letter-spacing: -.02em; } dialog p { color: var(--ink-2); margin: 6px 0 14px; } dialog label.l { display: grid; gap: 5px; margin-bottom: 12px; font-weight: 550; } dialog .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+  #toast { position: fixed; left: 50%; bottom: 22px; translate: -50% 12px; opacity: 0; visibility: hidden; z-index: 60; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 14px; background: #2A2422; color: #F6F0EC; font-weight: 500; box-shadow: var(--lift); transition: opacity .18s, translate .18s, visibility .18s; max-width: calc(100vw - 24px); } #toast.show { opacity: 1; translate: -50% 0; visibility: visible; } #toast button { color: #DCC2FF; font-weight: 650; }
+  [data-theme=dark] #toast { background: #463F3A; }
+  @media (prefers-reduced-motion: no-preference) { .app.open .sheet.enter { animation: slip .26s cubic-bezier(.2, .8, .2, 1); } @keyframes slip { from { transform: translateX(26px); opacity: 0; } } }
+
+  /* Narrow middle column: when the sheet is docked, or on small screens */
+  @container (max-width: 560px) { .has .few { display: inline; } .has .few + span { display: none; } .two, .vgrid { grid-template-columns: 1fr; } .two { gap: 30px; } }
+  @container (max-width: 460px) {
+    .item .play1 { display: none; } .item .has:not(.yes) { display: none; }
+    .row:not(.keep) { grid-template-columns: minmax(0, 1fr); } .row:not(.keep) .ctl { justify-content: flex-start; } .row > .ctl .state { order: 9; }
+    .find { min-width: 92px; } .bar { padding-left: 14px; }
+  }
+  @media (max-width: 1239px) { .hear-foot { column-gap: 8px; } .app, .app.open { gap: 0 16px; } .app { grid-template-columns: 230px minmax(0, 1fr); } .app.open { grid-template-columns: 230px minmax(0, 1fr) 400px; } }
+  @media (max-width: 999px) {
+    .app.open { grid-template-columns: 230px minmax(0, 1fr); }
+    .sheet { position: fixed; right: 12px; bottom: 12px; height: auto; width: min(430px, calc(100vw - 24px)); z-index: 40; background: var(--menu); }
+    .scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(20, 12, 24, .28); }
+    .hero .say { font-size: 24px; } .hero .score { grid-template-columns: 70px 100px minmax(0, 1fr) 70px; gap: 0 8px; }
+  }
+  @media (max-width: 719px) {
+    .app, .app.open { display: block; padding: 0 16px; }
+    .side { position: sticky; top: 8px; height: auto; z-index: 20; margin: 8px -8px 14px; padding: 8px 10px; border-radius: 17px; overflow: visible; }
+    .side > .brand, .side > .status, .side > .quick { display: none; }
+    .phonebar { display: flex; align-items: center; gap: 4px; } .phonebar .areas { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 8px; font-size: 16px; font-weight: 700; letter-spacing: -.02em; margin-right: auto; min-width: 0; } .areas span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .phonebar .switch { margin: 0 4px; } .phonebar .round { width: 36px; } .phonebar .menuwrap { position: relative; } .phonebar .menu { left: auto; right: -60px; } .phonewhy { display: block; padding: 0 8px 4px; font-size: 13px; color: var(--ink-2); } [data-tone=amber] + .phonewhy { color: var(--amber); }
+    .side nav, .side .foot { display: none; } .side.menu-open nav, .side.menu-open .foot { display: block; } .side.menu-open nav { padding-top: 8px; } .side.menu-open .foot { padding-top: 10px; } .side.menu-open nav a { height: 42px; } .side.menu-open { background: var(--menu); }
+    .bar { position: static; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 0; margin-bottom: 16px; } .page { padding: 0; } .bar h1 { display: none; } .find { flex: 1; } .hits { left: 0; right: auto; }
+    .sheet { inset: 0; width: auto; border-radius: 0; background: var(--base); } .scrim { display: none; }
+    .hero { padding: 16px; margin: 0 -4px; } .hero .bars { height: 66px; } .hero .say { font-size: 21px; margin: 14px 0; } .hear-top .r { margin-left: 0; width: 100%; }
+    .hits { width: calc(100vw - 32px); } .round { width: 40px; height: 40px; } .in { font-size: 16px; } input[type=time].in { width: 116px; } input[type=number].in { width: 88px; } .win .days { width: 100%; }
+    .mark::before { left: -10px; }
+  }
+  @media (max-width: 400px) { .score, .hero .score { grid-template-columns: 62px 78px minmax(0, 1fr) 58px; gap: 0 2px; margin-inline: -3px; } .score button { padding-inline: 3px; } .seg span { padding: 0 5px; font-size: 12.5px; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+  @media (prefers-reduced-transparency: reduce) { .glass, .menu, .hits { background: var(--menu); -webkit-backdrop-filter: none; backdrop-filter: none; } .sheet { background: var(--menu); } }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="side glass" id="side"></div>
+  <main id="main"></main>
+  <div class="scrim" id="scrim" data-act="close" hidden></div>
+  <aside class="sheet glass" id="sheet" tabindex="-1" hidden></aside>
+</div>
+<dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<div id="toast" role="status"></div>
+<script>
+/* ---------- What exists ---------- */
+const ALERTS = [
+  ["review", "Review", "I need your review.", "Work is ready for you to look at", 0], ["feedback", "Feedback", "I need your feedback.", "An agent wants your opinion", 0],
+  ["input", "Input needed", "I need your input.", "An agent needs information or a decision", 0], ["approval", "Approval", "I need your approval to continue.", "An agent is waiting for permission", 0],
+  ["question", "Question", "I have a quick question for you.", "A short question", 0], ["blocked", "Stuck", "I'm stuck, and I need your help.", "An agent cannot go on without you", 0],
+  ["sign_in", "Sign-in needed", "I need you to sign in.", "A login step needs you", 0], ["reminder", "Reminder", "I'm still waiting on you.", "An earlier question is still open", 0],
+  ["completed", "Task complete", "I've completed the task.", "The work is done", 1], ["tests_passed", "Tests passed", "All the tests are passing.", "A test run finished well", 1],
+  ["deployed", "Deployed", "The deployment is live.", "A release went out", 1], ["pr_ready", "Pull request ready", "The pull request is ready.", "A pull request is open for you", 1],
+  ["next_task", "Ready for next task", "I'm ready for the next task.", "An agent has nothing left to do", 1],
+  ["error", "Error", "Something went wrong. Please take a look.", "Something broke", 2], ["tests_failed", "Tests failed", "Some tests are failing.", "A test run failed", 2],
+  ["deploy_failed", "Deploy failed", "The deployment failed.", "A release failed", 2], ["limit_warning", "Near usage limit", "I'm close to my usage limit.", "Your plan is nearly used up", 2],
+  ["limit_reached", "Usage limit hit", "I've hit my usage limit.", "Work stopped because your plan is used up", 2],
+  ["long_task", "Long task started", "This will take a while. I'll let you know when it's done.", "You can step away", 3], ["progress", "Progress update", "Quick update. I'm still working on it.", "A long task is still running", 3],
+].map(([id, name, words, when, group]) => ({ id, name, words, when, group }));
+const GROUPS = ["Needs you", "Finished", "Problems", "Updates"], A = Object.fromEntries(ALERTS.map((a) => [a.id, a]));
+const PROVIDER = { elevenlabs: "ElevenLabs", sarvam: "Sarvam", local: "On this Mac, free" };
+const V = Object.fromEntries([
+  ["american-male", "Brian", "American", "male", "elevenlabs", 1], ["american-female", "Sarah", "American", "female", "elevenlabs", 1], ["british-male", "George", "British", "male", "elevenlabs", 1],
+  ["british-female", "Alice", "British", "female", "elevenlabs", 1], ["australian-male", "Charlie", "Australian", "male", "elevenlabs", 1], ["indian-male", "Aditya", "Indian", "male", "sarvam", 1], ["indian-female", "Priya", "Indian", "female", "sarvam", 1],
+  ["local-am_michael", "Michael", "American", "male", "local", 0], ["el-river", "River", "American", "neutral", "elevenlabs", 0],
+].map(([id, name, accent, gender, provider, built]) => [id, { id, name, accent, gender, provider, built }]));
+const CHIMES = [["off", "Off"], ["system", "System"], ["soft", "Soft"], ["bell", "Bell"], ["wood", "Wood"], ["drop", "Drop"]], TIMES = [[1, "Once"], [2, "Twice"], [3, "3 times"]];
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], HARD = { speakers: 90, headphones: 50 };
+const AREAS = [["overview", "Overview", "M3 12h2l2-6 3 12 3-9 2 5h4"], ["alerts", "Alerts", "M6 9a5 5 0 0110 0c0 5 2 6 2 6H4s2-1 2-6M9.5 18a1.6 1.6 0 003 0"], ["projects", "Projects", "M3 7a2 2 0 012-2h3l2 2h7a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2z"],
+  ["voices", "Voices", "M11 3a2.5 2.5 0 012.5 2.5v5a2.5 2.5 0 01-5 0v-5A2.5 2.5 0 0111 3M5.5 10.5a5.5 5.5 0 0011 0M11 16v3"], ["sound", "Sound", "M4 9v4h3l4 3V6L7 9zM14 8.5a4 4 0 010 5M16.5 6a7.5 7.5 0 010 10"], ["quiet", "Quiet times", "M18 13A7.5 7.5 0 118.500 4 6 6 0 0018 13z"],
+  ["agents", "Agents", "M4 5h14v9H10l-4 3.500V14H4z"], ["popup", "Popup and menu bar", "M3 5h16v12H3zM3 8.500h16M12 12h4"], ["keys", "Keys and budget", "M8 14a3.500 3.500 0 113.200-5H19v3h-2v2h-3v-2h-2.800A3.500 3.500 0 018 14z"], ["recent", "Recent", "M11 4a7 7 0 107 7M11 7v4l3 2M18 4v4h-4"]];
+
+/* Every single setting: key, area, section, title, help, kind, default, options.
+   The rows, the search and the Changed view are all built from this one table. */
+const SET = [
+  ["greeting", "alerts", "The start of every alert", "Main greeting", "Said before the words. Leave it empty for no greeting.", "text", "Hello", { max: 40 }],
+  ["say_project_names", "projects", "Names", "Say the project name", "“Hello from atlas” instead of just “Hello”.", "bool", false],
+  ["voice", "voices", "Main voice", "Main voice", "Used unless an alert or a project has its own.", "own", "american-male", { show: (v) => V[v].name }],
+  ["local.speed", "voices", "Free voice on this Mac", "Speaking speed", "How fast the free voice talks. Lines are made again at the new speed.", "range", 1, { min: .7, max: 1.5, step: .05, unit: "×" }],
+  ["local.max_chars", "voices", "Free voice on this Mac", "Longest line in the free voice", "Longer lines are cut at a word.", "num", 1000, { min: 40, max: 2000, unit: "characters" }],
+  ["volume.auto", "sound", "Volume", "Adjust the volume for alerts", "Your own volume comes back right after. Off plays at whatever your Mac is set to.", "bool", true],
+  ["volume.speakers", "sound", "Volume", "On speakers", "", "own", [50, 65, 80], { show: (v) => v.join(", ") + "%" }],
+  ["volume.headphones", "sound", "Volume", "In headphones", "", "own", [15, 25, 35], { show: (v) => v.join(", ") + "%" }],
+  ["chime", "sound", "Chime and repeat", "Chime", "A short sound before the voice, so you don't miss the first word.", "seg", "system", { opts: CHIMES, tall: 1 }],
+  ["repeat", "sound", "Chime and repeat", "How many times", "Each alert is said this many times in a row.", "seg", 1, { opts: TIMES }],
+  ["sound.headphones", "sound", "In earphones", "Softer sound in earphones", "Less bass and less sharpness when earphones are connected.", "seg", "soft", { opts: [["off", "Off"], ["light", "Light"], ["soft", "Soft"], ["softest", "Softest"]] }],
+  ["windows", "quiet", "Quiet times by day", "Quiet times", "", "own", [], { show: (v) => v.length ? plural(v.length, "quiet time") : "None" }],
+  ["calls.mic", "quiet", "When you're busy", "When a microphone is in use", "Zoom, Meet, FaceTime, dictation. Heads-up never listens.", "bool", true],
+  ["calls.camera", "quiet", "When you're busy", "When a camera is in use", "Video calls and recordings.", "bool", true],
+  ["calls.focus", "quiet", "When you're busy", "When a Focus is on", "Focus modes you switch on, and scheduled ones.", "bool", true],
+  ["away.enabled", "quiet", "When you're busy", "Only speak when you're away", "Stay silent if you used the keyboard or mouse recently.", "bool", false, { num: ["away.idle_seconds", 60, 10, 3600, "seconds away"] }],
+  ["location_lock", "quiet", "Places", "Only speak at saved places", "A place is known by its network. No GPS, and nothing leaves your Mac.", "bool", false],
+  ["cooldown_seconds", "quiet", "Not too often", "Gap between alerts", "If two come close together, the second is skipped.", "num", 20, { min: 0, max: 3600, unit: "seconds" }],
+  ["max_per_hour", "quiet", "Not too often", "Most alerts in an hour", "Stops an agent that keeps repeating itself.", "num", 20, { min: 1, max: 120, unit: "an hour" }],
+  ["stop.quiet_minutes", "quiet", "After you press Stop", "Quiet after a second Stop", "Press Stop twice within 10 seconds to pause alerts this long. 0 turns it off.", "num", 10, { min: 0, max: 240, unit: "minutes" }],
+  ["stop.shortcut", "quiet", "After you press Stop", "Stop shortcut", "Automatic is Command+Option+. (period). Or type your own, like ctrl+alt+s, or off.", "text", "auto", { max: 32, small: 1 }],
+  ["hooks.permission", "agents", "When alerts play by themselves", "An agent asks for permission", "Plays Approval while the question waits for you.", "bool", true],
+  ["hooks.long_turn", "agents", "When alerts play by themselves", "A long task finishes", "Plays Task complete, or Input needed if it ends with a question.", "bool", true, { num: ["hooks.long_turn_minutes", 2, 1, 120, "min or longer"] }],
+  ["remind.enabled", "agents", "When alerts play by themselves", "Remind me once if I don't answer", "Plays the question again one time.", "bool", true, { num: ["remind.after_minutes", 5, 1, 60, "minutes later"] }],
+  ["live.enabled", "agents", "What agents may say", "Let agents use their own words", "Instead of the fixed words, an agent can say exactly what it needs. If that can't be spoken, the fixed words play.", "bool", false],
+  ["say.place", "agents", "What agents may say", "Say where it's from", "Start with the project, thread or folder.", "bool", true],
+  ["say.detail", "agents", "What agents may say", "How much to say", "Short says what is needed. Brief adds why. Detailed adds the rest.", "seg", "brief", { opts: [["short", "Short"], ["brief", "Brief"], ["detailed", "Detailed"]] }],
+  ["agent_instructions", "agents", "Your instructions", "Instructions for agents", "", "own", "", { show: (v) => v ? v.length + " characters" : "None" }],
+  ["popup.enabled", "popup", "Popup", "Show a popup when an agent needs an answer", "Answer without leaving what you're doing.", "bool", false, { num: ["popup.seconds", 20, 5, 120, "seconds"] }],
+  ["answer.popup", "popup", "Popup", "Approve actions from the popup", "Adds an Accept button. Your Mac asks you to confirm this first.", "bool", false],
+  ["tray.enabled", "popup", "Menu bar", "Menu bar icon", "Recent alerts, Mute and Stop from the menu bar.", "bool", false, { num: ["tray.count", 10, 1, 50, "recent alerts"] }],
+  ["tray.start_at_login", "popup", "Menu bar", "Start at login", "Show the icon when you log in.", "bool", false],
+  ["live.daily_chars", "keys", "Daily budget", "Most characters a day", "What Heads-up may record by itself with a paid voice. 0 records nothing new.", "num", 1000, { min: 0, max: 20000, unit: "characters" }],
+  ["live.max_chars", "keys", "Daily budget", "Longest line in a paid voice", "Longer lines cost more and are cut at a word.", "num", 160, { min: 40, max: 400, unit: "characters" }],
+  ["live.fast", "keys", "Daily budget", "Faster ElevenLabs model", "Answers sooner and uses half the credits. Sounds a little flatter.", "bool", false],
+].map(([key, area, sec, title, help, kind, def, o = {}]) => ({ key, area, sec, title, help, kind, def, o }));
+const S = Object.fromEntries(SET.map((s) => [s.key, s]));
+
+/* Fields an alert or a project can have. "at" says where each one is offered. */
+const FIELD = { on: "On", words: "Words", voice: "Voice", speakers: "Volume on speakers", headphones: "Volume in headphones", chime: "Chime", repeat: "How many times", greeting: "Greeting", quiet: "Extra quiet times", say_name: "Say its name", spoken: "Name to say" };
+const AT = { alert: ["on", "words", "voice", "speakers", "headphones", "chime", "repeat", "greeting", "quiet"], project: ["on", "say_name", "spoken", "voice", "speakers", "headphones", "chime", "greeting", "quiet"], both: ["on", "words", "voice", "speakers", "headphones", "chime", "repeat"] };
+
+/* ---------- Sample data. C holds only what the person changed. ---------- */
+const Q = new URLSearchParams(location.search), DEMO = Q.get("demo");
+const NOW = new Date(2026, 11, 24, DEMO === "night" ? 23 : 14, 32), PROJECTS = ["atlas", "checkout", "notes", "field-guide", "invoices"];
+let C = DEMO === "new" ? { all: {}, alerts: {}, projects: {} } : {
+  all: { say_project_names: true, "popup.enabled": true, windows: [{ days: [0, 1, 2, 3, 4], from: "22:30", to: "08:00" }, { days: [5, 6], from: "21:00", to: "10:00" }] },
+  alerts: { review: { chime: "bell", speakers: 75 }, error: { chime: "wood", repeat: 2 }, next_task: { on: false }, progress: { on: false, quiet: [{ days: [0, 1, 2, 3, 4], from: "09:00", to: "12:00" }] } },
+  projects: { atlas: { voice: "indian-female", spoken: "Atlas", alerts: { review: { words: "The new version is ready for you to look at." }, tests_passed: { on: false } } }, checkout: { spoken: "the checkout", chime: "soft", quiet: [{ days: [5, 6], from: "00:00", to: "00:00" }], alerts: { deploy_failed: { repeat: 3, speakers: 80 } } }, notes: { on: false } },
+};
+const M = { on: true, muted: null, playing: null, theme: document.documentElement.dataset.theme || "auto", spent: 188, recorded: new Set(), device: "speakers", mac: 40, idle: "Just now", focus: null, local: "none", localPct: 0, sheet: null, area: "overview", hear: { alert: "review", project: DEMO === "new" ? "" : "atlas" }, example: "completed", lib: { tab: "local", q: "" }, added: ["local-am_michael", "el-river"], keys: { elevenlabs: "Saved in your Keychain", sarvam: null }, places: [{ name: "Home", mac: "a4:2b:8c:11:05:7e" }], here: "Home", stopped: 0, draft: null, mistake: DEMO === "mistake" };
+if (DEMO === "new") { M.added = []; M.keys.elevenlabs = null; M.spent = 0; }
+if (DEMO === "muted") M.muted = new Date(+NOW + 60 * 6e4);
+const LOG = DEMO === "new" ? [] : [["2:21 PM", "review", "atlas", "played"], ["2:02 PM", "tests_passed", "atlas", "skipped", "this alert is off in atlas"], ["1:47 PM", "approval", "checkout", "played", null, "Automatic"], ["1:46 PM", "completed", "notes", "skipped", "notes is silenced"], ["12:58 PM", "error", "field-guide", "played"], ["12:30 PM", "question", "checkout", "stopped", "you pressed Stop"], ["11:15 AM", "deployed", "checkout", "played"], ["10:52 AM", "input", "atlas", "skipped", "you were on a call"], ["10:04 AM", "pr_ready", "invoices", "played"], ["9:31 AM", "progress", "atlas", "skipped", "this alert is off"], ["Wed", "blocked", "field-guide", "played"], ["Wed", "completed", "atlas", "played"]].map(([t, alert, project, result, why, by]) => ({ t, alert, project, result, why, by }));
+
+/* ---------- Which value wins ---------- */
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])), plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, same = (a, b) => JSON.stringify(a) === JSON.stringify(b), num = (n) => n.toLocaleString("en-US");
+const setting = (k) => C.all[k] !== undefined ? C.all[k] : k in S ? S[k].def : SET.find((s) => s.o.num?.[0] === k).o.num[1];
+const bag = (alert, project) => alert && project ? C.projects[project]?.alerts?.[alert] : project ? C.projects[project] : C.alerts[alert];
+const base = (f, alert, project) => ({ on: true, words: A[alert]?.words, voice: setting("voice"), speakers: setting("volume.speakers")[1], headphones: setting("volume.headphones")[1], chime: setting("chime"), repeat: setting("repeat"), greeting: setting("greeting"), say_name: setting("say_project_names"), spoken: project, quiet: [] })[f];
+// The closest choice wins: this alert in this project, then the project, then the alert, then the default.
+// One exception: a silenced project is silent for every alert. See silence().
+function pick(f, alert, project, skipOwn) {
+  const steps = [];
+  if (alert && project) steps.push(["both", bag(alert, project)]);
+  if (project && !(f === "on" && alert)) steps.push(["project", bag(null, project)]);
+  if (alert) steps.push(["alert", bag(alert)]);
+  if (skipOwn) steps.shift();
+  for (const [from, b] of steps) if (b?.[f] !== undefined) return { v: b[f], from };
+  return { v: base(f, alert, project), from: "default" };
+}
+const FROM = { both: "Only here", project: "This project", alert: "This alert", default: "Default" };
+function choose(f, alert, project, value) {
+  const put = (o, k) => (o[k] ??= {});
+  const b = alert && project ? put(put(put(C.projects, project), "alerts"), alert) : project ? put(C.projects, project) : put(C.alerts, alert);
+  if (value === undefined) delete b[f]; else b[f] = value;
+  // Drop empty branches, so "changed" always means changed.
+  for (const [n, p] of Object.entries(C.projects)) { for (const [i, x] of Object.entries(p.alerts ?? {})) if (!Object.keys(x).length) delete p.alerts[i]; if (p.alerts && !Object.keys(p.alerts).length) delete p.alerts; if (!Object.keys(p).length) delete C.projects[n]; }
+  for (const [i, x] of Object.entries(C.alerts)) if (!Object.keys(x).length) delete C.alerts[i];
+}
+const nameOf = (l, v) => l.find((x) => x[0] === v)?.[1], voiceName = (id) => `${V[id].name}, ${V[id].accent}`;
+const show = (f, v) => f === "on" || f === "say_name" ? (v ? "On" : "Off") : f === "voice" ? V[v].name : f === "chime" ? nameOf(CHIMES, v) : f === "repeat" ? nameOf(TIMES, v) : f === "quiet" ? (v.length ? plural(v.length, "quiet time") : "None") : f === "speakers" || f === "headphones" ? v + "%" : v === "" ? "None" : v;
+const brief = (b) => b ? Object.entries(b).filter(([k]) => k !== "alerts").map(([k, v]) => ({ on: v ? "On" : "Off", words: "Own words", greeting: v ? "Own greeting" : "No greeting", quiet: "Quiet times", spoken: `“${v}”`, say_name: v ? "Says name" : "No name", speakers: v + "%", headphones: v + "% headphones" })[k] ?? show(k, v)).concat(b.alerts ? plural(Object.keys(b.alerts).length, "alert") : []).join(", ") : "";
+const count = (b) => Object.entries(b ?? {}).reduce((n, [k, v]) => n + (k === "alerts" ? Object.values(v).reduce((m, x) => m + count(x), 0) : 1), 0);
+const has = (text, n, none) => `<span class="has${text ? " yes" : ""}">${text ? `${n > 1 ? `<span class="few">${plural(n, "change")}</span>` : ""}<span>${esc(text)}</span>` : esc(none)}</span>`;
+const shownSetting = (s, v) => s.o.show ? s.o.show(v) : s.kind === "bool" ? (v ? "On" : "Off") : s.kind === "seg" ? nameOf(s.o.opts, v) : v === "" ? "None" : v + (s.o.unit ? (s.o.unit === "×" ? "" : " ") + s.o.unit : "");
+function changes() {
+  const out = [];
+  for (const s of SET) { const n = s.o.num, a = C.all[s.key] !== undefined, b = n && C.all[n[0]] !== undefined; if (a || b) out.push({ g: "Everything", area: s.area, title: s.title, now: b && !a ? `${C.all[n[0]]} ${n[4]}` : shownSetting(s, C.all[s.key]), was: b && !a ? n[1] : shownSetting(s, s.def), go: `data-act="goto" data-key="${s.key}"`, undo: `data-act="resetSetting" data-key="${s.key}"` }); }
+  const add = (g, area, alert, project) => { for (const [f, v] of Object.entries(bag(alert, project) ?? {})) if (f !== "alerts") out.push({ g, area, title: (alert && project ? A[alert].name + ": " : "") + FIELD[f], now: show(f, v), was: show(f, pick(f, alert, project, true).v), go: at(alert, project, "open", f), undo: at(alert, project, "resetField", f) }); };
+  for (const a of ALERTS) add(a.name, "alerts", a.id, "");
+  for (const p of PROJECTS) { add(p, "projects", "", p); for (const a of ALERTS) add(p, "projects", a.id, p); }
+  return out;
+}
+const at = (alert, project, act, f) => `data-act="${act}" data-alert="${alert || ""}" data-project="${esc(project || "")}"${f ? ` data-f="${f}"` : ""}`;
+
+/* ---------- What would happen right now ---------- */
+const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3);
+const day = (NOW.getDay() + 6) % 7, clock = NOW.getHours() * 60 + NOW.getMinutes();
+const quietNow = (list) => list.find((w) => mins(w.from) < mins(w.to) ? w.days.includes(day) && clock >= mins(w.from) && clock < mins(w.to) : (w.days.includes(day) && clock >= mins(w.from)) || (w.days.includes((day + 6) % 7) && clock < mins(w.to)));
+const hm = (d) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), time = (t) => hm(new Date(2026, 0, 1, +t.slice(0, 2), +t.slice(3)));
+function silence(alert, project) {
+  if (!M.on) return "Heads-up is off. Turn it on at the top left.";
+  if (M.muted) return `Muted until ${hm(M.muted)}.`;
+  if (alert || project) { if (project && !pick("on", "", project).v) return `${project} is silenced.`; const on = pick("on", alert, project); if (!on.v) return on.from === "both" ? `${A[alert].name} is off in ${project}.` : `${A[alert].name} is off.`; }
+  let w = quietNow(setting("windows")); if (w) return `Quiet time until ${time(w.to)}.`;
+  if (alert && (w = quietNow(bag(alert)?.quiet ?? []))) return `${A[alert].name} is quiet until ${time(w.to)}.`;
+  if (project && (w = quietNow(bag(null, project)?.quiet ?? []))) return `${project} is quiet until ${time(w.to)}.`;
+  if (setting("location_lock") && !M.here) return "You are not at a saved place.";
+  if (M.focus && setting("calls.focus")) return `${M.focus} Focus is on.`;
+  return null;
+}
+function loud(alert, project) {
+  const p = pick(M.device, alert, project), [lo, mid, hi] = setting("volume." + M.device);
+  if (p.from !== "default") return { v: Math.max(lo, Math.min(p.v, hi)), from: p.from };
+  return { v: !setting("volume.auto") ? M.mac : M.mac < lo ? mid : Math.min(M.mac, hi), from: "default" };
+}
+function line(alert, project) {
+  const own = pick("greeting", alert, project), g = own.v.trim(), w = pick("words", alert, project).v, named = pick("say_name", alert, project).v && (project || setting("say_project_names")), who = (project && bag(null, project)?.spoken) || project || "\u0001";
+  // The main greeting takes the name. A greeting made for one alert or project is said as written.
+  const hello = own.from !== "default" ? g : named ? (g ? g.replace(/[.,!]+$/, "") + " from " : "") + who + "." : g && !/[.,!?]$/.test(g) ? g + "." : g;
+  return { hello, words: w };
+}
+// Built-in lines are already recorded in the seven built-in voices. Anything else has to be made once.
+function cost(alert, project) {
+  const v = V[pick("voice", alert, project).v], { hello, words } = line(alert, project);
+  const parts = [[hello, v.built && hello === "Hello."], [words, v.built && words === A[alert].words]].filter(([t, done]) => t && !done && !t.includes("\u0001") && !M.recorded.has(v.id + t)).map(([t]) => t);
+  return { v, parts, n: v.provider === "local" ? 0 : parts.join("").length };
+}
+
+/* ---------- Pieces ---------- */
+const ICON = { play: '<svg width="11" height="12" viewBox="0 0 10 12" aria-hidden="true"><path d="M1 .8l8.200 5.200L1 11.200z" fill="currentColor"/></svg>', stop: '<svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" rx="2.500" fill="currentColor"/></svg>', x: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.500 1.500l9 9M10.500 1.500l-9 9" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/></svg>', down: '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.500 3.200L5 6.800l3.500-3.600" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/></svg>', back: '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><path d="M8 1L2.500 6 8 11" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/></svg>', find: '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.500" fill="none" stroke="currentColor" stroke-width="1.600"/><path d="M9.500 9.500L13 13" stroke="currentColor" stroke-width="1.600" stroke-linecap="round"/></svg>' };
+const icon = (d, n = 20) => `<svg width="${n}" height="${n}" viewBox="0 0 22 22" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"/></svg>`, MOON = AREAS[5][2];
+const LOGO = '<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#211C1A"/><g fill="none" stroke="#D3A4F0"><circle cx="32" cy="32" r="22" stroke-width="3" opacity=".42"/><circle cx="32" cy="32" r="14.500" stroke-width="3.500" opacity=".85"/></g><circle cx="32" cy="32" r="7.500" fill="#E3B2EA"/></svg>';
+const sw = (on, attrs, label, off) => `<span class="switch"><input type="checkbox" role="switch" ${attrs} aria-label="${esc(label)}"${on ? " checked" : ""}${off ? " disabled" : ""}><i></i></span>`;
+const segs = (opts, v, name, attrs, mine, label) => `<div class="seg${mine ? " mine" : ""}" role="radiogroup" aria-label="${esc(label)}">${opts.map(([id, t]) => `<label><input type="radio" name="${esc(name)}" value="${id}" ${attrs}${id === v ? " checked" : ""}><span>${t}</span></label>`).join("")}</div>`;
+const pickText = (text, opts, v, attrs, label) => `<span class="pick"><span>${esc(text)}</span>${ICON.down}<select ${attrs} aria-label="${esc(label)}">${opts.map(([id, t]) => `<option value="${esc(id)}"${id === v ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></span>`;
+const slider = (v, min, max, attrs, label, mine) => `<div class="slide${mine ? " mine" : ""}"><input type="range" min="${min}" max="${max}" value="${v}" style="--p:${(v - min) / (max - min || 1) * 100}%" ${attrs} aria-label="${esc(label)}" aria-valuetext="${v}%"><output>${v}%</output></div>`;
+
+function hear(alert, project, big) {
+  const c = pick("chime", alert, project), g = pick("greeting", alert, project), w = pick("words", alert, project), r = pick("repeat", alert, project), v = pick("voice", alert, project), vol = loud(alert, project), { hello, words } = line(alert, project), k = cost(alert, project), quiet = silence(alert, project), left = Math.max(0, setting("live.daily_chars") - M.spent), playing = M.playing?.key === alert + "/" + project;
+  const nm = pick("say_name", alert, project), gFrom = g.from !== "default" ? g.from : project && (bag(null, project)?.spoken || nm.from === "project") && nm.v ? "project" : "default";
+  const seg = (f, from, kind, text, label) => `<button class="${from !== "default" ? "mineseg" : ""}" ${at(alert, project, "jump", f)} aria-label="${esc(label)}, ${FROM[from]}. Change it"><span class="bars" data-kind="${kind}" data-text="${esc(text)}" data-vol="${vol.v}" data-seed="${v.v.length + v.v.charCodeAt(4)}"></span><b>${esc(label)}</b><small>${FROM[from]}</small></button>`;
+  return `<section class="hear${big ? " hero" : ""}${quiet ? " silent" : ""}" aria-label="You will hear">
+    <div class="hear-top"><h3>You will hear</h3>${big ? `<span>${pickText(A[alert].name, ALERTS.map((a) => [a.id, a.name]), alert, 'data-ch="hearAlert"', "Alert to hear")} in ${pickText(project || "every project", [["", "every project"], ...PROJECTS.map((p) => [p, p])], project, 'data-ch="hearProject"', "Project to hear")}</span>` : M.sheet && !M.sheet.alert ? `<span>for ${pickText(A[alert].name, ALERTS.map((a) => [a.id, a.name]), alert, 'data-ch="example"', "Example alert")}</span>` : ""}<span class="r">On ${M.device}</span></div>
+    <div class="score">${seg("chime", c.from, "chime", c.v, c.v === "off" ? "No chime" : show("chime", c.v))}${seg(project && gFrom === "project" && g.from === "default" ? "spoken" : "greeting", gFrom, hello ? "voice" : "flat", hello.replace("\u0001", "project"), hello ? "Greeting" : "No greeting")}${seg("words", w.from, "voice", words, "Words")}${seg("repeat", r.from, r.v > 1 ? "again" : "flat", String(r.v), show("repeat", r.v))}</div>
+    <p class="say">“${[hello, words].filter(Boolean).map(esc).join(" ").replace("\u0001", "<span>(project name)</span>")}”</p>
+    <div class="hear-foot"><button class="play" ${at(alert, project, playing ? "stop" : k.n ? "recordPlay" : "play")}>${playing ? ICON.stop + "Stop" : ICON.play + (k.n ? "Record and play" : quiet ? "Play anyway" : "Play")}</button>
+      <div><button class="fact${v.from !== "default" ? " mineseg" : ""}" ${at(alert, project, "jump", "voice")} aria-label="Voice: ${voiceName(v.v)}, ${FROM[v.from]}. Change it"><b>${big ? voiceName(v.v) : V[v.v].name}</b><small>${FROM[v.from]}</small></button>
+      <button class="fact${vol.from !== "default" ? " mineseg" : ""}" ${at(alert, project, "jump", M.device)} aria-label="Volume: ${vol.v}%, ${FROM[vol.from]}. Change it"><b>${vol.v}% volume</b><small>${FROM[vol.from]}</small></button></div></div>
+    ${quiet ? `<div class="hush">${icon(MOON, 17)}<span>Silent now. ${esc(quiet)}</span></div>` : ""}
+    ${k.n ? `<p class="cost">${k.v.name} is a paid ${PROVIDER[k.v.provider]} voice. This line is new, so it needs <b style="display:inline">${k.n} characters</b> once. You have ${num(left)} of ${num(setting("live.daily_chars"))} left today.</p>` : k.parts.length && k.v.provider === "local" ? `<p class="cost">Made on this Mac the first time it plays. Free.</p>` : ""}
+  </section>`;
+}
+// Draws the bars to fit: the shape follows the letters, the height follows the volume.
+function paint() {
+  for (const el of $$(".bars")) {
+    const n = Math.max(1, Math.floor((el.clientWidth + 2) / 5)), { kind, text, vol, seed } = el.dataset, amp = .35 + vol / 100 * .75;
+    let html = "";
+    for (let i = 0; i < n; i++) {
+      let h = 0;
+      if (kind === "chime" && text !== "off") { const d = { system: 9, soft: 14, bell: 7, wood: 2.2, drop: 5 }[text]; h = text === "soft" ? Math.sin(Math.min(1, i / 5) * 1.57) * Math.exp(-Math.max(0, i - 5) / d) * .7 : Math.exp(-i / d) + (text === "bell" && i % 3 === 1 ? .16 : 0) + (text === "drop" ? (i === 6 ? .5 : i === 7 ? .3 : 0) : 0); }
+      if (kind === "voice" || kind === "again") { const s = kind === "again" ? "again" : text, x = i / n * s.length, c = s[Math.floor(x)]?.toLowerCase() ?? " ", j = Math.abs(Math.sin((i + 1) * 12.9898 + seed * 3.1)); h = c === " " ? .08 : /[.,!?]/.test(c) ? .05 : /[aeiou]/.test(c) ? .62 + j * .38 : .24 + j * .42; if (kind === "again") h *= .75; }
+      html += `<i style="height:${Math.max(3, h * amp * el.clientHeight).toFixed(1)}px"></i>`;
+    }
+    el.innerHTML = html;
+  }
+}
+const windowRows = (list, attrs, who) => list.map((w, i) => `<div class="win"><div class="days" role="group" aria-label="Days">${DAYS.map((d, n) => `<label><input type="checkbox" data-ch="winDay" ${attrs} data-i="${i}" data-n="${n}" aria-label="${d}"${w.days.includes(n) ? " checked" : ""}><span>${d[0]}</span></label>`).join("")}</div><input class="in" type="time" value="${w.from}" data-ch="winFrom" ${attrs} data-i="${i}" aria-label="Quiet from"><span class="unit">to</span><input class="in" type="time" value="${w.to}" data-ch="winTo" ${attrs} data-i="${i}" aria-label="Quiet until"><button class="round" data-act="winDel" ${attrs} data-i="${i}" aria-label="Remove this quiet time">${ICON.x}</button></div>`).join("") + (list.length < 10 ? `<button class="btn" data-act="winAdd" ${attrs}>Add a quiet time${who ? " for " + esc(who) : ""}</button>` : `<p class="hint">That is all 10. Remove one to add another.</p>`);
+
+/* ---------- One field in the sheet ---------- */
+function field(f, alert, project) {
+  const own = bag(alert, project)?.[f] !== undefined, p = pick(f, alert, project), up = pick(f, alert, project, true), who = `${alert || ""}-${project || ""}-${f}`, id = "f-" + f, a = `data-ch="field" data-alert="${alert || ""}" data-project="${esc(project || "")}" data-f="${f}"`, name = f === "on" && project && !alert ? "Alerts from " + project : f === "on" && project ? `On in ${project}` : FIELD[f];
+  const upText = show(f, up.v), state = own ? `<button class="state" ${at(alert, project, "resetField", f)} aria-label="Reset ${esc(name)} to ${esc(upText)}">Reset${f === "quiet" || f === "spoken" || String(upText).length > 14 ? "" : " to " + esc(upText)}</button>` : up.from !== "default" ? `<button class="state" ${at(up.from === "alert" ? alert : "", up.from === "project" ? project : "", "open", f)}>From ${esc(up.from === "alert" ? A[alert].name : project)}</button>` : `<span class="state">Default</span>`;
+  if (f === "on" || f === "say_name") return `<div class="fld line${own ? " mark" : ""}" id="${id}"><div><div class="t">${esc(name)}</div>${f === "on" && project && !alert ? `<div class="d">${p.v ? "Turn off to silence this project" : "Silenced. None of its alerts play"}</div>` : ""}</div>${state}${sw(p.v, a, name)}</div>`;
+  let ctl = "", extra = "";
+  if (f === "words") { ctl = `<textarea class="in${own ? "" : " dflt"}" rows="2" maxlength="120" ${a} aria-label="Words">${esc(p.v)}</textarea>`; extra = `<span class="count num">${p.v.length} of 120</span>`; }
+  if (f === "greeting" || f === "spoken") { ctl = `<input class="in${own ? "" : " dflt"}" style="width:100%" maxlength="40" value="${esc(p.v)}" placeholder="No greeting" ${a} aria-label="${name}">`; if (own && f === "greeting") { extra = `<span class="count num">${p.v.length} of 40</span>`; ctl += `<p class="hint">Said as you write it, without the project name.</p>`; } }
+  if (f === "voice") {
+    const list = (t, vs) => vs.length ? `<optgroup label="${t}">${vs.map((v) => `<option value="${v.id}"${own && v.id === p.v ? " selected" : ""}>${v.name}, ${v.accent} ${v.gender}</option>`).join("")}</optgroup>` : "", added = M.added.map((x) => V[x]);
+    ctl = `<div style="display:flex;gap:6px"><span class="pickbox"><select class="in${own ? "" : " dflt"}" ${a} aria-label="Voice"><option value="">${up.from === "default" ? "Default" : "From " + esc(up.from === "alert" ? A[alert].name : project)}: ${voiceName(up.v)}</option>${list("Built in", Object.values(V).filter((v) => v.built))}${list("On this Mac, free", added.filter((v) => v.provider === "local"))}${list("Paid", added.filter((v) => v.provider !== "local"))}</select>${ICON.down}</span><button class="round" data-act="sample" data-v="${p.v}" aria-label="Hear ${V[p.v].name}">${ICON.play}</button></div>`;
+  }
+  if (f === "speakers" || f === "headphones") { const [lo, , hi] = setting("volume." + f); ctl = slider(Math.max(lo, Math.min(p.v, hi)), lo, hi, a, name, own); extra = `<span class="count num">${lo} to ${hi}%</span>`; }
+  if (f === "chime") ctl = segs(CHIMES, p.v, "r-" + who, a, own, "Chime");
+  if (f === "repeat") ctl = segs(TIMES, p.v, "r-" + who, a, own, FIELD.repeat);
+  if (f === "quiet") ctl = `<p class="hint" style="margin:0 0 6px">Added to your main quiet times.</p>` + windowRows(bag(alert, project)?.quiet ?? [], `data-alert="${alert || ""}" data-project="${esc(project || "")}"`, alert ? A[alert].name : project);
+  return `<div class="fld${own ? " mark" : ""}" id="${id}"><div class="fh"><span class="t">${esc(name)}</span>${extra}${state}</div>${ctl}</div>`;
+}
+
+/* ---------- The sheet ---------- */
+function sheetHTML() {
+  const s = M.sheet;
+  if (s.lib) return libraryHTML();
+  const { alert, project } = s, kind = alert && project ? "both" : project ? "project" : "alert", ex = alert || M.example;
+  const title = `${pickText(alert ? A[alert].name : "All alerts", [...(project ? [["", "All alerts"]] : []), ...ALERTS.map((a) => [a.id, a.name])], alert, 'data-ch="toAlert"', "Alert")} <span class="in-word">in</span> ${pickText(project || "every project", [...(alert ? [["", "every project"]] : []), ...PROJECTS.map((p) => [p, p])], project, 'data-ch="toProject"', "Project")}`;
+  const rows = kind === "alert" ? `<h3 class="grp">Different in one project?</h3><p class="hint" style="margin:0 0 4px">Open a project to change ${esc(A[alert].name)} only there.</p>${PROJECTS.map((p) => item(p, brief(bag(alert, p)), at(alert, p, "open"), "Same as above")).join("")}`
+    : kind === "project" ? `<h3 class="grp">Each alert in ${esc(project)}</h3>${[...ALERTS].sort((a, b) => !!bag(b.id, project) - !!bag(a.id, project)).map((a) => { const on = pick("on", a.id, project).v; return item(a.name, brief(bag(a.id, project)), at(a.id, project, "open"), "", sw(on, `data-ch="field" data-alert="${a.id}" data-project="${project}" data-f="on"`, `${a.name} in ${project}`), !on); }).join("")}` : "";
+  const mine = bag(alert, project), count = mine ? Object.keys(mine).filter((k) => k !== "alerts").length : 0;
+  return `<header><div>${s.back ? `<button class="link" data-act="back" style="display:inline-flex;gap:6px;align-items:center;font-size:13px;margin-bottom:4px">${ICON.back}${esc(s.back.alert ? A[s.back.alert].name : s.back.project)}</button>` : ""}<h2>${title}</h2><p>${kind === "alert" ? A[alert].when : kind === "both" ? "Changes here count only for this alert in this project" : LOG.find((l) => l.project === project) ? "Last heard from at " + LOG.find((l) => l.project === project).t : ""}</p></div><button class="round" data-act="close" aria-label="Close">${ICON.x}</button></header>
+    <div class="body">${hear(ex, project)}${AT[kind].map((f) => field(f, alert, project)).join("")}${count > 1 ? `<p style="margin-top:18px"><button class="link" ${at(alert, project, "resetAll")}>Reset all ${count} changes here</button></p>` : ""}${rows}</div>`;
+}
+const item = (name, own, open, none, end = "", off) => `<div class="item${off ? " off" : ""}" style="min-height:44px"><button class="open" ${open}>${esc(name)}</button><div class="end">${has(own, 1, none)}${end}</div></div>`;
+const LIB = { local: [["Heart", "American, female", "The clearest of the twelve"], ["Bella", "American, female"], ["Nicole", "American, female", "Soft"], ["Michael", "American, male"], ["Fenrir", "American, male"], ["Puck", "American, male"], ["Emma", "British, female"], ["Isabella", "British, female"], ["George", "British, male"], ["Fable", "British, male"], ["Alpha", "Indian, female", "A Hindi voice reading English"], ["Omega", "Indian, male", "A Hindi voice reading English"]], elevenlabs: [["River", "American, neutral", "Relaxed"], ["Lily", "British, female", "Warm"], ["Callum", "American, male", "Husky"]], sarvam: [["Kavya", "Indian, female"], ["Rohan", "Indian, male"], ["Neha", "Indian, female"]] };
+function libraryHTML() {
+  const { tab, q } = M.lib, needsKey = tab === "elevenlabs" && !M.keys.elevenlabs, list = LIB[tab].filter((v) => v.join(" ").toLowerCase().includes(q.toLowerCase())), have = new Set(M.added.map((id) => V[id].provider + V[id].name));
+  return `<header><div><h2>Add a voice</h2><p>Hearing a sample is free.</p></div><button class="round" data-act="close" aria-label="Close">${ICON.x}</button></header><div class="body">
+    ${segs([["local", "On this Mac"], ["elevenlabs", "ElevenLabs"], ["sarvam", "Sarvam"]], tab, "libtab", 'data-ch="libTab"', false, "Where the voice comes from")}
+    <input class="in" style="width:100%;margin:10px 0" placeholder="Search by name or accent" value="${esc(q)}" data-in="libQ" aria-label="Search voices">
+    ${needsKey ? `<div class="empty"><b>Add your ElevenLabs key first</b>Then your own voices show up here.<br><br><button class="btn" data-act="goto" data-key="live.daily_chars">Go to keys</button></div>` : list.map((v) => `<div class="voice" style="grid-template-columns:minmax(0,1fr) auto"><div><div class="t">${v[0]}</div><div class="d">${[v[1], v[2]].filter(Boolean).join(". ")}</div></div><div class="end"><button class="round" data-act="sampleLib" aria-label="Hear ${v[0]}">${ICON.play}</button>${have.has(tab + v[0]) ? '<span class="state">Added</span>' : `<button class="btn" data-act="addVoice" data-v="${v[0]}">Add</button>`}</div></div>`).join("") || '<div class="empty">No voice matches that.</div>'}
+    <p class="hint">${{ local: M.local === "none" ? "These run on your Mac for free. Download the free voice in Voices before they can speak alerts." : "These run on your Mac for free.", elevenlabs: "Voices in your ElevenLabs account. To use one from their library, add it to My Voices on elevenlabs.io and open this list again. Recording uses your characters.", sarvam: "Indian English voices. Recording needs a Sarvam key and uses about 30 characters for a first test." }[tab]}</p></div>`;
+}
+
+/* ---------- Areas ---------- */
+const stateOf = (s) => (C.all[s.key] !== undefined || (s.o.num && C.all[s.o.num[0]] !== undefined)) ? `<button class="state" data-act="resetSetting" data-key="${s.key}" aria-label="Reset ${esc(s.title)} to ${esc(shownSetting(s, s.def))}">Reset${s.kind !== "own" && !s.o.num ? " to " + esc(shownSetting(s, s.def)) : ""}</button>` : `<span class="state">Default</span>`;
+const isMine = (s) => C.all[s.key] !== undefined || (s.o.num && C.all[s.o.num[0]] !== undefined);
+function settingRow(key) {
+  const s = S[key], v = setting(key), a = `data-ch="setting" data-key="${key}"`, n = s.o.num, stuck = !v && ["live.enabled", "say_project_names"].includes(key) && M.local !== "full" && !M.keys.elevenlabs && !M.keys.sarvam, help = stuck ? `${s.help} <a href="#voices">Get the free voice</a> or <a href="#keys">add a key</a> first.` : s.help; let ctl = "";
+  if (n) ctl += `<input class="in" type="number" min="${n[2]}" max="${n[3]}" value="${setting(n[0])}" data-ch="setting" data-key="${n[0]}" aria-label="${s.title}: ${n[4]}"><span class="unit">${n[4]}</span>`;
+  if (s.kind === "bool") ctl += sw(v, key === "answer.popup" ? 'data-ch="approve"' : a, s.title, stuck || (key === "tray.start_at_login" && !setting("tray.enabled")));
+  if (s.kind === "num") ctl = `<input class="in" type="number" min="${s.o.min}" max="${s.o.max}" value="${v}" ${a} aria-label="${s.title}"><span class="unit">${s.o.unit}</span>`;
+  if (s.kind === "text") ctl = `<input class="in" value="${esc(v)}" maxlength="${s.o.max}" ${a} style="width:${s.o.small ? 130 : 200}px" placeholder="None" aria-label="${s.title}">`;
+  if (s.kind === "seg") ctl = segs(s.o.opts, v, "s-" + key, a, isMine(s), s.title);
+  if (s.kind === "range") ctl = `<div class="slide${isMine(s) ? " mine" : ""}" style="width:190px"><input type="range" min="${s.o.min}" max="${s.o.max}" step="${s.o.step}" value="${v}" style="--p:${(v - s.o.min) / (s.o.max - s.o.min) * 100}%" ${a} aria-label="${s.title}"><output>${v}×</output></div>`;
+  if (s.o.tall) return `<div class="row tall${isMine(s) ? " mark" : ""}" id="s-${key}"><div class="headline"><div><div class="t">${s.title}</div><div class="d">${s.help}</div></div><div class="ctl">${stateOf(s)}<button class="round" data-act="chimeTest" aria-label="Hear the chime">${ICON.play}</button></div></div><div class="ctl">${ctl}</div></div>`;
+  return `<div class="row${s.kind === "bool" && !n ? " keep" : ""}${isMine(s) ? " mark" : ""}" id="s-${key}"><div><div class="t">${s.title}</div>${help ? `<div class="d">${help}</div>` : ""}</div><div class="ctl">${stateOf(s)}${ctl}</div></div>`;
+}
+const sec = (title, help, body) => `<section class="sec"><h2>${title}</h2>${help ? `<p>${help}</p>` : ""}<div class="rows">${body}</div></section>`;
+const rowsIn = (area, title, help, after = "") => sec(title, help, SET.filter((s) => s.area === area && s.sec === title && s.kind !== "own").map((s) => settingRow(s.key)).join("") + after);
+const row = (t, d, ctl, cls = "", id = "") => `<div class="row ${cls}"${id ? ` id="${id}"` : ""}><div><div class="t">${t}</div>${d ? `<div class="d">${d}</div>` : ""}</div><div class="ctl">${ctl}</div></div>`;
+const logRow = (l) => `<div class="log${l.result === "played" ? "" : " miss"}"><time>${l.t}</time><div><button class="open" ${at(l.alert, l.project, "open")}>${A[l.alert].name} in ${esc(l.project)}</button>${l.by ? `<span class="state" style="margin-left:8px">${l.by}</span>` : ""}<div class="d">${l.result === "played" ? `“${esc(Object.values(line(l.alert, l.project)).join(" "))}”` : `<span class="why">${l.result === "stopped" ? "Stopped" : "Silent"}: ${l.why}</span>`}</div></div></div>`;
+function weekHTML() {
+  const strip = (w, d, cls) => { const f = mins(w.from) / 14.4, t = mins(w.to) / 14.4, out = []; const b = (l, r) => out.push(`<i class="${cls}" style="left:${l}%;width:${r - l}%"></i>`); if (f < t) { if (w.days.includes(d)) b(f, t); } else { if (w.days.includes(d)) b(f, 100); if (w.days.includes((d + 6) % 7)) b(0, t); } return out.join(""); };
+  return `<div class="week" role="img" aria-label="Your week, with quiet times filled in">${DAYS.map((d, i) => `<span class="${i === day ? "today" : ""}">${d.slice(0, 3)}</span><div class="day">${setting("windows").map((w) => strip(w, i, "")).join("")}${i === day ? `<i class="now" style="left:${clock / 14.4}%"></i>` : ""}</div>`).join("")}<span></span><div class="hrs"><span>12 am</span><span>6 am</span><span>12 pm</span><span>6 pm</span><span>12 am</span></div></div>`;
+}
+function levels(dev) {
+  const s = S["volume." + dev], v = setting(s.key), h = HARD[dev], names = ["Lowest", "Usual", "Highest"], ids = ["floor", "target", "cap"];
+  return `<div class="row tall${isMine(s) ? " mark" : ""}" id="s-${s.key}"><div class="headline"><span class="t">${s.title}</span>${stateOf(s)}</div><div><div class="levels"><div class="rail"><i style="left:${v[0] / h * 100}%;right:${100 - v[2] / h * 100}%"></i></div>${v.map((x, i) => `<input type="range" min="0" max="${h}" value="${x}" data-stop="${ids[i]}" data-ch="level" data-dev="${dev}" data-i="${i}" aria-label="${names[i]} volume, ${s.title.toLowerCase()}">`).join("")}</div><div class="stops">${v.map((x, i) => `<div><b class="num">${names[i]} ${x}%</b>${["Quieter than this counts as too quiet", "Used when your Mac is muted or too quiet", "Alerts never go above this"][i]}</div>`).join("")}</div></div></div>`;
+}
+const SAY = ["I need your review on the refund fix.", "Two payment tests still fail.", "Both stop at the refund step, and the other twelve pass."];
+const sayLine = () => (setting("say.place") ? "Atlas. " : "") + SAY.slice(0, { short: 1, brief: 2, detailed: 3 }[setting("say.detail")]).join(" ");
+const IDEAS = ["Keep every line under 15 words.", "Start with what you need from me, then name the task.", "When you need a decision, give me the options and your pick.", "Don't alert me for tasks that took under 5 minutes.", "Only repeat an alert when something failed."];
+const PAGE = {
+  overview() {
+    const n = changes().length, { alert, project } = M.hear;
+    return `${hear(alert, project, true)}<p class="hint" style="margin-top:10px">Lit parts are set for this alert or project. Grey parts are the default. Click any part to change it.</p>
+    <div class="two"><section><h2 class="grp" style="margin:0">Right now</h2><dl class="facts"><dt>Playing through</dt><dd>MacBook Pro speakers</dd><dt>Mac volume</dt><dd>${M.mac}%</dd><dt>Place</dt><dd>${M.here ?? "Not saved"}</dd><dt>Calls</dt><dd>None</dd><dt>Focus</dt><dd>${M.focus ?? "Off"}</dd><dt>You last typed</dt><dd>${M.idle}</dd><dt>Your changes</dt><dd>${n ? `<a href="#changed">${plural(n, "change")}</a>` : "None yet"}</dd></dl></section>
+    <section><div class="headline"><h2 class="grp" style="margin:0">Latest alerts</h2>${LOG.length ? '<a href="#recent">See all</a>' : ""}</div><div style="margin-top:6px">${LOG.slice(0, 4).map(logRow).join("") || '<p class="lede" style="margin:8px 0">Nothing yet. Alerts show up here when an agent needs you.</p>'}</div></section></div>`;
+  },
+  alerts: () => rowsIn("alerts", "The start of every alert", "") + GROUPS.map((g, i) => `<h2 class="grp">${g}</h2><div>${ALERTS.filter((a) => a.group === i).map((a) => { const on = pick("on", a.id).v, b = bag(a.id), els = PROJECTS.filter((p) => bag(a.id, p)), own = [brief(b), els.length ? plural(els.length, "project") : ""].filter(Boolean).join(", "); return `<div class="item${on ? "" : " off"}${M.sheet?.alert === a.id ? " sel" : ""}"><div style="min-width:0"><button class="open" ${at(a.id, "", "open")}>${a.name}</button><div class="d">${esc(pick("words", a.id).v)}</div></div><div class="end">${has(own, count(b) + els.reduce((n, p) => n + count(bag(a.id, p)), 0), "Default")}<button class="round play1" ${at(a.id, "", "play")} aria-label="Play ${a.name}">${ICON.play}</button>${sw(on, `data-ch="field" data-alert="${a.id}" data-project="" data-f="on"`, a.name)}</div></div>`; }).join("")}</div>`).join(""),
+  projects: () => rowsIn("projects", "Names", "") + `<h2 class="grp">Your projects</h2>${PROJECTS.length ? `<div>${PROJECTS.map((p) => { const on = pick("on", "", p).v, mine = Object.fromEntries(Object.entries(bag(null, p) ?? {}).filter(([k]) => k !== "on")), last = LOG.find((l) => l.project === p); return `<div class="item${on ? "" : " off"}${M.sheet?.project === p ? " sel" : ""}"><div style="min-width:0"><button class="open" ${at("", p, "open")}>${p}</button>${on ? "" : '<span class="tag">Silenced</span>'}<div class="d">${last ? "Last alert " + last.t : "No alerts yet today"}</div></div><div class="end">${has(brief(mine), count(mine), on ? "Default" : "")}<button class="btn${on ? "" : " amber"}" data-act="silence" data-project="${p}" aria-pressed="${!on}" aria-label="${on ? "Silence" : "Let speak"} ${p}">${on ? "Silence" : "Let speak"}</button></div></div>`; }).join("")}</div>` : ""}<p class="hint" style="margin-top:14px">A project shows up here after its first alert.</p>`,
+  voices() {
+    const own = Object.values(V).filter((v) => v.built || M.added.includes(v.id)), used = (id) => [...PROJECTS.filter((p) => C.projects[p]?.voice === id), ...ALERTS.filter((a) => C.alerts[a.id]?.voice === id).map((a) => a.name)], L = M.local, main = V[setting("voice")], all = ALERTS.map((a) => pick("words", a.id).v).join("").length, left = setting("live.daily_chars") - M.spent;
+    const model = (id, name, d, size) => row(name + (id === "full" && L === "none" ? ' <span class="state" style="margin-left:6px">Recommended</span>' : ""), L === "busy" && id === "full" ? `Getting the voice, ${M.localPct}% of 350 MB<div class="meter" style="max-width:320px"><i style="width:${M.localPct}%"></i></div>` : L === id ? "On this Mac. A new line takes 3.1 seconds and 712 MB of memory, freed right after." : `${d} ${size} download. Needs about ${id === "full" ? "730" : "420"} MB of memory while it makes a new line.`, `<button class="round" data-act="sampleLib" aria-label="Hear ${name}">${ICON.play}</button>${L === id ? '<button class="btn" data-act="localRemove">Remove</button>' : `<button class="btn${id === "full" && L === "none" ? " main" : ""}" data-act="localGet" data-v="${id}"${L === "busy" ? " disabled" : ""}>${L === "busy" && id === "full" ? "Downloading" : L === "none" || L === "busy" ? "Download" : "Switch to this"}</button>`}`);
+    return `<section class="sec" id="s-voice"><div class="headline"><h2>Main voice</h2>${stateOf(S.voice)}</div><p>Used unless an alert or a project has its own.</p><div class="vgrid" role="radiogroup" aria-label="Main voice">${own.map((v) => { const u = used(v.id); return `<div class="voice"><input type="radio" name="mainvoice" value="${v.id}" data-ch="setting" data-key="voice" aria-label="${voiceName(v.id)} ${v.gender}"${v.id === setting("voice") ? " checked" : ""}><div><div class="t">${v.name}</div><div class="d">${v.accent}, ${v.gender}${v.built ? "" : v.provider === "local" ? ". Free" : ". Paid"}${u.length ? `. Used in ${esc(u.join(", "))}` : ""}</div></div><div class="end">${v.built ? "" : `<button class="round" data-act="dropVoice" data-v="${v.id}" aria-label="Remove ${v.name}">${ICON.x}</button>`}<button class="round" data-act="sample" data-v="${v.id}" aria-label="Hear ${v.name}">${ICON.play}</button></div></div>`; }).join("")}</div>
+      ${!main.built && main.provider !== "local" ? `<div class="paid"><span><b>${main.name} is a paid voice.</b> Recording all 20 alerts now needs ${num(all)} characters. You have ${num(left)} left today. Or let each one record the first time it plays.</span><button class="btn" data-act="recordAll" data-n="${all}">Record all</button></div>` : ""}
+      <p style="margin-top:12px"><button class="btn" data-act="library">Add a voice</button></p></section>
+      ${sec("Free voice on this Mac", "Kokoro is a small voice that runs on your Mac. No key, no daily limit, and nothing you hear is sent anywhere.", model("full", "Full quality", "Clear and natural.", "350 MB") + model("small", "Smaller", "A little rough, and about half as fast.", "110 MB") + settingRow("local.speed") + settingRow("local.max_chars"))}`;
+  },
+  sound: () => sec("Volume", "", settingRow("volume.auto") + levels("speakers") + levels("headphones")) + rowsIn("sound", "Chime and repeat", "") + rowsIn("sound", "In earphones", "", `<div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:4px"><button class="btn" data-act="sampleLib">${ICON.play}Hear it in earphones</button><button class="btn" data-act="sampleLib">${ICON.play}Hear it on speakers</button></div>`),
+  quiet: () => `<section class="sec${isMine(S.windows) ? " mark" : ""}" id="s-windows" style="position:relative"><div class="headline"><h2>Quiet times by day</h2>${stateOf(S.windows)}</div><p>No alerts in these times. One can run past midnight. Up to 10.</p>${weekHTML()}${windowRows(setting("windows"), 'data-all="1"')}</section>` + rowsIn("quiet", "When you're busy", "") + rowsIn("quiet", "Places", "", M.places.map((p, i) => row(esc(p.name), p.name === M.here ? "You are here" : "Saved place", `<button class="btn" data-act="dropPlace" data-i="${i}" aria-label="Remove ${esc(p.name)}">Remove</button>`, "keep")).join("") + (M.places.some((p) => p.name === M.here) ? "" : row("This network isn't saved", "Name it to use it as a place", `<input class="in" id="placeName" placeholder="Home, Office" maxlength="40" aria-label="Name of this place"><button class="btn" data-act="savePlace">Save place</button>`))) + rowsIn("quiet", "Not too often", "") + rowsIn("quiet", "After you press Stop", ""),
+  agents() {
+    const text = M.draft ?? setting("agent_instructions"), dirty = text.trim() !== setting("agent_instructions");
+    return rowsIn("agents", "When alerts play by themselves", "These play even if an agent forgets to alert you. Work running in the background never sets them off.") +
+      rowsIn("agents", "What agents may say", "", `<div class="try"><p>“${esc(sayLine())}”</p><button class="btn" data-act="sampleLib">${ICON.play}Play</button></div>` + row("Try a line", "Hear any sentence in your main voice.", `<input class="in" id="tryLine" maxlength="400" placeholder="The build is green." aria-label="Line to say"><button class="btn" data-act="tryLine">Say it</button>`)) +
+      `<section class="sec${isMine(S.agent_instructions) ? " mark" : ""}" id="s-agent_instructions" style="position:relative"><div class="headline"><h2>Your instructions</h2>${stateOf(S.agent_instructions)}</div><p>Tell agents when to alert you and what to say. They read this when a session starts, so restart open sessions after a change.</p><textarea class="in" style="margin-top:10px" rows="5" maxlength="1500" data-in="draft" aria-label="Instructions for agents" placeholder="Say what you need from me first, then which task it is. Don't alert me for small tasks.">${esc(text)}</textarea>
+      <div class="ideas" aria-label="Ideas">${IDEAS.map((t, i) => `<button data-act="idea" data-i="${i}"${text.includes(t) ? " disabled" : ""}>Add “${t}”</button>`).join("")}</div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn main" data-act="saveDraft"${dirty ? "" : " disabled"}>Save</button><button class="btn quiet" data-act="clearDraft"${text ? "" : " disabled"}>Clear</button><span class="unit num" id="draftCount">${text.length} of 1,500${dirty ? ". Not saved yet" : ""}</span></div>
+      <details><summary>See what agents read</summary><pre>${esc(setting("agent_instructions") || "Nothing from you yet. Agents follow the guidance that comes with Heads-up.")}</pre></details></section>`;
+  },
+  popup: () => rowsIn("popup", "Popup", "", `<div class="desk${setting("popup.enabled") ? "" : " no"}"><div class="card" role="img" aria-label="The popup: a question from an agent, with ${setting("answer.popup") ? "Accept, " : ""}Decline and Change"><span>Claude Code, permission, atlas</span><b>Run this command?</b>Run the tests before pushing<code>npm test</code>${setting("answer.popup") ? '<span class="btn main">Accept</span>' : ""}<span class="btn">Decline</span><span class="btn">Change</span></div></div><p class="hint">${setting("popup.enabled") ? `This is what shows up. It closes by itself after ${setting("popup.seconds")} seconds, and the question stays open in your agent.` : "This is what would show up. The popup is off."}</p>`) + rowsIn("popup", "Menu bar", ""),
+  keys() {
+    const lim = setting("live.daily_chars"), left = Math.max(0, lim - M.spent), key = (id, name, use) => row(name, M.keys[id] ?? `No key yet. Needed to record ${use}.`, `<input class="in" type="password" id="key-${id}" placeholder="${M.keys[id] ? "Replace key" : "Paste your key"}" autocomplete="off" aria-label="${name} key"><button class="btn" data-act="saveKey" data-v="${id}">Save</button>${M.keys[id] ? `<button class="btn quiet" data-act="testKey" data-v="${id}">Test</button><button class="btn quiet" data-act="dropKey" data-v="${id}">Remove</button>` : ""}`);
+    return `<section class="sec"><h2>Daily budget</h2><p>Only paid voices use it. The free voice and the built-in alerts never do.</p><div class="meter" role="img" aria-label="${M.spent} of ${lim} characters used today"><i style="width:${Math.min(100, M.spent / (lim || 1) * 100)}%"></i></div><div class="headline"><span><b class="num">${num(left)} characters left today</b></span><span class="unit num">${num(M.spent)} of ${num(lim)} used</span></div><div class="rows">${["live.daily_chars", "live.max_chars", "live.fast"].map(settingRow).join("")}</div></section>` +
+      sec("What it has cost", "A line is paid for once, then kept.", row("Today", M.spent ? "Your words 120, project names 68" : "Nothing yet", `<b class="num">${num(M.spent)}</b>`, "keep") + row("This month", "All paid voices", `<b class="num">${num(M.spent ? 4210 + M.spent : 0)}</b>`, "keep") + (M.keys.elevenlabs ? row("Your ElevenLabs plan", "Everything on your account. Starts again 2 January", '<b class="num">31,480 of 100,000</b>', "keep") : "")) +
+      `<div id="s-keys">${sec("Keys", "Needed only for paid voices. A key goes into your Mac's Keychain and is never shown again.", key("elevenlabs", "ElevenLabs", "American, British and Australian voices") + key("sarvam", "Sarvam", "Indian voices"))}</div>`;
+  },
+  recent: () => (LOG.length ? `<p class="lede">Open one to see why it sounded that way, or why it was silent.</p><div>${LOG.map(logRow).join("")}</div>` : `<div class="empty"><b>Nothing yet</b>Alerts show up here when an agent needs you.</div>`) + `<section class="sec" style="margin-top:34px"><h2>Something not working?</h2><div class="rows">${row("Report a problem", "Fills in a GitHub issue for you to check and send. Nothing is sent by itself.", '<button class="btn" data-act="report">Report a problem</button>')}</div></section><footer>Heads-up by <a href="https://brandbakery.tech">Brand Bakery</a>. Voices by ElevenLabs and Sarvam. Free voice: Kokoro, run with sherpa-onnx. <a href="https://github.com/abhishek207/headsup-mcp">Star on GitHub</a></footer>`,
+  changed() {
+    const list = changes(); if (!list.length) return `<div class="empty"><b>Everything is at its default</b>When you change something, it shows up here with a way back.</div>`;
+    const by = {}; for (const c of list) (by[c.g] ??= []).push(c);
+    return `<div class="headline" style="margin-bottom:22px"><p class="lede" style="margin:0">${plural(list.length, "change")}. Everything else is at its default.</p><button class="btn" data-act="resetEverything">Reset all</button></div>` + Object.entries(by).map(([g, l]) => `<section class="sec" style="margin-bottom:26px"><h2>${esc(g)}</h2><div class="rows">${l.map((c) => `<div class="row keep"><div><button class="link" ${c.go} style="color:var(--ink)">${esc(c.title)}</button><div class="d">${esc(c.now)}<span style="color:var(--ink-3)">, was ${esc(c.was)}</span></div></div><div class="ctl"><button class="state" ${c.undo} aria-label="Reset ${esc(g)}, ${esc(c.title)}">Reset</button></div></div>`).join("")}</div></section>`).join("");
+  },
+};
+
+/* ---------- Drawing ---------- */
+function status() {
+  if (M.playing) return ["on", "Speaking", `${A[M.playing.alert].name}${M.playing.project ? " in " + M.playing.project : ""}`];
+  if (!M.on) return ["off", "Off", "No alerts until you turn it on."];
+  const why = silence(); if (why) return ["amber", "Silent", why];
+  return ["on", "Ready", setting("away.enabled") ? "Alerts play when you step away." : "Alerts play through your speakers."];
+}
+function sideHTML() {
+  const [tone, t, d] = status(), by = {}, area = AREAS.find((a) => a[0] === M.area)?.[1] ?? "Changed"; for (const c of changes()) by[c.area] = (by[c.area] ?? 0) + 1;
+  const mute = (w) => `<div class="menu" id="${w}" hidden><p>${M.muted ? `Muted until ${hm(M.muted)}` : "Mute every alert for"}</p>${[["15", "15 minutes"], ["60", "1 hour"], ["240", "4 hours"], ["am", "Until 8 tomorrow morning"]].map(([v, l]) => `<button data-act="mute" data-v="${v}">${l}</button>`).join("")}${M.muted ? '<button data-act="unmute">Unmute now</button>' : ""}</div>`, stopLabel = M.playing ? "Stop" : M.stopped ? "Stay quiet" : "Stop", main = (w) => sw(M.on, `data-ch="power" data-w="${w}"`, "Heads-up");
+  const muteBtn = (w, small) => `<button class="${small ? "round" : "btn" + (M.muted ? " amber" : "")}" data-act="muteMenu" data-v="${w}" aria-expanded="false" aria-label="${M.muted ? "Muted. Change" : "Mute"}">${small ? icon(MOON, 19) : M.muted ? "Muted" : "Mute"}${small ? "" : ICON.down}</button>`;
+  return `<div class="phonebar" data-tone="${tone}"><button class="areas" data-act="areas" aria-expanded="${!!M.menu}">${icon("M4 7h14M4 11h14M4 15h14")}<span>${area}</span></button><span class="sr">${t}</span><span class="menuwrap">${muteBtn("mute2", 1)}${mute("mute2")}</span><button class="round" data-act="stop" aria-label="${stopLabel}">${ICON.stop}</button>${main("phone")}</div>${tone === "on" ? "" : `<p class="phonewhy">${t}. ${esc(d)}</p>`}
+  <div class="brand">${LOGO}Heads-up${main("side")}</div><div class="status" data-tone="${tone}" role="status"><b><span class="dot"></span>${t}</b><p>${esc(d)}</p></div>
+  <div class="quick">${muteBtn("mute1")}${mute("mute1")}<button class="btn${M.playing ? " main" : ""}" data-act="stop">${ICON.stop}${stopLabel}</button></div>
+  <nav aria-label="Areas"><ul>${AREAS.map(([id, name, d]) => `<li><a href="#${id}"${M.area === id ? ' aria-current="page"' : ""}>${icon(d)}${name}${by[id] ? `<span class="n num" aria-label="${plural(by[id], "change")}">${by[id]}</span>` : ""}</a></li>`).join("")}</ul></nav>
+  <div class="foot"><button class="link" data-act="report">Report a problem</button>${segs([["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], M.theme, "theme", 'data-ch="theme"', false, "Appearance")}</div>`;
+}
+function mainHTML() {
+  const n = changes().length, title = AREAS.find((a) => a[0] === M.area)?.[1] ?? "Changed";
+  return `<div class="bar glass"><h1 tabindex="-1" id="title">${title}</h1><div class="find" role="search">${ICON.find}<input class="in" id="q" type="search" placeholder="Search" autocomplete="off" data-in="search" role="combobox" aria-expanded="false" aria-controls="hits" aria-label="Search settings"><div class="hits" id="hits" role="listbox" hidden></div></div><button class="btn${M.area === "changed" ? " on" : ""}" data-act="changed" aria-pressed="${M.area === "changed"}">Changed <span class="num">${n}</span></button></div>
+  <div class="page">${M.mistake ? '<div class="notice" role="status"><div><b>Your settings file has a mistake</b><p><code>max_per_hour</code> must be a number from 1 to 120. The last good settings are in use.</p></div><button class="btn" data-act="recheck">Check again</button></div>' : ""}${PAGE[M.area]()}</div>`;
+}
+// Redraws keep the focused control, its cursor and every scroll position, so nothing is lost when fresh data arrives.
+const keyOf = (el) => !el || el === document.body ? null : el.id ? "#" + CSS.escape(el.id) : el.tagName.toLowerCase() + [...el.attributes].filter((a) => /^data-|^name$|^href$/.test(a.name) || (a.name === "value" && el.type === "radio")).map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
+function draw(what = "side main sheet") {
+  const act = document.activeElement, box = act?.closest?.("#side, #main, #sheet"), key = box && keyOf(act), nth = box && key ? $$(key, box).indexOf(act) : 0, sel = act?.selectionStart, typed = act?.id === "q" ? act.value : null, y = scrollY, sy = $(".body")?.scrollTop, app = $("#app"), sheet = $("#sheet"), was = !sheet.hidden, half = $$("#tryLine, #placeName, [id^=key-]").map((el) => ["#" + el.id, el.value]);
+  if (what.includes("side")) { $("#side").innerHTML = sideHTML(); $("#side").classList.toggle("menu-open", !!M.menu); }
+  if (what.includes("main")) $("#main").innerHTML = mainHTML();
+  if (what.includes("sheet")) { app.classList.toggle("open", !!M.sheet); sheet.hidden = $("#scrim").hidden = !M.sheet; if (M.sheet) { sheet.innerHTML = sheetHTML(); sheet.setAttribute("aria-label", M.sheet.lib ? "Add a voice" : `${M.sheet.alert ? A[M.sheet.alert].name : "All alerts"} in ${M.sheet.project || "every project"}`); sheet.classList.toggle("enter", !was); if (sy && was) $(".body").scrollTop = sy; } else sheet.innerHTML = ""; const cover = !!M.sheet && innerWidth < 1000; $("#main").inert = $("#side").inert = cover; }
+  if (key && !act.isConnected) { const el = $$(key, box)[Math.max(0, nth)]; if (el) { if (typed) el.value = typed; el.focus({ preventScroll: true }); if (sel != null && el.setSelectionRange && /text|search|password/.test(el.type)) el.setSelectionRange(sel, sel); } }
+  for (const [id, v] of half) if (v && $(id)) $(id).value = v; // half-typed text stays
+  scrollTo(0, y); paint();
+}
+// Fresh data waits while a menu or the search is open, or a field holds something not saved yet.
+const busy = () => $$(".menu, .hits").some((el) => !el.hidden) || $$("input:not([type=checkbox], [type=radio]), textarea").some((el) => el.value !== el.defaultValue && !/^(key-|tryLine|placeName)/.test(el.id));
+const refresh = () => { if (!document.hidden && !busy()) draw(); };
+let lastOpener = null, toastTimer;
+function toast(text, undo) { const t = $("#toast"); t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button data-act="undo">Undo</button>' : ""}`; t.undo = undo; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), undo ? 6000 : 2400); }
+const withUndo = (text, fn) => { const before = structuredClone(C); fn(); draw(); toast(text, before); };
+function openSheet(next, f) {
+  if (!M.sheet) lastOpener = keyOf(document.activeElement);
+  M.sheet = next; draw(); $(".body").scrollTop = 0;
+  const box = f && $("#f-" + f); if (box) { box.scrollIntoView({ block: "center" }); box.classList.add("flash"); (box.querySelector(".switch input, select, textarea, input:checked, input, button") ?? box).focus({ preventScroll: true }); } else $("#sheet").focus({ preventScroll: true });
+}
+function closeSheet() { if (!M.sheet) return; M.sheet = null; draw(); ((lastOpener && $(lastOpener)) || $("#title")).focus({ preventScroll: true }); }
+function goArea(id, key) { M.area = id; M.menu = false; if (location.hash.slice(1) !== id) history.pushState(null, "", "#" + id); draw(); scrollTo(0, 0); const el = key && $("#s-" + CSS.escape(key)); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); el.querySelector("input, button, textarea")?.focus({ preventScroll: true }); } }
+function confirmBox(title, text, yes, fn, no = "Cancel") { const d = $("#dlg"); d.innerHTML = `<h2 id="dlgTitle">${title}</h2><p>${text}</p><div class="acts"><button class="btn" data-act="dlgNo">${no}</button><button class="btn main" data-act="dlgYes">${yes}</button></div>`; d.yes = fn; d.showModal(); }
+
+/* ---------- Pretend playback: moves, but makes no sound ---------- */
+let playTimer;
+function play(alert, project, rec) {
+  clearInterval(playTimer);
+  if (rec) { const k = cost(alert, project); M.spent += k.n; k.parts.forEach((t) => M.recorded.add(k.v.id + t)); }
+  M.playing = { key: alert + "/" + project, alert, project }; M.stopped = 0; draw(); toast(rec ? "Recorded, then played. This mock is silent" : "This mock is silent. The real page plays it out loud");
+  const long = 3200 * pick("repeat", alert, project).v, t0 = performance.now();
+  playTimer = setInterval(() => { const p = (performance.now() - t0) / long; if (p >= 1) return stop(true); const hearing = $$(".hear").find((h) => $(".play", h)?.dataset.act === "stop"); if (!hearing || matchMedia("(prefers-reduced-motion: reduce)").matches) return; const b = $$(".bars i", hearing); b.forEach((el, i) => el.classList.toggle("done", i / b.length < p)); }, 60);
+}
+function stop(ended) { clearInterval(playTimer); const was = M.playing; M.playing = null; if (ended === true) return draw(); if (was) { M.stopped = 1; draw(); toast("Stopped. Press again to stay quiet for " + setting("stop.quiet_minutes") + " minutes"); setTimeout(() => { M.stopped = 0; draw("side"); }, 10000); } else if (M.stopped) { M.stopped = 0; M.muted = new Date(+NOW + setting("stop.quiet_minutes") * 6e4); draw(); } else toast("Nothing is speaking"); }
+
+/* ---------- Search ---------- */
+function results(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), all = [
+    ...SET.map((s) => ({ t: s.title, d: AREAS.find((a) => a[0] === s.area)[1] + ", " + s.sec, x: s.help + s.key + (s.o.num?.[4] ?? "") + (s.key === "windows" ? " quiet hours night schedule" : ""), a: `data-act="goto" data-key="${s.key}"` })),
+    { t: "Keys", d: "Keys and budget", x: "elevenlabs sarvam api key", a: 'data-act="goto" data-key="keys"' }, { t: "Add a voice", d: "Voices", x: "library elevenlabs sarvam", a: 'data-act="library"' }, { t: "Free voice on this Mac", d: "Voices", x: "local kokoro download offline", a: 'data-act="goto" data-key="local.speed"' }, { t: "Saved places", d: "Quiet times", x: "location network wifi", a: 'data-act="goto" data-key="location_lock"' }, { t: "Report a problem", d: "Help", x: "bug github issue", a: 'data-act="report"' },
+    ...ALERTS.map((a) => ({ t: a.name, d: "Alert. " + pick("words", a.id).v, x: a.when, a: at(a.id, "", "open") })), ...PROJECTS.map((p) => ({ t: p, d: "Project", x: "silence", a: at("", p, "open") })),
+    ...(words.length > 1 ? PROJECTS.flatMap((p) => ALERTS.map((a) => ({ t: `${a.name} in ${p}`, d: "One alert in one project", x: "", a: at(a.id, p, "open") }))) : []),
+    ...ALERTS.flatMap((a) => AT.alert.map((f) => ({ t: `${a.name}: ${FIELD[f].toLowerCase()}`, d: "Alert", x: "", low: 1, a: at(a.id, "", "open", f) }))), ...PROJECTS.flatMap((p) => AT.project.map((f) => ({ t: `${p}: ${FIELD[f].toLowerCase()}`, d: "Project", x: "", low: 1, a: at("", p, "open", f) })))];
+  const score = (r) => { const t = r.t.toLowerCase(), h = (t + " " + r.d + " " + r.x).toLowerCase(); return words.every((w) => h.includes(w)) ? (t.startsWith(words[0]) ? 4 : 0) + words.filter((w) => t.includes(w)).length * 2 - (r.low ? 3 : 0) : -9; };
+  return words.length ? all.map((r) => [score(r), r]).filter(([s]) => s > -9).sort((a, b) => b[0] - a[0]).slice(0, 8).map(([, r]) => r) : [];
+}
+function drawHits(q) { const box = $("#hits"), list = results(q); box.hidden = !q.trim(); $("#q").setAttribute("aria-expanded", String(!box.hidden)); box.innerHTML = list.map((r, i) => `<button ${r.a} role="option" id="hit${i}" tabindex="-1" class="${i ? "" : "on"}" aria-selected="${!i}">${esc(r.t)}<small>${esc(r.d)}</small></button>`).join("") || `<p>Nothing matches “${esc(q)}”.</p>`; }
+const closeHits = () => { const q = $("#q"); if (q) { q.value = ""; $("#hits").hidden = true; q.setAttribute("aria-expanded", "false"); } };
+
+/* ---------- Actions ---------- */
+const d3 = (b) => [b.dataset.alert, b.dataset.project, b.dataset.f];
+const setAll = (k, v) => { const def = k in S ? S[k].def : SET.find((s) => s.o.num?.[0] === k).o.num[1]; if (same(v, def)) delete C.all[k]; else C.all[k] = v; };
+const winList = (el) => structuredClone(el.dataset.all ? setting("windows") : bag(el.dataset.alert, el.dataset.project)?.quiet ?? []), putWin = (el, l) => { el.dataset.all ? setAll("windows", l) : choose("quiet", el.dataset.alert, el.dataset.project, l.length ? l : undefined); draw(); };
+const ACT = {
+  open: (b) => { const [alert, project, f] = d3(b), s = M.sheet, inside = b.closest("#sheet") && s && !s.lib; closeHits(); openSheet({ alert, project, back: inside ? { ...s, back: null } : null }, f); }, close: closeSheet, back: () => openSheet({ ...M.sheet.back }),
+  jump: (b) => { let [alert, project, f] = d3(b); if (M.sheet && !M.sheet.alert && ["words", "repeat"].includes(f)) return openSheet({ alert, project, back: { ...M.sheet, back: null } }, f); if (M.sheet) alert = M.sheet.alert; if (alert && project && ["greeting", "spoken"].includes(f)) alert = ""; if (!project && f === "spoken") f = "greeting"; openSheet({ alert, project, back: M.sheet ? M.sheet.back : null }, f); },
+  resetField: (b) => { const [a, p, f] = d3(b); withUndo(`${FIELD[f]} reset`, () => choose(f, a, p, undefined)); const t = b.closest("#sheet") && $("#f-" + f)?.querySelector("select, textarea, input:checked, input"); (t || $("#title")).focus({ preventScroll: true }); },
+  resetAll: (b) => { const [a, p] = d3(b); withUndo("Changes here reset", () => { for (const f of Object.keys(bag(a, p))) if (f !== "alerts") choose(f, a, p, undefined); }); $("#sheet").focus(); },
+  resetSetting: (b) => { const s = S[b.dataset.key]; withUndo(s.title + " reset", () => { delete C.all[s.key]; if (s.o.num) delete C.all[s.o.num[0]]; }); (document.getElementById("s-" + s.key)?.querySelector("input:checked, input, textarea") || $("#title")).focus({ preventScroll: true }); },
+  resetEverything: () => confirmBox("Reset all your changes?", "Alerts, projects and settings go back to their defaults. Your keys, added voices and saved places stay.", "Reset all", () => withUndo("Everything is at its default", () => { C = { all: {}, alerts: {}, projects: {} }; })),
+  undo: () => { C = $("#toast").undo; draw(); toast("Changes are back"); }, silence: (b) => { const p = b.dataset.project, off = pick("on", "", p).v; choose("on", "", p, off ? false : undefined); draw(); toast(off ? `${p} is silenced` : `${p} can speak again`); },
+  play: (b) => play(...d3(b)), recordPlay: (b) => play(b.dataset.alert, b.dataset.project, true), stop, sample: (b) => toast(`This mock is silent. You would hear ${V[b.dataset.v].name}`), sampleLib: () => toast("This mock is silent. You would hear it now"), chimeTest: () => toast("This mock is silent. You would hear the chime"),
+  muteMenu: (b) => { const m = $("#" + b.dataset.v); m.hidden = !m.hidden; b.setAttribute("aria-expanded", String(!m.hidden)); if (!m.hidden) $("button", m).focus(); }, mute: (b) => { M.muted = b.dataset.v === "am" ? new Date(2026, 11, 25, 8) : new Date(+NOW + b.dataset.v * 6e4); draw(); focusMute(); }, unmute: () => { M.muted = null; draw(); focusMute(); },
+  areas: () => { M.menu = !M.menu; draw("side"); }, changed: () => goArea(M.area === "changed" ? "overview" : "changed"), goto: (b) => { const k = b.dataset.key; closeHits(); if (M.sheet && innerWidth < 1240) M.sheet = null; if (M.sheet?.lib) M.sheet = null; goArea(k === "keys" ? "keys" : S[k].area, k); },
+  winAdd: (b) => { const l = winList(b); l.push({ days: [0, 1, 2, 3, 4], from: "22:00", to: "08:00" }); putWin(b, l); }, winDel: (b) => { const l = winList(b); l.splice(b.dataset.i, 1); withUndo("Quiet time removed", () => putWin(b, l)); },
+  library: () => { closeHits(); openSheet({ lib: 1 }); }, addVoice: (b) => { const t = M.lib.tab, [name, about] = LIB[t].find((v) => v[0] === b.dataset.v), id = (t === "elevenlabs" ? "el" : t) + "-" + name.toLowerCase(), [accent, gender] = about.split(", "); V[id] ??= { id, name, accent, gender, provider: t }; M.added.push(id); draw(); toast(`${name} added. Choose it in Voices, or for one alert or project`); }, dropVoice: (b) => { const id = b.dataset.v; withUndo(V[id].name + " removed", () => { M.added = M.added.filter((x) => x !== id); if (C.all.voice === id) delete C.all.voice; for (const x of [...Object.values(C.alerts), ...Object.values(C.projects).flatMap((p) => [p, ...Object.values(p.alerts ?? {})])]) if (x.voice === id) delete x.voice; }); $("#toast button")?.remove(); },
+  recordAll: (b) => confirmBox("Record all 20 alerts?", `This uses ${num(+b.dataset.n)} characters from your account.`, "Record all", () => { M.spent += +b.dataset.n; draw(); toast("All 20 alerts are ready"); }),
+  localGet: () => { M.local = "busy"; M.localPct = 0; draw(); const t = setInterval(() => { M.localPct += 7; if (M.localPct >= 100) { clearInterval(t); M.local = "full"; toast("The free voice is ready"); } if (M.area === "voices") draw("main"); }, 250); }, localRemove: () => confirmBox("Remove the free voice?", "This frees 420 MB. Alerts that use it go back to a built-in voice.", "Remove", () => { M.local = "none"; draw(); }),
+  dropPlace: (b) => { M.places.splice(b.dataset.i, 1); draw(); }, savePlace: () => { M.here = $("#placeName").value.trim() || "Home"; M.places.push({ name: M.here }); draw(); toast(M.here + " saved"); },
+  idea: (b) => { const t = (M.draft ?? setting("agent_instructions")).trimEnd(); M.draft = (t ? t + "\n" : "") + IDEAS[b.dataset.i]; draw("main"); $("[data-in=draft]").focus(); }, saveDraft: () => { setAll("agent_instructions", M.draft.trim()); M.draft = null; draw(); toast("Saved. New sessions will read it"); $("[data-in=draft]").focus(); }, clearDraft: () => { M.draft = ""; draw("main"); $("[data-in=draft]").focus(); }, tryLine: () => toast($("#tryLine").value.trim() ? "This mock is silent. You would hear it now" : "Type a line first"),
+  saveKey: (b) => { const el = $("#key-" + b.dataset.v); if (!el.value.trim()) return toast("Paste a key first"); el.value = ""; M.keys[b.dataset.v] = "Saved in your Keychain"; draw(); toast("Key saved"); }, testKey: () => toast("The key works"), dropKey: (b) => confirmBox("Remove this key?", "Lines already recorded keep working.", "Remove", () => { M.keys[b.dataset.v] = null; draw(); }), recheck: () => { M.mistake = false; draw(); toast("Your settings file looks good"); },
+  report: () => { const d = $("#dlg"); d.innerHTML = `<h2 id="dlgTitle">Report a problem</h2><p>Opens a filled-in issue on GitHub for you to check and send. Nothing is sent by itself.</p><label class="l">Title<input class="in" maxlength="140" placeholder="What went wrong, in a few words"></label><label class="l">What happened?<textarea class="in" rows="3" placeholder="What you expected, and what you got."></textarea></label><label class="l">Details<textarea class="in" rows="5">Heads-up 1.11.0, macOS 26.2, Node 24
+Voice: built in. Output: speakers.
+Last alert: played at 2:21 PM.</textarea></label><div class="acts"><button class="btn quiet" data-act="dlgNo">Cancel</button><button class="btn" data-act="dlgCopy">Copy text</button><button class="btn main" data-act="dlgYes">Open on GitHub</button></div>`; d.yes = () => toast("The real page opens GitHub here"); d.showModal(); }, dlgCopy: () => toast("Copied"), dlgNo: () => $("#dlg").close(), dlgYes: () => { const d = $("#dlg"), f = d.yes; d.yes = null; d.close(); f?.(); },
+};
+const focusMute = () => $$("[data-act=muteMenu]").find((b) => b.offsetParent)?.focus();
+const CH = {
+  field: (el) => { const [a, p, f] = d3(el); let v = el.type === "checkbox" ? el.checked : el.type === "range" ? +el.value : f === "repeat" ? +el.value : el.value; if (f === "voice" && !v) v = undefined; if (f === "words" && !v.trim()) v = undefined; if (f === "spoken" && !v.trim()) v = undefined; if (el.type === "checkbox" && v === pick(f, a, p, true).v) v = undefined; if ((f === "words" || f === "greeting" || f === "spoken") && v === pick(f, a, p, true).v) v = undefined; choose(f, a, p, v); draw(); },
+  setting: (el) => { const s = S[el.dataset.key]; let v = el.type === "checkbox" ? el.checked : el.type === "number" ? Math.min(+el.max, Math.max(+el.min, Math.round(+el.value || +el.min))) : el.type === "range" || el.dataset.key === "repeat" ? +el.value : el.value; setAll(el.dataset.key, v); draw(); },
+  level: (el) => { const k = "volume." + el.dataset.dev, v = [...setting(k)], i = +el.dataset.i; v[i] = Math.max(i ? v[i - 1] : 0, Math.min(i < 2 ? v[i + 1] : HARD[el.dataset.dev], +el.value)); setAll(k, v); draw(); }, power: (el) => { M.on = el.checked; draw(); }, theme: (el) => { M.theme = el.value; try { localStorage.setItem("theme", el.value); } catch {} theme(); },
+  approve: (el) => { if (!el.checked) { delete C.all["answer.popup"]; return draw(); } el.checked = false; confirmBox("Allow approval from Heads-up popups?", "On the real page this question comes up as a card on your Mac, so only you can say yes. You approve the exact action shown, one time each.", "Allow", () => { C.all["answer.popup"] = true; draw(); toast("You can approve from the popup now"); }, "Don't allow"); },
+  hearAlert: (el) => { M.hear.alert = el.value; draw(); }, hearProject: (el) => { M.hear.project = el.value; draw(); }, example: (el) => { M.example = el.value; draw(); }, toAlert: (el) => openSheet({ ...M.sheet, alert: el.value }), toProject: (el) => openSheet({ ...M.sheet, project: el.value }), libTab: (el) => { M.lib.tab = el.value; draw("sheet"); },
+  winDay: (el) => { const l = winList(el), w = l[el.dataset.i], n = +el.dataset.n; w.days = el.checked ? [...w.days, n].sort() : w.days.filter((x) => x !== n); putWin(el, l); }, winFrom: (el) => { const l = winList(el); l[el.dataset.i].from = el.value; putWin(el, l); }, winTo: (el) => { const l = winList(el); l[el.dataset.i].to = el.value; putWin(el, l); },
+};
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (!e.target.closest(".quick, .menuwrap")) $$(".menu").forEach((m) => { m.hidden = true; }); if (!e.target.closest(".find")) { const h = $("#hits"); if (h) h.hidden = true; } if (b && !b.disabled) ACT[b.dataset.act](b); });
+document.addEventListener("change", (e) => { const f = CH[e.target.dataset.ch]; if (f) f(e.target); });
+document.addEventListener("input", (e) => {
+  const el = e.target, k = el.dataset.in;
+  if (k === "search") drawHits(el.value); if (k === "libQ") { M.lib.q = el.value; draw("sheet"); } if (k === "draft") { M.draft = el.value; draw("main"); }
+  if (el.type === "range" && el.dataset.ch !== "level") { el.style.setProperty("--p", (el.value - el.min) / (el.max - el.min) * 100 + "%"); el.nextElementSibling.textContent = el.value + (el.max > 2 ? "%" : "×"); }
+  // The display follows while you type or drag; the choice is saved when you leave the field.
+  if (el.dataset.ch === "field" && (el.type === "range" || el.matches("textarea, input:not([type])"))) { const [a, p, f] = d3(el), before = structuredClone(C); choose(f, a, p, el.type === "range" ? +el.value : el.value); const box = $("#sheet .hear"); if (box) { box.outerHTML = hear(a || M.example, p); paint(); } C = before; const n = el.closest(".fld").querySelector(".count"); if (n) n.textContent = `${el.value.length} of ${el.maxLength}`; }
+});
+document.addEventListener("keydown", (e) => {
+  const q = $("#q");
+  if (e.target === q) { const on = $("#hits .on"), all = $$("#hits button"); if (e.key === "Enter" && on) { e.preventDefault(); return on.click(); } if (/Arrow(Up|Down)/.test(e.key) && all.length) { e.preventDefault(); const next = all[(all.indexOf(on) + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]; on?.classList.remove("on"); on?.setAttribute("aria-selected", "false"); next.classList.add("on"); next.setAttribute("aria-selected", "true"); q.setAttribute("aria-activedescendant", next.id); return next.scrollIntoView({ block: "nearest" }); } if (e.key === "Escape") { closeHits(); return; } }
+  if (e.key === "/" && !e.target.matches("input, textarea, select")) { e.preventDefault(); return q.focus(); }
+  if (e.key !== "Escape" || $("#dlg").open) return;
+  const menu = $$(".menu").find((m) => !m.hidden); if (menu) { menu.hidden = true; return focusMute(); } if (M.menu) return ACT.areas(); if (M.sheet) return closeSheet(); if (M.playing) stop();
+});
+$("#dlg").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+const system = matchMedia("(prefers-color-scheme: dark)"), theme = () => { document.documentElement.dataset.theme = M.theme === "auto" ? (system.matches ? "dark" : "light") : M.theme; };
+system.addEventListener("change", theme); theme();
+const route = () => { const id = location.hash.slice(1); M.area = PAGE[id] ? id : "overview"; M.menu = false; if (M.sheet && innerWidth < 1240) M.sheet = null; draw(); scrollTo(0, 0); };
+addEventListener("hashchange", route); addEventListener("popstate", route); let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { paint(); $("#main").inert = $("#side").inert = !!M.sheet && innerWidth < 1000; }, 80); });
+route(); if (Q.get("sheet") !== null) { const [a, p] = Q.get("sheet").split("."); openSheet({ alert: a || "", project: p || "" }); document.activeElement.blur(); }
+setInterval(refresh, 15000); // stands in for the real page's refresh, to prove focus stays put
+</script>
+</body>
+</html>
