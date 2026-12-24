@@ -550,7 +550,7 @@ export function patchConfig(c, patch) {
   if (typeof legacy === "boolean" && get(patch, ["remind", "enabled"]) === undefined) next.remind.enabled = legacy;
   for (const { name, row, value, error } of fieldsIn(patch)) {
     if (error) throw new ConfigValueError(`${name}: ${error}`);
-    if (row[8] && equal(get(c, row[5]), value)) continue; // posted back unchanged
+    if ((row[8] || row[0] === "answer.popup") && equal(get(c, pathOf(row)), value)) continue; // posted back unchanged
     if (row[0] !== "answer.popup") validateEdit(row, value, next);
     else throw new ConfigValueError(ANSWER_HELP);
   }

@@ -42,10 +42,12 @@ const TIMES = { 1: "Once", 2: "Twice", 3: "3 times" };
 const DAYS = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday",
   sun: "Sunday" };
 const PROVIDER = { elevenlabs: "ElevenLabs", sarvam: "Sarvam" };
+const MOST_TIMES = 10;
+const TOO_MANY_TIMES = `You can have up to ${MOST_TIMES} quiet times by day. Remove one first.`;
 
 // Every single setting. The rows, the search and the Changed view are all built from this table.
 // {machine}, {focus} and {keyStore} become this system's own words. num is the number field that
-// belongs to a switch: [setting, min, max, unit, scale]. paths are the settings behind one row,
+// belongs to a switch: [setting, min, max, unit, scale, step]. paths are the settings behind one row,
 // when they aren't just its key and its number.
 const SET = [
   { key: "greeting.text", area: "alerts", sec: "The start of every alert", title: "Main greeting", kind: "text",
@@ -63,7 +65,7 @@ const SET = [
   ...["speakers", "headphones"].map((device) => ({
     key: "volume." + device, area: "sound", sec: "Volume", title: `{${device}}`, kind: "own",
     paths: ["floor", "target", "cap"].map((stop) => `volume.${device}.${stop}`),
-    show: (c) => Object.values(pickStops(c.volume[device])).join(", ") + "%",
+    show: (c) => Object.values(pickStops(c.volume[device])).join(" / ") + "%",
     find: device + " floor target cap limit lowest highest",
   })),
   { key: "chime", area: "sound", sec: "Chime and repeat", title: "Chime", kind: "seg", options: CHIMES, tall: true,
@@ -102,7 +104,7 @@ const SET = [
     title: "An agent asks for permission", kind: "bool", find: "automatic alerts hooks",
     help: "Plays Approval while the question waits for you." },
   { key: "hooks.long_turn", area: "agents", sec: "When alerts play by themselves", title: "A long task finishes",
-    kind: "bool", find: "automatic alerts hooks", num: ["hooks.long_turn_seconds", 1, 120, "min or longer", 60],
+    kind: "bool", find: "automatic alerts hooks", num: ["hooks.long_turn_seconds", 0.5, 120, "min or longer", 60, 0.5],
     help: "Plays Task complete, or Input needed if it ends with a question." },
   { key: "remind.enabled", area: "agents", sec: "When alerts play by themselves",
     title: "Remind me once if I don't answer", kind: "bool", find: "repeat unanswered",
@@ -120,7 +122,7 @@ const SET = [
   { key: "popup.enabled", area: "popup", sec: "Popup", title: "Show a popup when an agent needs an answer",
     kind: "bool", num: ["popup.seconds", 5, 120, "seconds"], help: "Answer without leaving what you're doing." },
   { key: "answer.popup", area: "popup", sec: "Popup", title: "Approve actions from the popup", kind: "bool",
-    help: "Adds an Accept button. Your Mac asks you to confirm this first." },
+    changed: () => S.popup.approval, help: "Adds an Accept button. Your Mac asks you to confirm this first." },
   { key: "tray.enabled", area: "popup", sec: "Menu bar", title: "Menu bar icon", kind: "bool",
     num: ["tray.count", 1, 50, "recent alerts"], help: "Recent alerts, Mute and Stop from the menu bar." },
   { key: "tray.start_at_login", area: "popup", sec: "Menu bar", title: "Start at login", kind: "bool",
@@ -254,7 +256,24 @@ function save(body, key, { path = "/api/config", keep = false, done } = {}) {
   });
 }
 // Server messages name the setting first; beside the field that is noise.
-const plain = (text) => text.replace(/^[^:]*: (?=[A-Z])/, "").replace(/^Use Number/, "Use a number");
+const tidy = (text) => text.replace(/^[^:]*: (?=[A-Z])/, "").replace(/^Use (Text|Time|Number)/, (_, kind) =>
+  kind === "Number" ? "Use a number" : "Use " + kind.toLowerCase());
+// Some are written for the command line. Those get the page's own words.
+const PLAIN = [
+  [/quiet_times: Use JSON/, TOO_MANY_TIMES],
+  [/custom_voices: Use JSON/, "You can add up to 30 voices. Remove one first."],
+  [/locations: Use JSON/, "That name can't be used. Try a shorter one."],
+  [/greeting(\.text)?: Use /, "This can't be said out loud. Use words, or leave it empty for no greeting."],
+  [/Use speakable text|aliases: Use JSON/,
+    "This can't be said out loud as it is. Use plain words, a little shorter, or leave it empty."],
+  [/shortcut: Use /, "Type auto, off, or keys like ctrl+alt+s."],
+  [/voice: Use /, "That voice isn't here any more. Choose another one."],
+  [/^Install a local voice/, "Get the free voice or add a key first."],
+  [/^(Config|Settings folder) (could not|must) be/,
+    "Your settings file can't be read right now. Check its permissions."],
+  [/^E(ACCES|PERM|ROFS|NOSPC): /, "Heads-up can't write to its folder. Check its permissions and the free space."],
+];
+const plain = (text) => PLAIN.find(([said]) => said.test(text))?.[1] ?? tidy(text);
 
 let looks = 0;
 // What an alert would say and do now. Every winning value comes from here, never from this page.
@@ -345,7 +364,7 @@ function shown(field, value) {
   if (field === "chime") return CHIMES[value];
   if (field === "repeat") return TIMES[value];
   if (field === "quiet_times") return value?.length ? count(value.length, "quiet time") : "none";
-  if (field.startsWith("volume.")) return value == null ? "your main volume" : value + "%";
+  if (field.startsWith("volume.")) return value == null ? "main volume" : value + "%";
   return value ? `“${value}”` : "none";
 }
 // The few words beside a row: what is different there. Each one names what it is about, because
@@ -365,12 +384,16 @@ const pathsOf = (s) => s.paths ?? [s.key, ...(s.num ? [s.num[0]] : [])];
 const isMine = (s) => s.changed ? s.changed(S.config)
   : pathsOf(s).some((p) => !same(get(S.config, p), get(S.defaults, p)));
 const pickStops = ({ floor, target, cap }) => ({ floor, target, cap });
+const inUnit = (value, scale = 1) => Math.round(value / scale * 100) / 100;
 function shownRow(s, c) {
   if (s.show) return s.show(c);
-  const value = s.key === "chime" ? mainChime(c) : get(c, s.key);
-  const extra = s.num && !same(get(S.config, s.num[0]), get(S.defaults, s.num[0]))
-    ? `${get(c, s.num[0]) / (s.num[4] ?? 1)} ${s.num[3]}` : "";
-  if (s.kind === "bool") return list([value ? "on" : "off", extra]);
+  const value = s.key === "chime" ? mainChime(c) : get(c, s.key), differs = (p) => !same(get(S.config, p),
+    get(S.defaults, p));
+  if (s.kind === "bool") {
+    const on = value ? "on" : "off", number = s.num && differs(s.num[0]) && `${inUnit(get(c, s.num[0]), s.num[4])} ${
+      s.num[3]}`;
+    return !number ? on : differs(s.key) ? `${on} (${number})` : number;
+  }
   if (s.kind === "seg") return s.options[value];
   if (s.kind === "range") return speed(value);
   if (s.kind === "num") return `${num(value)} ${s.unit}`;
@@ -383,7 +406,7 @@ function changes() {
   for (const s of SET) {
     if (isMine(s)) out.push({
       row: s, group: "Everything", area: s.area, title: say(s.title),
-      now: shownRow(s, S.config), was: shownRow(s, S.defaults),
+      now: shownRow(s, S.config), base: shownRow(s, S.defaults),
       go: `data-act="goto" data-key="${s.key}"`, undo: `data-act="resetRow" data-key="${s.key}"`,
     });
   }
@@ -393,7 +416,7 @@ function changes() {
       out.push({
         field: [f, alert, project], group: project || alertName(alert), area: project ? "projects" : "alerts",
         title: both ? list([alertName(alert), label.toLowerCase()]) : label || (project ? "This project" : "This alert"),
-        now: shown(f, chosen(f, alert, project)), was: shown(f, behind(f, alert, project)),
+        now: shown(f, chosen(f, alert, project)), base: shown(f, behind(f, alert, project)),
         go: at("open", alert, project, f), undo: at("resetField", alert, project, f),
       });
     }
@@ -460,6 +483,7 @@ const goto = (key, text) => `<button class="link" data-act="goto" data-key="${ke
 
 /* ---------- You will hear ---------- */
 // The server's reasons, as sentences.
+const stopText = (text) => text.replace(" Run headsup unmute to resume.", "");
 function why(reason, alert, project) {
   const clean = (t) => t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
   if (!reason) return "";
@@ -478,7 +502,7 @@ function why(reason, alert, project) {
   const gap = reason.match(/^cooldown \((\d+)s/);
   if (gap) return `Another alert played less than ${count(+gap[1], "second")} ago.`;
   const most = reason.match(/^hourly limit reached \((\d+)/);
-  return most ? `The limit of ${most[1]} alerts an hour is reached.` : clean(reason);
+  return most ? `The limit of ${most[1]} alerts an hour is reached.` : clean(stopText(reason));
 }
 // Why the line above isn't the one that was asked for.
 function noteText(note, voice) {
@@ -604,9 +628,9 @@ function windowRows(rows, attrs, key) {
     <button class="round" data-act="winDel" ${attrs} data-i="${i}" aria-label="Remove this quiet time">${ICON.x}</button>
     ${w.daily ? '<span class="unit">Every day</span>' : w.start === w.end ? '<span class="unit">All day</span>'
       : ""}</div>`;
-  return rows.map(row).join("") + err(key) + (rows.length < 10
+  return rows.map(row).join("") + err(key) + (rows.filter((w) => !w.daily).length < MOST_TIMES
     ? `<button class="btn" data-act="winAdd" ${attrs}>Add a quiet time</button>`
-    : '<p class="hint">That is all 10. Remove one to add another.</p>');
+    : `<p class="hint">That is all ${MOST_TIMES}. Remove one to add another.</p>`);
 }
 function weekHTML(rows) {
   const now = new Date(), today = (now.getDay() + 6) % 7, ids = Object.keys(DAYS), pct = (m) => (m / 14.4).toFixed(2);
@@ -678,7 +702,7 @@ function field(f, alert, project) {
   }
   if (f === "voice") {
     const group = (label, voices) => voices.length ? `<optgroup label="${label}">${optionList(voices.map((v) =>
-      [v.id, `${v.name}, ${about(v)}`]), mine ? value : null)}</optgroup>` : "";
+      [v.id, list([v.name, about(v)])]), mine ? value : null)}</optgroup>` : "";
     const added = S.config.custom_voices.map((v) => voiceOf(v.id)), other = mine ? behind(f, alert, project) : now.value;
     const from = mine || now.from === "everything" ? "Default" : "From " + (now.from === "alert" ? alertName(alert)
       : project);
@@ -816,16 +840,18 @@ function stuck(s, on) {
     "add a key")} first.` : "";
 }
 function settingRow(key) {
-  const s = ROW[key], saved = key === "chime" ? mainChime(S.config) : get(S.config, key);
+  // Approval counts only when the Mac confirmed it, whatever the settings file says.
+  const s = ROW[key], saved = key === "chime" ? mainChime(S.config) : key === "answer.popup" ? S.popup.approval
+    : get(S.config, key);
   const value = held(key, saved), attrs = `data-ch="setting" data-k="${key}"${fault(key)}`, title = say(s.title),
     mine = isMine(s);
   const no = s.kind === "bool" ? stuck(s, saved) : "", { tag, cant, text } = live(key);
   if (key === "stop.shortcut" && S.words.os === "Linux") return row(title, LINUX_KEYS, "", { cls: "tall", id: key });
   let controls = "", error = err(key);
   if (s.num) {
-    const [path, min, max, unit, scale = 1] = s.num;
-    controls = `<input class="in" type="number" min="${min}" max="${max}" value="${held(path,
-      get(S.config, path) / scale)}" data-ch="setting" data-k="${path}" data-scale="${scale}"${fault(path)}
+    const [path, min, max, unit, scale = 1, step = 1] = s.num;
+    controls = `<input class="in" type="number" min="${min}" max="${max}" step="${step}" value="${held(path,
+      inUnit(get(S.config, path), scale))}" data-ch="setting" data-k="${path}" data-scale="${scale}"${fault(path)}
         aria-label="${esc(title)}: ${unit}"><span class="unit">${unit}</span>`;
     error += err(path);
   }
@@ -899,7 +925,7 @@ function voiceRow(v) {
   const cost = v.built ? "" : paid(v) ? "Paid" : "Free";
   const text = list([about(v), cost, users.length ? "Used in " + users.join(", ") : ""], ". ");
   return `<div class="voice"><input type="radio" name="mainvoice" value="${esc(v.id)}" data-ch="setting" data-k="voice"
-    aria-label="${esc(`${v.name}, ${about(v)}`)}"${v.id === held("voice", c.voice) ? " checked"
+    aria-label="${esc(list([v.name, about(v)]))}"${v.id === held("voice", c.voice) ? " checked"
       : ""}><div><div class="t">${esc(v.name)}
     </div><div class="d">${esc(text)}</div></div><div class="end">${v.built ? ""
       : `<button class="round" data-act="dropVoice" data-v="${esc(v.id)}" aria-label="Remove
@@ -1135,19 +1161,21 @@ const PAGE = {
       background never sets them off.`) + rowsIn("agents", "What agents may say", "", example + attempt) + instructions();
   },
   popup() {
-    const { popup, answer } = S.config, note = !S.popup.mac ? "Popup and menu bar are Mac only for now."
-      : S.popup.warning ? S.popup.warning + "." : S.popup.ready ? ""
-      : "Install the Mac helper to use the popup and menu bar. Run <code>headsup install</code>.";
+    const { popup } = S.config, { mac, ready, approval, warning } = S.popup;
+    const box = (text, button = "") => `<div class="notice" role="status"><p>${text}</p>${button}</div>`;
+    const notes = (warning ? box(`${warning}, so approving from the popup is off.`, `<button class="btn"
+      data-act="resetRow" data-key="answer.popup">Clear this</button>`) : "")
+      + (!mac ? box("Popup and menu bar are Mac only for now.") : ready ? ""
+        : box("Install the Mac helper to use the popup and menu bar. Run <code>headsup install</code>."));
     const card = `<div class="desk${popup.enabled ? "" : " no"}"><div class="card" role="img" aria-label="The popup: a
-      question from an agent, with ${answer.popup ? "Accept, " : ""}Decline and Change"><span>Claude Code, permission,
-        atlas</span><b>Run this command?</b> Run the tests before pushing<code>npm test</code>${answer.popup
+      question from an agent, with ${approval ? "Accept, " : ""}Decline and Change"><span>Claude Code, permission,
+        atlas</span><b>Run this command?</b> Run the tests before pushing<code>npm test</code>${approval
           ? '<span class="btn main">Accept</span>' : ""}<span
       class="btn">Decline</span><span class="btn">Change</span></div></div><p class="hint">${popup.enabled
         ? `This is what shows up. It
       closes by itself after ${popup.seconds} seconds, and the question stays open in your agent.`
       : "This is what would show up. The popup is off."}</p>`;
-    return (note ? `<div class="notice" role="status"><p>${note}</p></div>` : "") + rowsIn("popup", "Popup", "", card)
-      + rowsIn("popup", "Menu bar");
+    return notes + rowsIn("popup", "Popup", "", card) + rowsIn("popup", "Menu bar");
   },
   keys() {
     const limit = S.config.live.daily_chars, used = S.usage.today;
@@ -1177,7 +1205,7 @@ const PAGE = {
       here with a way back.</div>`;
     for (const c of all) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
     const line = (c) => `<div class="row keep"><div><button class="link plain" ${c.go}>${esc(c.title)}: ${esc(c.now)}<span
-      class="was">, was ${esc(c.was)}</span></button></div><div class="ctl"><button class="state" ${c.undo}
+      class="base">, default ${esc(c.base)}</span></button></div><div class="ctl"><button class="state" ${c.undo}
         aria-label="Reset ${esc(c.group)}, ${esc(c.title)}">Reset</button></div></div>`;
     return `<div class="headline intro"><p class="lede">${count(all.length, "change")}. Everything else is at its
       default.</p><button class="btn" data-act="resetEverything">Reset all</button></div>${[...groups].map(([name,
@@ -1254,7 +1282,7 @@ function notices() {
     + (p ? box("Your settings file has a mistake", `<p>${list.length ? "" : esc(p.message)} ${p.using === null ? "" :
       "The last good settings are in use until it is fixed."}</p>${list.length
         ? `<ul>${list.map((x) => `<li><code>${esc(x.name)}</code>
-      ${esc(plain(x.message))}</li>`).join("")}</ul>` : ""}${p.kept?.length
+      ${esc(tidy(x.message))}</li>`).join("")}</ul>` : ""}${p.kept?.length
         ? `<p>Kept: <code>${esc(p.kept.join(", "))}</code></p>` : ""}`,
     `<button class="btn" data-act="recheck"${busy("recheck")}>Check again</button>`)
       : "");
@@ -1483,9 +1511,11 @@ function saveSetting(el) {
   const key = el.dataset.k, typed = el.matches("[type=number], input:not([type])");
   if (el.type === "number") {
     // The page checks these itself, because the file may keep a number in another unit than the field shows.
-    const { value, min, max, dataset: { scale = 1 } } = el;
-    const wrong = value === "" ? "Type a number." : +value < +min || +value > +max || !Number.isInteger(value * scale)
-      ? `Use a number from ${min} to ${max} (whole numbers).` : "";
+    const { value, min, max, dataset: { scale = 1 } } = el, step = el.step || 1;
+    // The command can save a number the field only shows rounded. Left alone, it stays.
+    if (value && +value === inUnit(get(S.config, key), scale)) return forget(key);
+    const wrong = value === "" ? "Type a number." : +value < +min || +value > +max || !Number.isInteger(value / step)
+      ? `Use a number from ${min} to ${max} (${step < 1 ? "halves are fine" : "whole numbers"}).` : "";
     if (wrong) {
       M.drafts.set(key, value);
       M.errors.set(key, wrong);
@@ -1588,7 +1618,7 @@ async function stop() {
     M.playing = null;
     M.stopAgain = !answer.quietUntil && S.config.stop.quiet_minutes ? pressed + 10_000 : 0;
     if (M.stopAgain) setTimeout(draw, 10_050);
-    toast(answer.message);
+    toast(stopText(answer.message));
     draw();
     setTimeout(refresh, 400);
   } catch (error) { toast(`Couldn't stop: ${error.message}`); }
@@ -1646,6 +1676,11 @@ const bothTimes = (el) => el.dataset.f === "all"
 function editTimes(el, change, back) {
   const { key, saved, body } = bothTimes(el), before = held(key, saved), rows = structuredClone(before);
   change(rows);
+  // Every day's quiet hours don't count, so changing their days can be one too many.
+  if (body(rows).quiet_times?.length > MOST_TIMES) {
+    M.errors.set(key, TOO_MANY_TIMES);
+    return draw();
+  }
   return put(key, rows, body(rows)).then((ok) => ok && back && toast(back, blend(body(before), {})));
 }
 const muteUntil = (v) => {

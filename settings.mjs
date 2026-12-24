@@ -272,10 +272,10 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/ping") return json(200, { ok: true, app: "heads-up" });
     if (req.method === "GET" && url.pathname === "/api/state") return json(200, await state());
     if (req.method === "POST" && url.pathname === "/api/config") {
-      const { themeIfMissing, location, answer, reset, ...patch } = await readBody(req);
+      const { themeIfMissing, location, reset, ...patch } = await readBody(req);
       const { enabled, start_at_login } = patch.tray ?? {};
       if (mac() && (enabled ?? start_at_login) !== undefined) {
-        const now = loadConfig(), next = patchConfig(now, patch).tray;
+        const now = loadConfig(), next = edited(now, { ...patch, reset }).tray;
         if (now.tray.enabled || next.enabled) {
           setTray(next.enabled, next.start_at_login);
           delete patch.tray.enabled;

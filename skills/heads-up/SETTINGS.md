@@ -21,7 +21,7 @@ A name without a prefix is for everything. Add `alerts.<alert>.`, `projects.<nam
 
 The most specific value wins, one setting at a time. An alert that is off for everything can still be on for one project. A switched-off project stays off. Quiet times only add silence, on top of `quiet_hours`. A window that crosses midnight belongs to the day it starts. Volumes stay inside the user's floor and cap, and a volume set here beats the one an agent asks for.
 
-With project names on, the greeting is `<greeting> from <name>`. A greeting set on an alert or a project is said as written. A new greeting or new words need a recording: a paid voice uses the user's credits (inside the daily limit), and without a key or the local voice Heads-up says "Hello.". Say so when you change them.
+With project names on, the greeting is `<greeting> from <name>`. A greeting set on an alert or a project is said as written. A new greeting or new words need a recording: a paid voice uses the user's credits (inside the daily limit). When a new line can't be recorded (no key, no local voice, or the limit is used up), new words fall back to the built-in line, and a new greeting falls back to "Hello." Say so when you change them.
 
 `headsup config list` shows only the ones that are set. `headsup config get <name>` shows one, or what it follows. `headsup config reset <name>` goes back to the level above.
 

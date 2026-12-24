@@ -332,6 +332,35 @@ test("settings page: its table of settings matches the config, in plain words", 
   assert.doesNotMatch(text, /override|inherit|scope/i);
 });
 
+// The part of the page's script from one piece of text to another, run on its own.
+function fromPage(end, names) {
+  const page = settingsPage(), code = page.slice(page.lastIndexOf("<script>") + 8), cut = (a, b) => code.slice(code.indexOf(a), code.indexOf(b));
+  return runInNewContext(`${cut("const GROUPS", "/* ---------- State")}; ${end}; ({ ${names} })`.replace("PLAIN_PART", () => cut("const tidy", "let looks")));
+}
+
+test("settings page: messages written for the command line reach it in plain words", async () => {
+  const { plain, tidy, TOO_MANY_TIMES } = fromPage("PLAIN_PART", "plain, tidy, TOO_MANY_TIMES");
+  const window = { days: ["mon"], start: "22:00", end: "07:00" }, eleven = Array(11).fill(window);
+  const refused = [
+    { quiet_times: eleven }, { projects: { kosh: { quiet_times: eleven } } }, { greeting: { text: "🙂" } }, { alerts: { review: { greeting: "🙂" } } },
+    { projects: { kosh: { greeting: "🙂" } } }, { wording: { review: "🙂" } }, { alerts: { review: { words: "a".repeat(120) } } },
+    { projects: { kosh: { spoken_name: "🙂" } } }, { project_names: { aliases: { kosh: "🙂" } } }, { stop: { shortcut: "foo" } }, { voice: "gone" },
+    { alerts: { review: { voice: "gone" } } }, { live: { enabled: true } }, { location: { mac: "aa:bb:cc:dd:ee:ff", name: "y".repeat(50) } },
+    { agent_instructions: "x".repeat(3000) }, { max_per_hour: 0.5 },
+    { custom_voices: Array.from({ length: 31 }, (_, i) => ({ provider: "elevenlabs", provider_id: "voice" + i })) },
+  ];
+  for (const body of refused) {
+    const r = await post("/api/config", body), said = plain(JSON.parse(r.body).error);
+    assert.equal(r.status, 400, JSON.stringify(body).slice(0, 80));
+    assert.match(said, /^[A-Z].*\.$/, said);
+    assert.doesNotMatch(said, /JSON|speakable|modifiers|provider|headsup|\bUse [A-Z]|\w[._]\w+:|american-male/, said);
+  }
+  assert.equal(plain(JSON.parse((await post("/api/config", { quiet_times: eleven })).body).error), TOO_MANY_TIMES);
+  assert.equal(TOO_MANY_TIMES, "You can have up to 10 quiet times by day. Remove one first.");
+  // A mistake in the file itself keeps the file's words: that is where it gets fixed.
+  assert.match(tidy("quiet_times: Use JSON list of up to 10 windows"), /^Use JSON list/);
+});
+
 test("npm package: the page's three files are in", () => {
   const { files } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const file of ["settings.html", "settings-page.css", "settings-page.js"]) assert.ok(files.includes(file), file);
@@ -629,8 +658,13 @@ test("/api/config: a list of resets goes in one save, and one bad name stops the
 test("only the page's own switch turns on Mac approvals, never /api/config", async () => {
   const on = async () => JSON.parse((await http("GET", "/api/state")).body).config.answer.popup;
   const before = await on();
-  await post("/api/config", { answer: { popup: !before } });
-  assert.equal(await on(), before, "a normal save can't change it");
+  for (const answer of [{ popup: !before }, { popup: "yes" }, {}]) {
+    const r = await post("/api/config", { answer, max_per_hour: 7 });
+    assert.deepEqual([r.status, JSON.parse(r.body).error.replace("answer: ", "")], [400, "Only the user can change this, on the settings page"]);
+  }
+  const { answer, max_per_hour } = JSON.parse((await http("GET", "/api/state")).body).config;
+  assert.deepEqual([answer.popup, max_per_hour === 7], [before, false], "nothing in that save is kept");
+  assert.equal((await post("/api/config", { answer })).status, 200, "sent back as it is, it changes nothing");
   assert.equal((await post("/api/config", { reset: ["answer.popup"] })).status, 400);
   assert.equal((await post("/api/popup-approval", { enabled: true }, { origin: "https://evil.example" })).status, 403);
   assert.equal(await on(), before);

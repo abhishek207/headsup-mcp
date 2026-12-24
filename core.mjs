@@ -796,7 +796,8 @@ export async function recordAlerts(voice, c = loadConfig(), ids = Object.keys(ST
 let queue = Promise.resolve();
 
 // The words an agent's alert adds to the alert's own line: its where/need/why/more, or for
-// the local voice the chat title or project. "" when there are none.
+// the local voice the chat title or project. "" when there are none. Without live words only
+// what the agent sent stays, for prepare() to play in a test or to say why it didn't.
 function saidFor(c, status, voice, { project, title = null, where, need, why, more, message, detail, force = false, hook = false }) {
   const free = voiceInfo(voice, c)?.provider === "local";
   const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
@@ -809,7 +810,7 @@ function saidFor(c, status, voice, { project, title = null, where, need, why, mo
   // Keep the existing local title for stock hook alerts. A missing hook payload
   // falls back to the same status wording, even if a project is known.
   const fallbackProject = hook ? "" : knownProject;
-  const placed = !said && c.say.place && free && (thread || fallbackProject)
+  const placed = !said && c.live.enabled && c.say.place && free && (thread || fallbackProject)
     ? sayLine({ ...script, project: fallbackProject, message: textFor(status, c, project) }) : "";
   return { said: said || placed, thread, level };
 }
@@ -848,7 +849,7 @@ export async function testRecording(status, { voice, project = null, ...opts }, 
 export async function preview(status, project = null, c = loadConfig()) {
   const now = Date.now(), fields = choose(c, { alert: status, project });
   const voice = fields.voice.value;
-  const message = c.live.enabled ? saidFor(c, status, voice, { project }).said : "";
+  const message = saidFor(c, status, voice, { project }).said;
   const { line, note, chars } = await prepare(voice, status, { project, message, dry: true }, c);
   const reason = whyNot(status, c, project, now, stopState());
   const [current, out] = await currentOutput();

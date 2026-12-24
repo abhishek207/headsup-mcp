@@ -75,6 +75,7 @@ svg { display: block; flex: none; }
 .app {
   display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; gap: 0 28px;
   padding: 12px;
+  overflow-x: clip; /* the sheet slides in from past the edge */
 }
 .app.open { grid-template-columns: 248px minmax(0, 1fr) 440px; }
 .side {
@@ -452,7 +453,7 @@ button.state:hover { text-decoration: underline; text-underline-offset: 3px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 52px; margin-top: 32px; }
 .two .grp { margin-top: 0; }
 .plain { color: var(--ink); font-weight: 550; text-align: left; }
-.was { color: var(--ink-2); font-weight: 400; }
+.base { color: var(--ink-2); font-weight: 400; }
 .headline { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .log {
   display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 0 10px; padding: 9px 12px;
