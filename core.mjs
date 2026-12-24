@@ -604,7 +604,8 @@ export function sessionTitle(env = process.env, sessionId = env.CLAUDE_CODE_SESS
 }
 
 // Project for a working directory: the git repo's name (worktrees resolve to their
-// main repo), else the folder name. Null for home, temp and scratch folders.
+// main repo), else the folder name. Null for home, and for temp and scratch folders unless
+// the user has given that name settings of its own.
 export function projectFor(cwd) {
   if (!cwd || cwd === homedir()) return null;
   let name = basename(cwd);
@@ -632,8 +633,9 @@ export function projectFor(cwd) {
   } catch {
     // Missing or unreadable Git metadata: use the folder name.
   }
-  return isProjectName(name) ? name : null;
+  return isProjectName(name) || hasChoices(name) ? name : null;
 }
+const hasChoices = (name) => { try { return Object.hasOwn(loadConfig().projects ?? {}, name); } catch { return false; } };
 
 // False for names that aren't worth announcing (temp, scratch, generic, hash-like or dated folders).
 export const isProjectName = (name) => Boolean(name) && !/[:$=]/.test(name) && !GENERIC_DIRS.test(name) && !/^[0-9a-f-]{16,}$/i.test(name) && !/^\d{4}-\d{2}(-\d{2})?\b/.test(name);
@@ -649,7 +651,9 @@ export function spokenName(project, c = loadConfig()) {
     .join(" ");
 }
 
-const namesProject = (project, c) => Boolean(project && c.project_names.enabled && !c.project_names.muted.includes(project));
+// A generic folder that has settings of its own still isn't announced, unless it has an alias.
+const worthSaying = (project, c) => isProjectName(project) || Object.hasOwn(c.project_names.aliases, project);
+const namesProject = (project, c) => Boolean(project && c.project_names.enabled && !c.project_names.muted.includes(project) && worthSaying(project, c));
 const nameId = (project) => `hello-from-${slug(project)}`;
 const spoken = (text) => cleanMessage(text, Infinity);
 
@@ -797,7 +801,8 @@ function saidFor(c, status, voice, { project, title = null, where, need, why, mo
   const free = voiceInfo(voice, c)?.provider === "local";
   const level = force && SAY_LEVELS.includes(detail) ? detail : c.say.detail;
   const thread = cleanTitle(title);
-  const knownProject = free && project && !greetingFor(status, c, project).named && !c.project_names.muted.includes(project) ? spokenName(project, c) : "";
+  const knownProject = free && project && !greetingFor(status, c, project).named && !c.project_names.muted.includes(project) && worthSaying(project, c)
+    ? spokenName(project, c) : "";
   const script = { detail: level, limit: maxChars(voice, c), place: c.say.place, title: thread };
   // The voice or live switch may have changed since the hook queued this alert.
   const said = !hook || (free && c.live.enabled) ? sayLine({ ...script, where, project: knownProject, need, why, more, message }) : "";

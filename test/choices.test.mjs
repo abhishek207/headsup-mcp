@@ -172,7 +172,7 @@ test("odd project names: dots, spaces, quotes and accents work; JavaScript's own
     assert.deepEqual([r.chime.value, r.repeat.value], ["bell", 2], name);
     assert.equal(cli("reset", `projects.${name}.chime`).status, 0, name);
     assert.equal(cli("reset", `projects.${name}.alerts.approval.repeat`).status, 0, name);
-    assert.equal(readConfig().projects?.[name], undefined, "empty parents go with the value");
+    assert.equal(readConfig().projects, undefined, "empty parents go with the value");
   }
   for (const name of ["__proto__", "constructor", "prototype"]) {
     const r = cli("set", `projects.${name}.chime`, "bell");
@@ -183,6 +183,31 @@ test("odd project names: dots, spaces, quotes and accents work; JavaScript's own
   writeFileSync(file("config.json"), '{"projects":{"__proto__":{"chime":"bell"},"constructor":{"enabled":false}}}');
   assert.equal(resolve(config.loadConfig(), { alert: ALERT, project: "constructor" }).enabled.value, true);
   assert.equal({}.chime, undefined);
+  reset("config.json");
+});
+
+test("a refused name can't be added as a mute or alias; one an older version saved stays usable", () => {
+  const cli = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("../cli.mjs", import.meta.url)), "config", ...args], { encoding: "utf8" });
+  for (const args of [["project_names.muted", '["__proto__"]'], ["project_names.aliases", '{"constructor":"Foo"}']]) {
+    const r = cli("set", ...args);
+    assert.notEqual(r.status, 0, args[0]);
+    assert.match(r.stderr, /can't be used as project names/);
+  }
+  writeFileSync(file("config.json"), JSON.stringify({ project_names: { muted: ["prototype"] }, projects: { prototype: { say_name: false } } }));
+  assert.equal(cli("check").status, 0, cli("check").stdout);
+  assert.equal(cli("set", "project_names.muted", '["prototype","Kosh"]').status, 0);
+  assert.deepEqual(config.loadConfig().project_names.muted, ["prototype", "Kosh"]);
+  reset("config.json");
+});
+
+test("a generic folder such as scratch counts once it has settings, and still isn't announced", () => {
+  const cwd = file("scratch");
+  assert.equal(core.projectFor(cwd), null);
+  writeFileSync(file("config.json"), JSON.stringify({ ...quiet, project_names: { enabled: true }, projects: { scratch: { enabled: false } } }));
+  const project = core.projectFor(cwd);
+  assert.equal(project, "scratch");
+  assert.equal(blockedReason(ALERT, config.loadConfig(), Date.now(), project), "this project is switched off");
+  assert.equal(greetingFor(ALERT, config.loadConfig(), project).greet, "Hello.");
   reset("config.json");
 });
 

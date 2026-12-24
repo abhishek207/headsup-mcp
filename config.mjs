@@ -413,7 +413,7 @@ function toFile(raw, c) {
   // Overrides: write what's set, and take out what was reset along with its empty parents.
   for (const { 5: path } of overrideRowsIn(file)) {
     if (get(c, path) !== undefined || get(file, path) === undefined) continue;
-    for (let i = path.length; i > 1 && (i === path.length || !Object.keys(get(file, path.slice(0, i))).length); i--)
+    for (let i = path.length; i > 0 && (i === path.length || !Object.keys(get(file, path.slice(0, i))).length); i--)
       put(file, path.slice(0, i), undefined);
   }
   for (const { 5: path } of setOverrides(c)) put(file, path, get(c, path));
@@ -610,6 +610,12 @@ function validateEdit(row, value, config) {
   const [name, , allowed] = row;
   const error = valueIssue(row, value, allowed === "voice" || allowed === "voice?" ? voiceIds(config) : []);
   if (error) throw new ConfigValueError(`${name}: ${error}`);
+  // A refused project name can't be added. One saved by an older version may stay.
+  const { muted, aliases } = config.project_names ?? {};
+  const added = row[5]?.[0] === "projects" ? [row[5][1]]
+    : allowed === "muted" ? value.filter((k) => !muted?.includes(k))
+    : allowed === "aliases" ? Object.keys(value).filter((k) => !Object.hasOwn(aliases ?? {}, k)) : [];
+  if (added.some((k) => BANNED.has(k))) throw new ConfigValueError(`${name}: ${BANNED_HELP}`);
   if (name === "muted_until" && value !== null && Date.parse(value) <= Date.now()) throw new ConfigValueError("Muted until must be in the future.");
   if (value === true && ["live.enabled", "say_project_names"].includes(name) && !installedModel() && !PROVIDERS.some((p) => keySource(p)))
     throw new ConfigValueError("Install a local voice or add a provider key on the settings page first.");
@@ -648,7 +654,9 @@ function fieldsIn(file) {
       const name = path.join(".");
       const key = JSON.stringify(path);
       const row = paths.get(key);
-      const error = path[0] === "projects" && path.length === 2 && (!projectName(k) || BANNED.has(k)) ? (BANNED.has(k) ? BANNED_HELP : "Project names must have 1 to 80 characters.")
+      // Older versions wrote say_name and spoken_name under any folder name; those are fine.
+      const refused = path[0] === "projects" && path.length === 2 && BANNED.has(k) && Object.keys(value ?? {}).some((f) => f !== "say_name" && f !== "spoken_name");
+      const error = refused ? BANNED_HELP : path[0] === "projects" && path.length === 2 && !projectName(k) ? "Project names must have 1 to 80 characters."
         : reserved(name) && name !== "answer.popup" && !(name === "answer" && own(value, "popup") !== undefined) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
         : row ? null : parents.has(key) ? (!isObject(value) && "Use a JSON object.") : "Unknown setting.";
       if (row || error) yield { name, row, value, error };

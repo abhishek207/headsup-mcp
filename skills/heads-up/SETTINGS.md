@@ -6,7 +6,7 @@ Start with `headsup config list`, `headsup config get <name>`, `headsup config s
 
 ## Everything, one alert, one project
 
-A name without a prefix is for everything. Add `alerts.<alert>.`, `projects.<name>.` or `projects.<name>.alerts.<alert>.` to narrow it. `<name>` is the project name Heads-up shows, usually the repository or folder name.
+A name without a prefix is for everything. Add `alerts.<alert>.`, `projects.<name>.` or `projects.<name>.alerts.<alert>.` to narrow it. `<name>` is the project name Heads-up shows, usually the repository or folder name. A folder with a generic name such as `scratch` or `tmp` counts as a project once it has one of these settings, and its name is still not spoken.
 
 | Setting | Everything | One alert | One project | Alert in a project |
 |---|---|---|---|---|

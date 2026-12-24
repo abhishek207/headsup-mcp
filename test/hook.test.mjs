@@ -126,6 +126,13 @@ test("hook: Claude's registered permission hook stores words and Notification us
   assert.deepEqual(readdirSync(join(DATA, "pending")), []);
 });
 
+test("hook: a question's words are kept when only the input alert uses the local voice", () => {
+  writeFileSync(join(DATA, "config.json"), JSON.stringify({ live: { enabled: true }, voice: "american-male",
+    custom_voices: [{ provider: "local", provider_id: "am_michael" }], alerts: { input: { voice: "local-am_michael" } } }));
+  hook({ hook_event_name: "PermissionRequest", tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which one?" }] }, args: ["claude-code", "--stash-permission"] });
+  assert.equal(read("pending/test-session.json", {}).tool, "AskUserQuestion");
+});
+
 test("both registered apps open and close requests, including prototype names", async () => {
   for (const [file, app] of [["hooks.json", "claude-code"], ["codex.json", "codex"]]) {
     const { hooks } = JSON.parse(readFileSync(new URL(`../hooks/${file}`, import.meta.url)));

@@ -132,7 +132,7 @@ function projects(c) {
     alias: c.project_names.aliases[name] ?? "",
     muted: c.project_names.muted.includes(name),
     enabled: c.projects?.[name]?.enabled !== false,
-    recorded: nameRecorded(c.voice, name, c),
+    recorded: nameRecorded(resolveChoices(c, { project: name }).voice.value, name, c),
   }));
 }
 
@@ -154,8 +154,9 @@ const capText = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) || n
 
 // A project name from the page, matched exactly. Null when none is given.
 const projectParam = (v) => {
-  if (BANNED.has(v)) throw httpError(400, "unknown project");
-  return capText(v, 80);
+  const name = capText(v, 80);
+  if (BANNED.has(name)) throw httpError(400, "unknown project");
+  return name;
 };
 
 export function parseTestBody(body) {
