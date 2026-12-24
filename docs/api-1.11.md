@@ -15,7 +15,7 @@ Everything (always present in `config`):
 | `chime_sound` | `system`, `soft`, `bell`, `wood`, `drop` | `system` |
 | `quiet_times` | up to 10 windows | `[]` |
 
-`chime` (true or false) stays the main switch: when it is false, no alert or project chime plays.
+`chime` (true or false) is the everything level of the chime: `false` means `off` for everything. A chime set on an alert, a project or an alert inside a project still plays, so a user can keep a chime for approvals only.
 
 Overrides (not set by default, and left out of the file when not set):
 
@@ -36,6 +36,7 @@ One field at a time: alert inside the project, then project, then alert, then ev
 - Quiet times add up: everything, alert and project windows all count, plus `quiet_hours`.
 - `repeat` from the agent can only raise the user's value, up to 3.
 - A volume that is set beats the agent's `volume`.
+- `chime` is not an "off always wins" switch: the most specific chime wins, and `chime: false` only stands for everything.
 - A project's or alert's greeting is spoken as written. The everything greeting becomes `<greeting> from <name>` with project names on (just the name when the greeting is empty).
 
 ## GET /api/state
@@ -78,7 +79,7 @@ Records nothing and plays nothing. Body: `{"alert":"review","project":"kosh"}` (
     "words": { "value": "I need your review.", "from": "everything" },
     "voice": { "value": "american-male", "from": "everything" },
     "greeting": { "value": "Hello", "from": "everything" },
-    "chime": { "value": "system", "from": "everything" },   // or "off"
+    "chime": { "value": "system", "from": "everything" },   // "off" from everything when config.chime is false
     "repeat": { "value": 2, "from": "project alert" },
     "volume": {
       "speakers": { "value": null, "from": "everything" },  // null: follow floor, target and cap
