@@ -7,7 +7,7 @@ import { createReadStream, mkdirSync, readFileSync, realpathSync, writeFileSync 
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BANNED, CHIMES, ConfigValueError, inspectConfig, patchConfig, resetSetting, setOverrides } from "./config.mjs";
+import { BANNED, CHIMES, ConfigValueError, DEFAULTS, inspectConfig, normalize, patchConfig, resetSetting, setOverrides } from "./config.mjs";
 import { AGENT_INSTRUCTIONS_MAX, GREETING, HARD_CAP, PLATFORM_WORDS, ROOT, SAY_LEVELS, TEMPLATES, activeFocus, agentInstructions, alert, blockedReason, builtinVoices, chimeFile, clipFor, currentLocation, detectorProblems, findClip, getVolume, greetingFor, idleSeconds, isProjectName, libraryVoiceId, listVoices, loadConfig, loadHistory, nameRecorded, outputDevice, playbackState, preview, probeDetectors, recordAlerts, recordingCost, resolveChoices, configProblem, updateConfig, resumePlayback, spokenName, stopPlaying, textFor } from "./core.mjs";
 import { LOCAL_DIR, LOCAL_VOICES, MODELS, installLocal, installedModel, isModel, localReady, localStatus, removeLocal } from "./local.mjs";
 import { MAC } from "./platform/common.mjs";
@@ -58,6 +58,8 @@ async function state() {
   const reason = blockedReason("completed", { ...config, statuses: allOn, alerts: undefined, away: { ...config.away, enabled: false } });
   return {
     config,
+    // What every setting is until someone changes it, in the shape of config.
+    defaults: DEFAULTS,
     popup: { mac: mac(), ready: trayReady(), approval, running: config.tray.enabled && trayRunning(),
       warning: config.answer.popup && !approval ? "Something changed your approval settings" : null },
     // What this OS calls things: "Mac" or "computer", "Focus" or "Do Not Disturb", "Keychain" or "keyring".
@@ -67,8 +69,10 @@ async function state() {
     templates: TEMPLATES,
     hardCap: HARD_CAP,
     chimes: CHIMES,
-    // The names of the per-alert and per-project settings that are set.
+    // The names of the per-alert and per-project settings that are set, and what each one
+    // would be without it.
     set: setOverrides(config).map((row) => row[0]),
+    was: valuesBehind(config),
     here: currentLocation(config),
     // Cooldown is pacing between alerts, not a reason the page should look "silent".
     blocked: reason && !reason.startsWith("cooldown") ? reason : null,
@@ -100,6 +104,20 @@ async function state() {
   };
 }
 
+// What every alert and project setting stands in for: the value it would go back to on reset.
+function valuesBehind(c) {
+  return Object.fromEntries(setOverrides(c).map(([name, , , , , path]) => {
+    const [top, id, next, inner] = path, both = next === "alerts";
+    const alert = top === "alerts" ? id : both ? inner : undefined, project = top === "projects" ? id : undefined;
+    const { [alert]: _, ...others } = (project ? c.projects[project].alerts : c.alerts) ?? {};
+    const rest = project
+      ? { ...c, projects: { ...c.projects, [project]: alert ? { ...c.projects[project], alerts: others } : {} } }
+      : { ...c, alerts: others };
+    const field = path.slice(both ? 4 : 2);
+    return [name, field.reduce((o, key) => o[key], resolveChoices(rest, { alert, project })).value];
+  }));
+}
+
 // Projects seen in the alert log, plus any with a saved alias, mute or choice of their own.
 function projects(c) {
   const seen = [
@@ -110,6 +128,7 @@ function projects(c) {
   return [...new Set([...seen, ...Object.keys(c.projects ?? {})])].sort((a, b) => a.localeCompare(b)).map((name) => ({
     name,
     spoken: spokenName(name, c),
+    default_name: spokenName(name, { ...c, project_names: { ...c.project_names, aliases: {} } }),
     alias: c.project_names.aliases[name] ?? "",
     muted: c.project_names.muted.includes(name),
     enabled: c.projects?.[name]?.enabled !== false,
@@ -261,7 +280,8 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/config") {
       const { themeIfMissing, location, answer, reset, ...patch } = await readBody(req);
-      if (reset !== undefined && typeof reset !== "string") return json(400, { error: "Reset takes one setting name." });
+      const resets = reset === undefined ? [] : [reset].flat();
+      if (resets.length > 2000 || resets.some((name) => typeof name !== "string")) return json(400, { error: "Reset takes setting names." });
       const { enabled, start_at_login } = patch.tray ?? {};
       if (mac() && (enabled ?? start_at_login) !== undefined) {
         const now = loadConfig(), next = patchConfig(now, patch).tray;
@@ -281,8 +301,7 @@ const server = createServer(async (req, res) => {
           if (location.remove) patch.locations = c.locations.filter((l) => l.mac !== mac);
           else if (!c.locations.some((l) => l.mac === mac)) patch.locations = [...c.locations, { mac, name: location.name }];
         }
-        const next = patchConfig(c, patch);
-        return reset === undefined ? next : resetSetting(next, reset);
+        return resets.reduce(resetSetting, patchConfig(c, patch));
       });
       if (patch.muted_until === null) resumePlayback();
       return json(200, await state());
@@ -311,9 +330,10 @@ const server = createServer(async (req, res) => {
     }
     // What an alert would say for a project, whether it would play, and why. Records and plays nothing.
     if (req.method === "POST" && url.pathname === "/api/resolve") {
-      const { alert: id, project } = await readBody(req);
+      // set: an edit that isn't saved yet, so the page can show it while the user types.
+      const { alert: id, project, set } = await readBody(req);
       if (!TEMPLATES.some((t) => t.id === id)) return json(400, { error: "unknown alert" });
-      return json(200, await preview(id, projectParam(project)));
+      return json(200, await preview(id, projectParam(project), set ? normalize(patchConfig(loadConfig(), set)) : undefined));
     }
     // The chimes that ship with Heads-up, so the page can play a sample.
     if (req.method === "GET" && url.pathname === "/api/chime") {
@@ -343,12 +363,13 @@ const server = createServer(async (req, res) => {
       }
     }
     if (req.method === "POST" && url.pathname === "/api/voices/add") {
-      // Added and selected at once; it falls back to the built-in voice in use until now.
-      const { provider, provider_id, name, accent, gender } = await readBody(req);
+      // Added and selected at once (select: false only adds it); it falls back to the built-in
+      // voice in use until now.
+      const { provider, provider_id, name, accent, gender, select = true } = await readBody(req);
       const voice = { provider, provider_id, name, accent, gender };
       updateConfig((c) => {
         const fallback = builtinVoices().includes(c.voice) ? c.voice : voiceInfo(c.voice, c)?.fallback;
-        return patchConfig(c, { custom_voices: [...c.custom_voices, { ...voice, fallback }], voice: libraryVoiceId(voice) });
+        return patchConfig(c, { custom_voices: [...c.custom_voices, { ...voice, fallback }], ...(select !== false && { voice: libraryVoiceId(voice) }) });
       });
       return json(200, await state());
     }

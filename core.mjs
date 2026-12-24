@@ -814,17 +814,31 @@ const whyNot = (status, c, project, now, stop) => {
   return until ? quietMessage(until) : blockedReason(status, c, now, project);
 };
 
+// Where sound comes out and how loud, kept for 5 seconds: the page asks on every edit, and
+// each look starts a system tool.
+let output = { at: 0 };
+function currentOutput() {
+  if (Date.now() - output.at > 5000)
+    output = { at: Date.now(), now: Promise.all([getVolume().catch(() => null), outputDevice().catch(() => ({ headphones: true }))]) };
+  return output.now;
+}
+
 // What an alert for this project would say right now and whether it would play, for the
 // settings page. Records nothing and plays nothing.
-export async function preview(status, project = null) {
-  const c = loadConfig(), now = Date.now(), fields = choose(c, { alert: status, project });
+// c: settings to try out before they're saved.
+export async function preview(status, project = null, c = loadConfig()) {
+  const now = Date.now(), fields = choose(c, { alert: status, project });
   const voice = fields.voice.value, info = voiceInfo(voice, c);
   const message = c.live.enabled ? saidFor(c, status, voice, { project }).said : "";
   const { line, note, chars } = await prepare(voice, status, { project, message, dry: true }, c);
   const reason = whyNot(status, c, project, now, stopState());
   const paid = info && info.provider !== "local"
     ? { provider: info.provider, chars, left: Math.max(0, c.live.daily_chars - spentToday(info.provider)) } : null;
-  return { alert: status, project, fields, line, note: note ?? null, plays: !reason, reason: reason ?? null, recording: paid };
+  const [current, out] = await currentOutput();
+  const device = out.headphones ? "headphones" : "speakers", asked = fields.volume[device].value ?? undefined;
+  const set = current && (c.volume.auto || asked !== undefined) ? alertVolume(current, c.volume[device], asked) : null;
+  return { alert: status, project, fields, line, note: note ?? null, plays: !reason, reason: reason ?? null, recording: paid,
+    output: { device, volume: set ?? current?.vol ?? null } };
 }
 
 // Checks guardrails, records the outcome and starts playback in the background.

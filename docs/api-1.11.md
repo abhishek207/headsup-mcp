@@ -52,9 +52,11 @@ Added or changed:
     "projects": { "kosh": { "enabled": false, "alerts": { "review": { "repeat": 2 } } } }
   },
   "set": ["alerts.review.voice", "alerts.review.volume.speakers", "projects.kosh.enabled", "projects.kosh.alerts.review.repeat"],
+  "was": { "alerts.review.voice": "american-male" },  // what each name in "set" goes back to on reset
+  "defaults": { "greeting": { "text": "Hello" }, "repeat": 1 },  // every setting's default, in the shape of config
   "chimes": ["system", "soft", "bell", "wood", "drop"],
-  // projects from settings and recent alerts
-  "projects": [{ "name": "kosh", "spoken": "Kosh", "alias": "", "muted": false, "enabled": true, "recorded": false }]
+  // projects from settings and recent alerts; default_name is what is said without an alias
+  "projects": [{ "name": "kosh", "spoken": "Kosh", "default_name": "Kosh", "alias": "", "muted": false, "enabled": true, "recorded": false }]
 }
 ```
 
@@ -62,13 +64,13 @@ Added or changed:
 
 Send the nested names, for example `{"projects":{"kosh":{"alerts":{"review":{"repeat":2}}}}}`. Objects merge and lists (`quiet_times`) are replaced.
 
-To clear one field so it follows the level above again (or goes back to its default), send `{"reset":"projects.kosh.alerts.review.repeat"}`. Empty parents are removed.
+To clear one field so it follows the level above again (or goes back to its default), send `{"reset":"projects.kosh.alerts.review.repeat"}`. Empty parents are removed. A list of names clears them all in one save, for example `{"reset":["alerts.review.voice","alerts.review.repeat"]}`. If one name is wrong, nothing is saved. Names in `reset` are cleared after the other fields are saved.
 
 `__proto__`, `constructor` and `prototype` are refused as names. Errors are `400 {"error": "..."}`. The answer is the new state.
 
 ## POST /api/resolve
 
-Records nothing and plays nothing. Body: `{"alert":"review","project":"kosh"}` (`project` is optional). An unknown alert or a reserved project name answers 400.
+Records nothing and plays nothing. Body: `{"alert":"review","project":"kosh"}` (`project` is optional). Add `"set"` with the same nested names as `POST /api/config` to see the answer for an edit that isn't saved yet; nothing is written. An unknown alert or a reserved project name answers 400.
 
 ```jsonc
 {
@@ -91,7 +93,8 @@ Records nothing and plays nothing. Body: `{"alert":"review","project":"kosh"}` (
   "note": null,                            // why the line is a fallback, such as no key or the budget
   "plays": false,
   "reason": "quiet time (00:00–00:00)",    // null when it would play
-  "recording": { "provider": "elevenlabs", "chars": 0, "left": 1000 }  // null for the free local voice
+  "recording": { "provider": "elevenlabs", "chars": 0, "left": 1000 },  // null for the free local voice
+  "output": { "device": "speakers", "volume": 65 }  // where it would play and how loud, with the user's floor, target and cap applied; volume is null when it can't be read
 }
 ```
 
@@ -100,6 +103,10 @@ Records nothing and plays nothing. Body: `{"alert":"review","project":"kosh"}` (
 ## POST /api/test
 
 As before, plus `alert` (same as `status`), `project` and `voice`. With `HEADS_UP_DISABLED=1` it answers `{"played":false,"note":"disabled by HEADS_UP_DISABLED=1"}`.
+
+## POST /api/voices/add
+
+As before (adds the voice and makes it the main voice). `"select": false` only adds it.
 
 ## GET /api/chime?name=soft
 
