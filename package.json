@@ -96,6 +96,8 @@
     "tools/headsup-win.cs",
     "platform/",
     "settings.html",
+    "settings-page.css",
+    "settings-page.js",
     "templates.json",
     "voices.json",
     "README.md",

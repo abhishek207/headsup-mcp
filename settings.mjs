@@ -208,6 +208,13 @@ const readBody = (req) =>
     });
   });
 
+// The page as one document: settings.html with its styles and its script put inline. Read on every
+// request, so an edit shows on reload. Windows line ends go, because browsers drop them before they
+// check a script's hash, and the page would then block its own script.
+export const settingsPage = () => readFileSync(join(ROOT, "settings.html"), "utf8")
+  .replace(/\/\* (settings-page\.(?:css|js)) \*\//g, (_, file) => readFileSync(join(ROOT, file), "utf8"))
+  .replaceAll("\r\n", "\n");
+
 // The page may run only its own two inline scripts (hashed from the file as served), talk only
 // to this server, and never be framed by another site (clickjacking a key delete or a recording).
 function pagePolicy(html) {
@@ -254,7 +261,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname !== "/" && site && site !== "same-origin" && site !== "none") return json(403, { error: "forbidden site" });
   try {
     if (req.method === "GET" && url.pathname === "/") {
-      const html = readFileSync(join(ROOT, "settings.html"), "utf8");
+      const html = settingsPage();
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": pagePolicy(html) });
       return res.end(html);
     }

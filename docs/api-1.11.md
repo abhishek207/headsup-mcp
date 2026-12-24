@@ -52,7 +52,7 @@ Added or changed:
     "projects": { "kosh": { "enabled": false, "alerts": { "review": { "repeat": 2 } } } }
   },
   "set": ["alerts.review.voice", "alerts.review.volume.speakers", "projects.kosh.enabled", "projects.kosh.alerts.review.repeat"],
-  "was": { "alerts.review.voice": "american-male" },  // what each name in "set" goes back to on reset
+  "was": { "alerts.review.voice": "american-male" },  // what each name in "set" goes back to on reset; main settings go back to "defaults"
   "defaults": { "greeting": { "text": "Hello" }, "repeat": 1 },  // every setting's default, in the shape of config
   "chimes": ["system", "soft", "bell", "wood", "drop"],
   // projects from settings and recent alerts; default_name is what is said without an alias

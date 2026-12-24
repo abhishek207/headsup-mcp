@@ -12,7 +12,7 @@ import { runInNewContext } from "node:vm";
 import { DEFAULTS, HEADPHONE_TUNINGS, SAY_LEVELS, normalize } from "../core.mjs";
 import { PINNED } from "../local.mjs";
 import { ISSUE_URL, MAX_URL_LENGTH, isIssueUrl } from "../report.mjs";
-import { parseTestBody } from "../settings.mjs";
+import { parseTestBody, settingsPage } from "../settings.mjs";
 
 const SETTINGS = fileURLToPath(new URL("../settings.mjs", import.meta.url));
 let port, child;
@@ -71,9 +71,12 @@ test("settings page: can't be framed, and runs only its own scripts", async () =
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /default-src 'none'/);
   assert.doesNotMatch(csp, /script-src[^;]*unsafe/);
-  const scripts = [...readFileSync(new URL("../settings.html", import.meta.url), "utf8").matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.ok(scripts.length >= 2);
-  for (const [, s] of scripts) assert.ok(csp.includes(`'sha256-${createHash("sha256").update(s).digest("base64")}'`), "every inline script is allowed by hash");
+  const scripts = [...r.body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 2);
+  for (const [, code] of scripts) assert.ok(csp.includes(`'sha256-${createHash("sha256").update(code).digest("base64")}'`), "every inline script is allowed by hash");
+  assert.equal(r.body, settingsPage(), "the page as served is the three files put together");
+  assert.doesNotMatch(r.body, /\/\* settings-page\./, "nothing left to put in");
+  assert.doesNotMatch(r.body, /\r/, "Windows line ends would change a script's hash in the browser");
 });
 
 test("settings API: other hosts, origins, sites and form posts are refused", async () => {
@@ -177,31 +180,24 @@ test("settings API: Stop answers whether anything was playing, and cross-site St
 });
 
 test("the page keeps Stop available for a second press and ignores rapid double-clicks", async () => {
-  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
-  const elements = new Map(), future = new Date(Date.now() + 600_000).toISOString();
-  const state = { waiting: 0, config: { stop: { quiet_minutes: 10 } } };
-  let calls = 0, now = 1_000_000;
-  const FakeDate = Object.assign(function (...a) { return new Date(...a); }, { now: () => now, parse: Date.parse });
+  const page = settingsPage(), future = new Date(Date.now() + 600_000).toISOString(), sent = [];
+  let now = 1_000_000;
+  const M = { stopAgain: 0, sample: null }, S = { waiting: 0, playing: true, config: { stop: { quiet_minutes: 10 } } };
   const ctx = {
-    S: state, Date: FakeDate, document: {}, clock: () => "later", toast() {}, refresh() {}, setTimeout() {},
-    $(key) {
-      if (!elements.has(key)) elements.set(key, { dataset: {}, contains: () => false, setAttribute() {} });
-      return elements.get(key);
-    },
-    api: async () => ({ quietUntil: calls++ ? future : null, message: "" }),
+    M, S, Date: { now: () => now }, playbacks: 0, lastStop: 0, hush() {}, toast() {}, draw() {}, refresh() {}, setTimeout() {},
+    api: async (_, body) => { sent.push(body); return { quietUntil: body.quiet ? future : null, message: "" }; },
   };
-  runInNewContext(html.slice(html.indexOf("const PLAY_ICON"), html.indexOf("function stateView")), ctx);
-  ctx.showPlaying(true);
-  await ctx.stopNow();
+  const code = page.slice(page.indexOf("async function stop()"), page.indexOf("async function pollPlaying()"));
+  runInNewContext(code, ctx);
+  await ctx.stop();
+  assert.ok(M.stopAgain > now, "the button offers to stay quiet");
   now += 200;
-  await ctx.stopNow();
-  assert.equal(calls, 1, "nervous double-click within 1/3s counts once");
-  assert.equal(elements.get("#stopBtn").hidden, false);
+  await ctx.stop();
+  assert.equal(sent.length, 1, "nervous double-click within 1/3s counts once");
   now += 200;
-  await ctx.stopNow();
-  assert.equal(calls, 2);
-  assert.equal(elements.get("#stopBtn").hidden, true);
-  assert.equal(elements.get("#resumeBtn").hidden, false);
+  await ctx.stop();
+  assert.equal(JSON.stringify(sent), '[{},{"quiet":true}]');
+  assert.deepEqual([M.stopAgain, S.quietUntil], [0, future]);
 });
 
 test("config contract: say and sound defaults, exports, validation and persistence", async () => {
@@ -305,27 +301,38 @@ test("settings API: POST /api/test validates detail, tune and message parts stri
   assert.equal((await post("/api/test", { status: "completed", tune: "headphones" }, { origin: "https://evil.example" })).status, 403);
 });
 
-test("settings page: new controls have radiogroup semantics, CSP compliance and updated labels", async () => {
-  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
-  assert.doesNotMatch(html, /\son[a-z]+\s*=/i, "no inline event handlers (CSP)");
-  assert.match(html, /id="sayDetailGroup"[^>]*role="radiogroup"/);
-  assert.match(html, /id="soundHeadphonesGroup"[^>]*role="radiogroup"/);
-  assert.match(html, /How much alerts say/);
-  assert.match(html, /Say where it's from/);
-  assert.match(html, /Sound in earphones/);
-  assert.match(html, /Hear earphones sound/);
-  assert.match(html, /Hear speaker sound/);
-  assert.match(html, /Speaker limit/);
-  assert.match(html, /How much alerts say sets how much of them is spoken./);
-  const repoUrl = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).repository.url.replace(/^git\+|\.git$/g, "");
-  assert.ok(html.includes(`<a href="${repoUrl}" target="_blank" rel="noopener">Star on GitHub</a>`), "quiet footer link to repo");
-  assert.ok(html.includes('id="reportOpen">Report a problem</button>'), "quiet footer link opens report dialog");
-  assert.match(html, /id="reportDialog"[^>]*aria-labelledby="reportTitle"/);
-  assert.match(html, /id="configBanner"[^>]*role="status"/);
-  assert.doesNotMatch(html, /api\.github\.com/, "no request to GitHub");
-  // Dark mode primary button ink contrasts cleanly against the violet-to-rose gradient.
-  const darkOnAccent = [...html.matchAll(/--on-accent:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1]);
-  assert.deepEqual(darkOnAccent, ["#FFFFFF", "#110F0E", "#110F0E"]);
+test("settings page: no inline handlers, no outside files, and nothing asked of another site", () => {
+  const page = settingsPage();
+  assert.doesNotMatch(page, /<[^>]*\son[a-z]+\s*=/i, "no inline event handlers (CSP)");
+  assert.doesNotMatch(page, /<script[^>]+src|<link[^>]+stylesheet|@import|url\(\s*["']?http/i);
+  assert.doesNotMatch(page, /api\.github\.com/, "no request to GitHub");
+  assert.doesNotMatch(page, /fetch\(\s*["'`]http/);
+  assert.equal([...page.matchAll(/\bfetch\(/g)].length, 1, "one place talks to the server");
+  const { repository } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(page.includes(`href="${repository.url.replace(/^git\+|\.git$/g, "")}" target="_blank" rel="noopener">Star on GitHub</a>`));
+});
+
+test("settings page: its table of settings matches the config, in plain words", () => {
+  const page = settingsPage(), code = page.slice(page.lastIndexOf("<script>") + 8);
+  assert.match(code, /"\/api\/resolve"/, "which value wins is asked, not worked out");
+  assert.doesNotMatch(page, /\u2014/, "no em dashes");
+  const { SET, FIELD } = runInNewContext(`${code.slice(code.indexOf("const CHIMES"), code.indexOf("/* ---------- State"))}; ({ SET, FIELD })`);
+  const at = (path) => path.split(".").reduce((value, key) => value?.[key], DEFAULTS);
+  const listed = SET.flatMap((s) => [...(s.paths ?? [s.key]), ...(s.num ? [s.num[0]] : [])]);
+  for (const name of listed) assert.notEqual(at(name), undefined, `${name} is a setting`);
+  // The other way round: a new setting must get a row, or be named here with where it is instead.
+  const elsewhere = { enabled: "the main switch", muted_until: "Mute", theme: "Appearance", locations: "saved places", custom_voices: "Voices",
+    alerts: "each alert", projects: "each project", wording: "each alert", "project_names.muted": "each project", "project_names.aliases": "each project" };
+  const leaves = (o, path = "") => Object.entries(o).flatMap(([k, v]) => (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length ? leaves(v, `${path}${k}.`) : [path + k]));
+  assert.deepEqual(leaves(DEFAULTS).filter((name) => !listed.includes(name) && !(name in elsewhere) && !name.startsWith("statuses.")), []);
+  const text = JSON.stringify([SET.map((s) => [s.title, s.help, s.sec, s.options]), FIELD]);
+  assert.doesNotMatch(text, /override|inherit|scope/i);
+});
+
+test("npm package: the page's three files are in, the design folder is not", () => {
+  const { files } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const file of ["settings.html", "settings-page.css", "settings-page.js"]) assert.ok(files.includes(file), file);
+  assert.ok(!files.some((f) => f.startsWith("design")));
 });
 
 test("settings API: POST /api/report/preview enforces origin/JSON checks, repo URL, length cap and privacy", async () => {
@@ -452,34 +459,27 @@ test("settings API: wrong setting values trigger the config banner via config.mj
   assert.equal(JSON.parse((await http("GET", "/api/state")).body).config_problem, null);
 });
 
-test("settings page: report link starts disabled, banner stays mounted, and theme/contrast tokens meet WCAG AA", () => {
-  const html = readFileSync(new URL("../settings.html", import.meta.url), "utf8");
-  assert.match(html, /id="reportSubmit"[^>]*aria-disabled="true"/);
-  assert.doesNotMatch(html, /id="reportSubmit"[^>]*href="/);
-  assert.match(html, /id="configBanner"[\s\S]*id="configBannerList"[\s\S]*id="checkConfigBtn"/);
-  assert.match(html, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
-  assert.match(html, /id="stopBar"[^>]*role="region"[\s\S]*aria-live="polite"[\s\S]*id="stopBtn"[\s\S]*id="stopQuietBtn"[\s\S]*id="resumeBtn"/);
-  assert.match(html, /\.stop-bar\[data-mode="speaking"\][^}]*position:\s*sticky/);
-  assert.match(html, /e\.key === "Escape" && !e\.repeat/);
-  assert.doesNotMatch(html, /id="unmuteBtn"/);
-  assert.match(html, /Quiet time after a second Stop[\s\S]*min="0"[^>]*max="240"[^>]*data-k="stop\.quiet_minutes"/);
-  assert.match(html, /id="stateTitle"[^>]*tabindex="-1"/);
-  assert.match(html, /addEventListener\("storage"/);
-  assert.doesNotMatch(html, /<footer class="credits">[\s\S]*id="reportOpen"/, "Report a problem sits apart from credits");
-  assert.match(html, /\.field::placeholder\s*\{[^}]*color:\s*var\(--ink-2\)/);
-  const lum = (hex) => [0, 2, 4].map((i) => parseInt(hex.slice(1 + i, 3 + i), 16) / 255)
-    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+test("settings page: text colours meet WCAG AA in light and dark", () => {
+  const page = settingsPage();
+  assert.match(page, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  const rgb = (hex) => (hex.length === 4 ? [...hex.slice(1)].map((c) => c + c) : hex.slice(1).match(/../g)).map((h) => parseInt(h, 16) / 255);
+  const lum = (hex) => rgb(hex).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
   const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
-  const light = html.slice(html.indexOf(":root {"), html.indexOf("@media (prefers-color-scheme: dark)"));
-  const getVar = (block, name) => block.match(new RegExp(`${name}:\\s*(#[0-9A-Fa-f]{6})`))?.[1];
-  const base = getVar(light, "--base"), ink2 = getVar(light, "--ink-2"), a = getVar(light, "--accent-a"), b = getVar(light, "--accent-b"), on = getVar(light, "--on-accent");
-  assert.ok(ratio(a, on) >= 4.5, `accent-a on primary button: ${ratio(a, on)}`);
-  assert.ok(ratio(b, on) >= 4.5, `accent-b on primary button: ${ratio(b, on)}`);
-  assert.ok(ratio(a, base) >= 4.5, `accent-a on light base: ${ratio(a, base)}`);
-  assert.ok(ratio(ink2, base) >= 4.5, `ink-2 on light base: ${ratio(ink2, base)}`);
+  const light = page.slice(page.indexOf(":root {"), page.indexOf(':root[data-theme="dark"] {'));
+  const dark = page.slice(page.indexOf(':root[data-theme="dark"] {'), page.indexOf("* { box-sizing"));
+  for (const [mode, block] of Object.entries({ light, dark })) {
+    const color = (name) => block.match(new RegExp(`${name}:\\s*(#[0-9A-Fa-f]{3,6})\\b`))[1];
+    for (const name of ["--ink", "--ink-2", "--ink-3", "--accent-ink", "--amber", "--red"]) {
+      const r = ratio(color(name), color("--base"));
+      assert.ok(r >= 4.5, `${mode} ${name} on the page: ${r.toFixed(2)}`);
+    }
+    for (const name of ["--accent-a", "--accent-b"]) {
+      const r = ratio(color(name), color("--on-accent"));
+      assert.ok(r >= 4.5, `${mode} button text on ${name}: ${r.toFixed(2)}`);
+    }
+  }
 });
-
 
 test("settings API: rejected values match CLI diagnostics and preserve the file", async () => {
   const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
@@ -562,4 +562,72 @@ test("/api/state: a project's recorded greeting is looked for in the project's o
   }
   const { projects } = JSON.parse((await http("GET", "/api/state")).body);
   assert.equal(projects.find((p) => p.name === "Voiced").recorded, true);
+});
+
+test("/api/state: every default, what each changed name goes back to, and a project's own name", async () => {
+  const state = async () => JSON.parse((await http("GET", "/api/state")).body);
+  const saved = await post("/api/config", {
+    voice: "british-male",
+    project_names: { aliases: { "page-app": "The page" } },
+    projects: { "page-app": { voice: "indian-male" } },
+    alerts: { review: { voice: "australian-male" } },
+  });
+  assert.equal(saved.status, 200, saved.body);
+  const s = await state();
+  assert.equal(s.defaults.voice, DEFAULTS.voice);
+  assert.equal(s.defaults.greeting.text, DEFAULTS.greeting.text);
+  assert.deepEqual(Object.keys(s.was).sort(), [...s.set].sort(), "an answer for every name set for an alert or a project");
+  assert.equal(s.was["alerts.review.voice"], "british-male", "an alert goes back to the main voice");
+  assert.equal(s.was["projects.page-app.voice"], "british-male");
+  const project = s.projects.find((p) => p.name === "page-app");
+  assert.deepEqual([project.spoken, project.default_name], ["The page", "Page App"]);
+});
+
+test("/api/resolve: `set` answers for an edit that isn't saved, and output says how loud", async () => {
+  const file = join(DATA, "config.json"), before = readFileSync(file, "utf8");
+  const ask = async (body) => JSON.parse((await post("/api/resolve", body)).body);
+  const tried = await ask({ alert: "error", set: { alerts: { error: { words: "It broke.", chime: "drop" } } } });
+  assert.deepEqual(tried.fields.words, { value: "It broke.", from: "alert" });
+  assert.deepEqual(tried.fields.chime, { value: "drop", from: "alert" });
+  assert.equal(tried.line, "Hello. Something went wrong. Please take a look.", "words no voice here can speak: what plays instead");
+  assert.ok(["speakers", "headphones"].includes(tried.output.device), tried.output.device);
+  assert.ok(tried.output.volume === null || (tried.output.volume >= 0 && tried.output.volume <= 90));
+  assert.equal(readFileSync(file, "utf8"), before, "nothing saved");
+  assert.notEqual((await ask({ alert: "error" })).fields.words.value, "It broke.");
+  const bad = await post("/api/resolve", { alert: "error", set: { alerts: { error: { chime: "kazoo" } } } });
+  assert.equal(bad.status, 400);
+});
+
+test("/api/config: a list of resets goes in one save, and one bad name stops them all", async () => {
+  const state = async () => JSON.parse((await http("GET", "/api/state")).body);
+  const saved = await post("/api/config", { repeat: 2, alerts: { question: { repeat: 3, chime: "bell" } } });
+  assert.equal(saved.status, 200, saved.body);
+  assert.equal((await post("/api/config", { reset: ["repeat", "nope"] })).status, 400);
+  assert.equal((await state()).config.repeat, 2, "nothing reset");
+  const r = await post("/api/config", { reset: ["repeat", "alerts.question.repeat", "alerts.question.chime"] });
+  assert.equal(r.status, 200, r.body);
+  const s = await state();
+  assert.equal(s.config.repeat, DEFAULTS.repeat);
+  assert.ok(!s.set.some((name) => name.startsWith("alerts.question") || name === "repeat"), s.set.join());
+});
+
+test("only the page's own switch turns on Mac approvals, never /api/config", async () => {
+  const on = async () => JSON.parse((await http("GET", "/api/state")).body).config.answer.popup;
+  const before = await on();
+  await post("/api/config", { answer: { popup: !before } });
+  assert.equal(await on(), before, "a normal save can't change it");
+  assert.equal((await post("/api/config", { reset: ["answer.popup"] })).status, 400);
+  assert.equal((await post("/api/popup-approval", { enabled: true }, { origin: "https://evil.example" })).status, 403);
+  assert.equal(await on(), before);
+});
+
+test("/api/voices/add: select false adds a voice and keeps the main one", async () => {
+  const state = async () => JSON.parse((await http("GET", "/api/state")).body);
+  const { voice } = (await state()).config;
+  const add = { provider: "elevenlabs", provider_id: "testVoice1234567890", name: "Test", accent: "Test", gender: "female" };
+  const r = await post("/api/voices/add", { ...add, select: false });
+  assert.equal(r.status, 200, r.body);
+  const { config } = JSON.parse(r.body), added = config.custom_voices.at(-1);
+  assert.deepEqual([config.voice, added.name], [voice, "Test"]);
+  assert.equal(JSON.parse((await post("/api/voices/remove", { id: added.id })).body).config.custom_voices.length, config.custom_voices.length - 1);
 });
