@@ -361,6 +361,20 @@ test("settings page: messages written for the command line reach it in plain wor
   assert.match(tidy("quiet_times: Use JSON list of up to 10 windows"), /^Use JSON list/);
 });
 
+test("settings page: Changed says default for everything, and otherwise for one alert or project", async () => {
+  const page = settingsPage(), code = page.slice(page.lastIndexOf("<script>") + 8);
+  const { config } = JSON.parse((await http("GET", "/api/state")).body);
+  const names = ["chime", "chime_sound", "alerts.review.chime", "projects.kosh.chime", "projects.kosh.alerts.review.chime"];
+  const r = await post("/api/config", { chime: true, chime_sound: "bell", alerts: { review: { chime: "wood" } }, projects: { kosh: { chime: "drop", alerts: { review: { chime: "soft" } } } } });
+  assert.equal(r.status, 200, r.body);
+  try {
+    const html = runInNewContext(`${code.slice(code.indexOf("const GROUPS"), code.indexOf("/* ---------- Drawing"))}; S = ${r.body}; PAGE.changed()`);
+    const lines = [...html.matchAll(/class="link plain"[^>]*>([\s\S]*?)<\/button>/g)].map(([, line]) => line.replace(/<[^>]*>/g, "").replace(/\s+/g, " "));
+    for (const line of ["Chime: Bell, default System", "Chime: Wood, otherwise Bell", "Chime: Drop, otherwise Bell"]) assert.ok(lines.includes(line), `${line} in ${lines.join(" | ")}`);
+    assert.ok(lines.some((line) => /^Review, chime: Soft, otherwise /.test(line)), lines.join(" | "));
+  } finally { assert.equal((await post("/api/config", { chime: config.chime, chime_sound: config.chime_sound, reset: names.slice(2) })).status, 200); }
+});
+
 test("npm package: the page's three files are in", () => {
   const { files } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const file of ["settings.html", "settings-page.css", "settings-page.js"]) assert.ok(files.includes(file), file);

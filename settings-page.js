@@ -1204,8 +1204,9 @@ const PAGE = {
     if (!all.length) return `<div class="empty"><b>Everything is at its default</b>When you change something, it shows up
       here with a way back.</div>`;
     for (const c of all) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
+    // Behind an alert's or a project's own choice is what it follows, which can be the person's choice too.
     const line = (c) => `<div class="row keep"><div><button class="link plain" ${c.go}>${esc(c.title)}: ${esc(c.now)}<span
-      class="base">, default ${esc(c.base)}</span></button></div><div class="ctl"><button class="state" ${c.undo}
+      class="base">, ${c.row ? "default" : "otherwise"} ${esc(c.base)}</span></button></div><div class="ctl"><button class="state" ${c.undo}
         aria-label="Reset ${esc(c.group)}, ${esc(c.title)}">Reset</button></div></div>`;
     return `<div class="headline intro"><p class="lede">${count(all.length, "change")}. Everything else is at its
       default.</p><button class="btn" data-act="resetEverything">Reset all</button></div>${[...groups].map(([name,
