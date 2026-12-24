@@ -381,8 +381,8 @@ test("settings only store consent after a native confirmation and can switch it 
       try { if ((await api("ping")).ok) break; } catch {}
       await sleep(30);
     }
-    const stored = await (await api("config", { ...loadConfig(), answer: { popup: true } })).json();
-    assert.equal(stored.config.answer.popup, false);
+    assert.equal((await api("config", { ...loadConfig(), answer: { popup: true } })).status, 400);
+    assert.equal((await (await api("state")).json()).config.answer.popup, false);
     assert.equal(existsSync(keyFile), false);
     assert.equal(cards().length, 0);
     config(true, true);

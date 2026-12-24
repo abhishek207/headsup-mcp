@@ -26,7 +26,7 @@ Heads-up is a plugin for Claude Code (and Codex): a small local MCP server, a sk
   - Locations: optionally only play on saved networks (Home, office), recognised by the router's hardware address. No GPS.
   - Quiet hours, a gap between alerts, and an hourly limit.
 - **Ear-safe volume and softer earphone tone**: if your computer is muted or quiet, an alert briefly turns it up, then restores it. Both speakers and headphones set louder than your cap (hard limit 90% on speakers, 50% on AirPods and headphones) are turned down for the alert and restored after. On AirPods and headphones, alerts and chimes are also softened at playback (`sound.headphones`: `off`, `light`, `soft`, `softest`) to tame boomy bass and harsh highs without touching saved recordings. When Heads-up can't tell what's playing the sound, it uses the headphone limits and tuning.
-- **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only.
+- **Settings page** at `http://127.0.0.1:4777` (`headsup`), local only. Change anything for every alert, one alert, one project, or one alert in one project. "You will hear" shows what an alert will say and where each part comes from, and Changed lists what you set, with a reset on each line.
 
 ## Requirements
 
@@ -190,6 +190,22 @@ Use the command for edits when possible. For a hand edit, run `headsup config ch
 
 If the JSON is broken, Heads-up uses `config.last-good.json` or keeps alerts off if it has no backup. The next successful save keeps a copy of the broken file. `headsup status` tells you what it's using.
 
+### One alert or one project
+
+Voice, volume, chime, repeat, greeting and quiet times can be set for everything, for one alert, for one project, or for one alert inside a project. The most specific value wins. Off, mute, Stop, quiet times and a switched-off project beat everything. If you change nothing, alerts sound as before.
+
+```bash
+headsup config set greeting.text "Hey"                                  # everything
+headsup config set chime false                                          # no chime...
+headsup config set alerts.approval.chime bell                           # ...except for approvals
+headsup config set projects.kosh.voice british-female                   # one project
+headsup config set projects.kosh.alerts.review.repeat 2                 # one alert in one project
+headsup config set quiet_times '[{"days":["sat","sun"],"start":"00:00","end":"00:00"}]'
+headsup config reset projects.kosh.voice                                # follow the level above again
+```
+
+There are four chimes besides your computer's own: `soft`, `bell`, `wood` and `drop`. `headsup config help` shows more, and the [settings guide](skills/heads-up/SETTINGS.md) says what can be set where. A new greeting or new words are recorded in your voice, which uses characters on a paid voice. When a new line can't be recorded (no key, no local voice, or today's budget is used up), new words fall back to the built-in line, and a new greeting falls back to "Hello."
+
 ### Spoken alert detail
 
 The `say.detail` setting controls how much live alerts say. Each level respects the voice's character limit. Set `say.place` to `false` to leave out the opening location.
@@ -202,7 +218,7 @@ With live speech on and the free local voice selected, permission and long-turn 
 
 ### Instructions for agents
 
-The settings page has a box where you tell agents when to alert you and what to say, for example "Start with what you need from me, then name the task" or "Don't alert me for tasks that took under 5 minutes". Heads-up keeps the text in its own config and hands it to every agent when a session starts, in the MCP server's instructions and the `notify_user` tool description. Nothing is written into your CLAUDE.md or skill files, so plugin updates never wipe it. Sessions already open pick up a change after a restart. Your switches, quiet times and volume caps still decide what plays.
+On the settings page, Agents has a box where you tell agents when to alert you and what to say, for example "Start with what you need from me, then name the task" or "Don't alert me for tasks that took under 5 minutes". Heads-up keeps the text in its own config and hands it to every agent when a session starts, in the MCP server's instructions and the `notify_user` tool description. Nothing is written into your CLAUDE.md or skill files, so plugin updates never wipe it. Sessions already open pick up a change after a restart. Your switches, quiet times and volume caps still decide what plays.
 
 ## Let your agent change the settings
 
@@ -210,7 +226,7 @@ With the plugin installed, ask your agent "Keep Heads-up quiet from 11 at night 
 
 ## Local voice
 
-A free voice that runs on your computer, for people who want project names and Claude's own words without paying for a key. It's off until you download it. On the settings page, under Local voice, play the sample of each model and of each of the 12 voices, download the one you like, then pick one of its 12 voices under Voice, "On this Mac" ("On this computer" on Linux, "On this PC" on Windows). It runs on macOS (Apple silicon and Intel) and Linux (x64 and arm64). Windows x64 is early and has yet to run on a real PC. From a terminal: `headsup local install` (full quality) or `headsup local install small`.
+A free voice that runs on your computer, for people who want project names and Claude's own words without paying for a key. It's off until you download it. On the settings page, open Voices, play the sample of each size, download the one you like, then choose Add a voice to hear its 12 voices and add one. It runs on macOS (Apple silicon and Intel) and Linux (x64 and arm64). Windows x64 is early and has yet to run on a real PC. From a terminal: `headsup local install` (full quality) or `headsup local install small`.
 
 | Model | Sound | Download | On disk | Each new line (M4 MacBook Air) |
 |---|---|---|---|---|
@@ -220,7 +236,7 @@ A free voice that runs on your computer, for people who want project names and C
 - **What it is:** [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), an 82-million-parameter text-to-speech model, run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The smaller model is the same one stored in 8-bit numbers, which is where its rougher sound comes from. Heads-up downloads them from their official releases, checks each file against a pinned checksum, and keeps them in the data folder. Nothing is installed anywhere else.
 - **One at a time:** switching downloads the other model (the engine is kept) and replaces the current one, which keeps working until the new one is ready. Lines already recorded in a local voice are made again with the new model.
 - **What it costs:** nothing per line. There's no daily budget and no limit on new project names. It uses your CPU and memory for a few seconds each time it records a new line, then frees them; after the download the settings page shows what that took on your computer. Nothing stays loaded between alerts, and lines already made are cached and play instantly.
-- **Speed and length:** under Local voice, Speaking speed sets how fast it talks (0.7× to 1.5×), and Longest line sets how much Claude can say in one alert (1,000 characters by default, up to 2,000). It's free, so Claude is told to say everything it needs: what happened, which review, decision or input, and the options. A long line starts playing once its first sentence is ready, and the rest is made while it speaks. Paid voices keep their own, shorter limit under Claude's own words.
+- **Speed and length:** on the settings page, under Voices and then Free voice, "Speaking speed" sets how fast it talks (0.7× to 1.5×), and "Longest line in the free voice" sets how much Claude can say in one alert (1,000 characters by default, up to 2,000). It's free, so Claude is told to say everything it needs: what happened, which review, decision or input, and the options. A long line starts playing once its first sentence is ready, and the rest is made while it speaks. Paid voices keep their own, shorter limit: "Longest line in a paid voice", under Keys and budget.
 - **Voices:** 6 American, 4 British, 2 Indian (a Hindi voice reading English). For a native Indian English voice use Sarvam with your key.
 - **Keys still work:** the local voice is one more choice next to ElevenLabs and Sarvam. If you'd rather not run a model on your computer, skip it and use a key.
 - `headsup local remove` deletes it. If you have no key, project names and Claude's own words switch off again.
@@ -282,7 +298,7 @@ No. The built-in alerts play without a key. If you want spoken project names or 
 ## Troubleshooting
 
 - `hook.log` in the data folder has one line per hook decision and why.
-- The settings page's "Recent alerts" shows every alert, played or skipped, with the reason.
+- Recent on the settings page shows the last alerts, played or skipped, with the reason.
 - `HEADS_UP_DISABLED=1` silences everything for one process (handy for tests).
 - "No sound output on this machine" means Heads-up found no sound server (an SSH session, a container, a Linux box without PipeWire or PulseAudio). If sound does reach you some other way, set `HEADS_UP_ASSUME_AUDIO=1`.
 - Linux: `headsup status` says which detectors can't see anything on your desktop (Do Not Disturb on some desktops, idle time on KDE Wayland), and those checks are simply skipped there.

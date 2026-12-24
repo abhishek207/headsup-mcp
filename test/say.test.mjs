@@ -1,9 +1,11 @@
-import "./helpers.mjs";
+import { DATA } from "./helpers.mjs";
 import assert from "node:assert/strict";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 const { SAY_LEVELS, sayLine, permissionWords, stopWords } = await import("../say.mjs");
-const { alert, loadHistory, normalize, saveConfig } = await import("../core.mjs");
+const { alert, loadHistory, normalize, prepare, preview, saveConfig } = await import("../core.mjs");
 
 const render = (parts) => sayLine({ detail: "brief", limit: 1000, ...parts });
 const local = { voice: "local-am_michael", custom_voices: [{ provider: "local", provider_id: "am_michael" }] };
@@ -72,6 +74,34 @@ test("alert uses the voice budget, keeps paid stock clips, and logs the chosen l
   assert.doesNotMatch(last(parts).message, /Kosh|Both flows/);
   saveConfig({ ...local, say: { place: false } });
   assert.equal(last(parts).message, "I need your review. Checkout is waiting.");
+});
+
+test("live words off: the page, Play and a normal alert all leave out the place", async () => {
+  process.env.HEADS_UP_DISABLED = "1";
+  const { PINNED } = await import("../local.mjs"), dir = join(DATA, "local");
+  for (const d of ["engine", "model"]) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, "installed.json"), JSON.stringify(PINNED));
+  writeFileSync(join(dir, "engine", "sherpa-onnx.node"), "");
+  writeFileSync(join(dir, "model", PINNED.file), "");
+  try {
+    for (const enabled of [false, true]) {
+      const c = saveConfig({ ...local, live: { enabled }, say: { place: true }, project_names: { enabled: false } });
+      const page = await preview("completed", "atlas");
+      assert.equal(page.note, null);
+      assert.equal(page.line.includes("This is Atlas."), enabled, page.line);
+      for (const options of [{ force: true }, {}, { title: "Refunds" }, { title: "Refunds", source: "hook:Stop" }]) {
+        alert("completed", { project: "atlas", ...options });
+        const { message } = loadHistory()[0], p = await prepare(c.voice, "completed", { project: "atlas", message, force: options.force, dry: true }, c);
+        assert.equal(p.note, null, "no false note");
+        assert.equal(p.line === page.line, !options.title || !enabled, `${p.line} | ${page.line}`);
+      }
+    }
+    // Words the agent did send still get the true reason.
+    const c = saveConfig({ ...local, live: { enabled: false } });
+    alert("completed", { project: "atlas", need: "The build is green." });
+    const p = await prepare(c.voice, "completed", { message: loadHistory()[0].message, dry: true }, c);
+    assert.equal(p.note, "live messages are switched off");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("permission text identifies the action and treats tool input as words", () => {

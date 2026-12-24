@@ -2,6 +2,33 @@
 
 Versions published to npm as `headsup-mcp`. Dates are the npm publish dates (UTC).
 
+## 1.11.0 (2026-12-24)
+
+- Every part of an alert is now yours to change: for everything, for one alert, for one project, or for one alert in one project. That covers on or off, the words, the voice, the volume, the chime, how many times it is said, the greeting and quiet times. The most specific choice wins, one setting at a time, and what you don't change follows the rest.
+- New settings page. "You will hear" shows the exact line an alert will say, where each part comes from, and whether it would play now. Changed lists everything you set, with a reset on each line. Search finds any setting, and one click silences a project.
+- Four new chimes next to your computer's own: `soft`, `bell`, `wood` and `drop` (`chime_sound`). You can switch the chime off for everything and keep one for approvals only.
+- Your own greeting instead of "Hello", or none at all (`greeting.text`).
+- Say every alert once, twice or three times (`repeat`).
+- Quiet times by day of the week, up to 10 (`quiet_times`). They add to the quiet hours you already have.
+- The page shows what a new line needs in characters before a paid voice records it, and what is left today.
+- With nothing changed, alerts sound the same as in 1.10.
+
+Your agent can change these when you ask, or use the command:
+
+- `headsup config set alerts.approval.chime bell`
+- `headsup config set projects.my-app.voice british-female`
+- `headsup config set projects.my-app.alerts.review.repeat 2`
+- `headsup config set projects.my-app.enabled false` silences one project
+- `headsup config reset projects.my-app.voice` goes back to what it followed before
+
+Good to know:
+
+- If you go back to 1.10, its settings page and `headsup config check` call the new names unknown. It keeps them in the file, and they work again when you update.
+- With an empty greeting, a long line in the free local voice starts later, because the greeting is what plays while the rest is made.
+- A new greeting or new words have to be recorded. That uses your credits with a paid voice, and needs the free local voice or a key.
+- Turning on Accept in the popup still works only from the settings page, with your Mac's own confirmation.
+- Not tried on a real Windows PC yet. The automatic tests run on Windows.
+
 ## 1.10.0 (2026-12-23)
 
 - New on Mac: answer a waiting Claude Code or Codex session from a popup card. Accept, decline, pick an option or type a change, and the answer goes back to that session. Accept stays off until you turn it on yourself on the settings page, and it applies to one request at a time.

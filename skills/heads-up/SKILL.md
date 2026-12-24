@@ -28,4 +28,18 @@ If the tool says the alert was skipped or used its built-in line, carry on witho
 
 If the user asks to stop the alerts, run `headsup stop`. To stop and stay quiet for an hour, run `headsup stop --quiet 60`. For settings and more Stop options, see [SETTINGS.md](SETTINGS.md).
 
+## When the user asks for a change
+
+Any of the voice, volume, chime, repeat, greeting and quiet times can be set for everything, one alert, one project, or one alert inside a project. The most specific value wins. Off, mute, Stop, quiet times and a switched-off project beat everything.
+
+| The user says | Run |
+|---|---|
+| "Only chime for approvals" | `headsup config set chime false`, then `headsup config set alerts.approval.chime bell` |
+| "A British woman for the kosh project" | `headsup config set projects.kosh.voice british-female` |
+| "Say errors twice" | `headsup config set alerts.error.repeat 2` |
+| "No alerts from the scratch project" | `headsup config set projects.scratch.enabled false` |
+| "Stay quiet on weekends" | `headsup config set quiet_times '[{"days":["sat","sun"],"start":"00:00","end":"00:00"}]'` |
+
+Use `headsup config reset <name>` to undo one. Run `headsup config help` for the rest, and tell the user what you changed.
+
 To change the Stop shortcut at the user's request, use `headsup config set stop.shortcut <auto|off|combination>`.

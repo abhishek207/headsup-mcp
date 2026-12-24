@@ -101,6 +101,29 @@ const cleanLocations = (list) => unique(array(list)
   .map((l) => ({ name: str(l.name || "Unnamed").slice(0, 40), mac: l.mac.toLowerCase() })), "mac");
 
 export const HARD_CAP = { speakers: 90, headphones: 50 };
+export const CHIMES = ["system", "soft", "bell", "wood", "drop"];
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+// Fields an alert, a project, or an alert inside a project can set for itself. Not set
+// (and not written to the file) means: follow the next level up. See resolve().
+const FIELDS = {
+  enabled: ["bool", "Allow these alerts."],
+  words: [120, "Words to speak."],
+  voice: ["voice?", "Voice."],
+  "volume.speakers": [[0, HARD_CAP.speakers], "Alert volume on speakers, in percent, inside your floor and cap."],
+  "volume.headphones": [[0, HARD_CAP.headphones], "Alert volume on headphones, in percent, inside your floor and cap."],
+  chime: [["off", ...CHIMES], "Chime before speaking, or off."],
+  repeat: [[1, 3], "Times the alert plays."],
+  greeting: ["greeting", "Words before the alert, spoken as written. Empty for none."],
+  quiet_times: ["quiet_times", "More quiet windows."],
+};
+const LEVELS = {
+  alert: ["voice", "volume.speakers", "volume.headphones", "chime", "repeat", "greeting", "quiet_times"],
+  project: ["enabled", "voice", "volume.speakers", "volume.headphones", "chime", "greeting", "quiet_times"],
+  projectAlert: ["enabled", "words", "voice", "volume.speakers", "volume.headphones", "chime", "repeat"],
+};
+// Never used as a project name: they would reach into JavaScript's own objects.
+export const BANNED = new Set(["__proto__", "constructor", "prototype"]);
+const BANNED_HELP = "__proto__, constructor and prototype can't be used as project names.";
 export const AGENT_INSTRUCTIONS_MAX = 1500;
 const LOCAL_MODEL_HELP = "Use headsup local install small|full or headsup local remove.";
 const ANSWER_HELP = "Only the user can change this, on the settings page";
@@ -124,6 +147,8 @@ const descriptions = {
   shortcut: "auto, off, or modifiers plus a letter, digit or period, like ctrl+alt+s",
   time: "Time in HH:MM (24 hour)",
   date: "ISO 8601 date and time with a zone (YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS±HH:MM), or null",
+  greeting: "Text up to 40 characters, or empty text for none",
+  quiet_times: 'JSON list of up to 10 windows like {"days":["mon"],"start":"22:00","end":"07:00"}',
 
   locations: "JSON list of locations with name and mac",
   voices: "JSON list of up to 30 unique voices with a provider and a text provider_id. Use a built-in fallback, and limit name to 40, accent to 30, and gender to 20 characters",
@@ -141,6 +166,8 @@ const rows = [
   ["enabled", true, "bool", "Play voice alerts. Use headsup on or headsup off."],
   ["theme", "auto", ["auto", "light", "dark"], "Settings page appearance."],
   ["voice", FALLBACK_VOICE, "voice", "Voice for alerts."],
+  ["greeting.text", "Hello", "greeting", "Words before each alert. With project names on: <greeting> from <name>."],
+  ["repeat", 1, [1, 3], "Times each alert plays."],
   ["muted_until", null, "date", "Pause alerts until this time. For a duration, use headsup mute."],
   ["stop.quiet_minutes", 10, [0, 240], "Minutes of quiet after a second Stop. Set to 0 to turn this off."],
   ["location_lock", false, "bool", "Speak only on saved networks."],
@@ -149,9 +176,11 @@ const rows = [
   ["quiet_hours.enabled", false, "bool", "Pause alerts during quiet hours."],
   ["quiet_hours.start", "23:00", "time", "When quiet hours begin."],
   ["quiet_hours.end", "08:00", "time", "When quiet hours end."],
+  ["quiet_times", [], "quiet_times", "More quiet windows, by day. They add to quiet hours."],
   ["cooldown_seconds", 20, [0, 3600], "Minimum seconds between alerts."],
   ["max_per_hour", 20, [1, 120], "Maximum alerts per hour."],
   ["chime", true, "bool", "Play a chime before speaking."],
+  ["chime_sound", "system", CHIMES, "Which chime plays. system is this computer's own."],
   ["away.enabled", false, "bool", "Wait until the computer is idle."],
   ["away.idle_seconds", 60, [10, 3600], "Seconds of inactivity before speaking."],
   ["calls.mic", true, "bool", "Pause when the microphone is in use."],
@@ -202,16 +231,49 @@ for (const row of [...rows, ...legacyProjects]) {
 const pathOf = (row) => row[5] ?? row[6];
 const memoryPath = (row) => row[7] ?? pathOf(row);
 const memoryRows = rows.filter(([name]) => name !== modelName).concat(legacyProjects);
+// Rows for the fields above. Index 8 marks them: they have no default and no legacy name.
+const overrideRows = (level, path) => LEVELS[level].map((field) =>
+  [[...path, field].join("."), undefined, ...FIELDS[field], null, [...path, ...field.split(".")], undefined, undefined, true]);
+// The override rows for every alert and project present in a config or file.
+function overrideRowsIn(c) {
+  const ids = (o) => entries(o).map(([id]) => id).filter((id) => Object.hasOwn(STATUSES, id));
+  return [
+    ...ids(own(c, "alerts")).flatMap((id) => overrideRows("alert", ["alerts", id])),
+    ...entries(own(c, "projects")).filter(([name]) => projectName(name) && !BANNED.has(name)).flatMap(([name, project]) => [
+      ...overrideRows("project", ["projects", name]),
+      ...ids(own(project, "alerts")).flatMap((id) => overrideRows("projectAlert", ["projects", name, "alerts", id])),
+    ]),
+  ];
+}
+// The override rows that hold a value.
+export const setOverrides = (c) => overrideRowsIn(c).filter((row) => get(c, row[5]) !== undefined);
 const setting = new Map([...rows, ...legacyProjects].flatMap((row) => [[row[0], row], ...(row[4] ? [[row[4], row]] : [])]));
 setting.set("hooks.idle_reminder", setting.get("remind.enabled"));
 const numeric = (allowed) => Array.isArray(allowed) && typeof allowed[0] === "number";
 const limits = ([lo, hi, step = 1]) => `Number from ${lo} to ${hi} (${step === 1 ? "whole numbers" : `steps of ${step}`})`;
-const allowedText = (a, voices = []) => a === "voice" ? voices.join(", ") : numeric(a) ? limits(a) : Array.isArray(a) ? a.join(", ")
+const allowedText = (a, voices = []) => a === "voice" || a === "voice?" ? voices.join(", ") : numeric(a) ? limits(a) : Array.isArray(a) ? a.join(", ")
   : typeof a === "number" ? `Text up to ${a} characters` : descriptions[a];
 
 export const DEFAULTS = {};
 for (const row of memoryRows) put(DEFAULTS, memoryPath(row), row[4]?.startsWith("wording.") ? undefined : row[1]);
 DEFAULTS.wording ??= {};
+
+const cleanGreeting = (v) => withoutKeys(v.replace(/[\u0000-\u001f\u007f\s]+/g, " ")).trim().slice(0, 40);
+const isWindow = (w) => isObject(w) && time(w.start) && time(w.end) && Array.isArray(w.days) && w.days.length > 0 &&
+  w.days.every((d, i) => DAYS.includes(d) && w.days.indexOf(d) === i);
+const cleanWindows = (v) => array(v).filter(isWindow).slice(0, 10);
+
+// An override's stored value, or undefined when it isn't set or can't be used. A voice that
+// no longer exists is kept (it may come back); resolve() passes over it.
+function overrideValue([, , allowed], value) {
+  if (allowed === "bool") return typeof value === "boolean" ? value : undefined;
+  if (allowed === "voice?") return typeof value === "string" && /^[\w-]{1,80}$/.test(value) ? value : undefined;
+  if (allowed === "greeting") return typeof value === "string" ? cleanGreeting(value) : undefined;
+  if (allowed === "quiet_times") return cleanWindows(value).length ? cleanWindows(value) : undefined;
+  if (typeof allowed === "number") return typeof value === "string" ? cleanMessage(value, allowed) || undefined : undefined;
+  if (!numeric(allowed)) return allowed.includes(value) ? value : undefined;
+  return Number.isFinite(value) ? Math.min(allowed[1], Math.max(allowed[0], Math.round(value))) : undefined;
+}
 
 function adjust(row, value, voices) {
   const [name, fallback, allowed] = row;
@@ -224,6 +286,8 @@ function adjust(row, value, voices) {
   if (allowed === "aliases") return Object.fromEntries(entries(value).map(([k, v]) => [k.slice(0, 80), alias(v)]).filter(([, v]) => v));
   if (allowed === "muted") return [...new Set(array(value).map((v) => str(v).slice(0, 80)))];
   if (name === "agent_instructions") return cleanInstructions(value);
+  if (allowed === "greeting") return typeof value === "string" ? cleanGreeting(value) : fallback;
+  if (allowed === "quiet_times") return cleanWindows(value);
   if (typeof allowed === "number") {
     const words = value == null ? "" : cleanMessage(str(value), allowed);
     return words && words !== fallback ? words : undefined;
@@ -246,12 +310,54 @@ export function normalize(c = {}) {
     const path = memoryPath(row);
     put(clean, path, row[0] === "custom_voices" ? library : adjust(row, get(c, path), voices));
   }
+  for (const row of overrideRowsIn(c)) {
+    const value = overrideValue(row, get(c, row[5]));
+    if (value !== undefined) put(clean, row[5], value);
+  }
   clean.wording ??= {};
   for (const v of Object.values(clean.volume).filter(isObject)) {
     v.target = Math.min(v.target, v.cap);
     v.floor = Math.min(v.floor, v.target);
   }
   return clean;
+}
+
+// Which value wins for one alert (and project), one field at a time, and which level it
+// came from: the alert inside the project, the project, the alert, then everything. Pure.
+// Playback, hooks, the server and the settings page all ask here. The main switch, mute,
+// Stop and quiet are guardrails in core.mjs and beat all of it.
+export function resolve(c, { alert, project } = {}) {
+  const a = own(c.alerts, alert), p = project ? own(c.projects, project) : undefined, pa = own(own(p, "alerts"), alert);
+  const pick = (field, everything, usable = () => true) => {
+    for (const [from, level] of [["project alert", pa], ["project", p], ["alert", a]]) {
+      const value = get(level, field.split("."));
+      if (value !== undefined && usable(value)) return { value, from };
+    }
+    return { value: everything, from: "everything" };
+  };
+  const off = (from) => ({ value: false, from });
+  const volume = (device) => {
+    const set = pick(`volume.${device}`, null);
+    const { floor, cap } = c.volume[device];
+    return set.value === null ? set : { ...set, value: Math.min(cap, Math.max(floor, set.value)) };
+  };
+  const windows = [["everything", c.quiet_times], ["alert", own(a, "quiet_times")], ["project", own(p, "quiet_times")]]
+    .flatMap(([from, list]) => array(list).map((w) => ({ days: w.days, start: w.start, end: w.end, from })));
+  let voices;
+  return {
+    enabled: own(p, "enabled") === false ? off("project")
+      : own(pa, "enabled") !== undefined ? { value: pa.enabled, from: "project alert" }
+      : own(c.statuses, alert) === false ? off("alert") : { value: true, from: "everything" },
+    words: own(pa, "words") !== undefined ? { value: pa.words, from: "project alert" }
+      : own(c.wording, alert) !== undefined ? { value: c.wording[alert], from: "alert" }
+      : { value: TEMPLATES.find((t) => t.id === alert)?.text, from: "everything" },
+    voice: pick("voice", c.voice, (v) => (voices ??= voiceIds(c)).includes(v)),
+    greeting: pick("greeting", c.greeting.text),
+    chime: pick("chime", c.chime ? c.chime_sound : "off"),
+    repeat: pick("repeat", c.repeat),
+    volume: { speakers: volume("speakers"), headphones: volume("headphones") },
+    quiet_times: { value: windows, from: windows.at(-1)?.from ?? "everything" },
+  };
 }
 
 function fromFile(raw) {
@@ -303,6 +409,13 @@ function toFile(raw, c) {
     put(file, [...path, "spoken_name"], known.has(name) ? own(c.project_names.aliases, name) ?? "" : undefined);
     if (!Object.keys(get(file, path)).length) put(file, path, undefined);
   }
+  // Overrides: write what's set, and take out what was reset along with its empty parents.
+  for (const { 5: path } of overrideRowsIn(file)) {
+    if (get(c, path) !== undefined || get(file, path) === undefined) continue;
+    for (let i = path.length; i > 0 && (i === path.length || !Object.keys(get(file, path.slice(0, i))).length); i--)
+      put(file, path.slice(0, i), undefined);
+  }
+  for (const { 5: path } of setOverrides(c)) put(file, path, get(c, path));
   if (isObject(file.local)) delete file.local.model;
   return file;
 }
@@ -420,6 +533,7 @@ export function saveConfig(c) {
       if (value !== undefined) put(before, path, value);
     }
     if (isObject(c.wording)) before.wording = c.wording;
+    for (const { 5: path } of setOverrides(c)) put(before, path, get(c, path));
     return before;
   });
 }
@@ -436,6 +550,7 @@ export function patchConfig(c, patch) {
   if (typeof legacy === "boolean" && get(patch, ["remind", "enabled"]) === undefined) next.remind.enabled = legacy;
   for (const { name, row, value, error } of fieldsIn(patch)) {
     if (error) throw new ConfigValueError(`${name}: ${error}`);
+    if ((row[8] || row[0] === "answer.popup") && equal(get(c, pathOf(row)), value)) continue; // posted back unchanged
     if (row[0] !== "answer.popup") validateEdit(row, value, next);
     else throw new ConfigValueError(ANSWER_HELP);
   }
@@ -448,7 +563,7 @@ export function changedSettingNames(c, defaults = DEFAULTS) {
   const grouped = ["muted_until", "locations", "statuses", "project_names.aliases", "project_names.muted", "wording", "custom_voices", "agent_instructions"];
   const names = new Set(memoryRows.filter((row) => !equal(get(c, memoryPath(row)), get(defaults, memoryPath(row))))
     .map((row) => memoryPath(row).join(".").replace(/^(statuses|wording)\..+$/, "$1")));
-  return [...[...names].filter((name) => !grouped.includes(name)), ...grouped.filter((name) => names.has(name))];
+  return [...[...names].filter((name) => !grouped.includes(name)), ...grouped.filter((name) => names.has(name)), ...(setOverrides(c).length ? ["overrides"] : [])];
 }
 
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -458,7 +573,10 @@ function valid(row, value, voices) {
   if (allowed === "shortcut") return shortcut(value) !== null;
   if (allowed === "time") return time(value);
   if (allowed === "date") return value === null || isoDate(value);
-  if (allowed === "voice") return voices.includes(value);
+  if (allowed === "voice" || allowed === "voice?") return voices.includes(value);
+  if (allowed === "greeting") return typeof value === "string" && value.length <= 40 && (value === "" || Boolean(cleanMessage(value)));
+  if (allowed === "quiet_times") return Array.isArray(value) && value.length <= 10 && value.every((w) =>
+    isWindow(w) && Object.keys(w).every((key) => ["days", "start", "end"].includes(key)));
   if (allowed === "aliases") return isObject(value) && entries(value).every(([k, v]) => projectName(k) && typeof v === "string" && v.length <= 40 && Boolean(alias(v)));
   if (allowed === "muted") return Array.isArray(value) && new Set(value).size === value.length && value.every(projectName);
   if (allowed === "locations") return Array.isArray(value) && value.every((v) =>
@@ -469,7 +587,7 @@ function valid(row, value, voices) {
     && (v.fallback === undefined || builtinVoices().includes(v.fallback)));
   if (typeof allowed === "number") return typeof value === "string" && value.length <= allowed &&
     (value === "" || (row[0].endsWith(".spoken_name") ? Boolean(alias(value))
-      : !row[4]?.startsWith("wording.") || (Boolean(cleanMessage(value, allowed)) && (value.length < allowed || /[.!?]$/.test(value)))));
+      : !row[0].endsWith(".words") || (Boolean(cleanMessage(value, allowed)) && (value.length < allowed || /[.!?]$/.test(value)))));
   if (!numeric(allowed)) return allowed.includes(value);
   const [lo, hi, step] = allowed;
   return Number.isFinite(value) && value >= lo && value <= hi &&
@@ -489,8 +607,14 @@ function valueIssue(row, value, voices) {
 
 function validateEdit(row, value, config) {
   const [name, , allowed] = row;
-  const error = valueIssue(row, value, allowed === "voice" ? voiceIds(config) : []);
+  const error = valueIssue(row, value, allowed === "voice" || allowed === "voice?" ? voiceIds(config) : []);
   if (error) throw new ConfigValueError(`${name}: ${error}`);
+  // A refused project name can't be added. One saved by an older version may stay.
+  const { muted, aliases } = config.project_names ?? {};
+  const added = row[5]?.[0] === "projects" ? [row[5][1]]
+    : allowed === "muted" ? value.filter((k) => !muted?.includes(k))
+    : allowed === "aliases" ? Object.keys(value).filter((k) => !Object.hasOwn(aliases ?? {}, k)) : [];
+  if (added.some((k) => BANNED.has(k))) throw new ConfigValueError(`${name}: ${BANNED_HELP}`);
   if (name === "muted_until" && value !== null && Date.parse(value) <= Date.now()) throw new ConfigValueError("Muted until must be in the future.");
   if (value === true && ["live.enabled", "say_project_names"].includes(name) && !installedModel() && !PROVIDERS.some((p) => keySource(p)))
     throw new ConfigValueError("Install a local voice or add a provider key on the settings page first.");
@@ -518,7 +642,7 @@ function fieldsIn(file) {
     paths.set(JSON.stringify(path), row);
     for (let i = 1; i < path.length; i++) parents.add(JSON.stringify(path.slice(0, i)));
   };
-  for (const row of [...rows, ...legacyProjects, ...Object.keys(file.projects ?? {}).flatMap(projectRows)]) {
+  for (const row of [...rows, ...legacyProjects, ...Object.keys(file.projects ?? {}).flatMap(projectRows), ...overrideRowsIn(file)]) {
     add(pathOf(row), row);
     if (row[4]) add(memoryPath(row), row);
   }
@@ -529,7 +653,9 @@ function fieldsIn(file) {
       const name = path.join(".");
       const key = JSON.stringify(path);
       const row = paths.get(key);
-      const error = path[0] === "projects" && path.length === 2 && !projectName(k) ? "Project names must have 1 to 80 characters."
+      // Older versions wrote say_name and spoken_name under any folder name; those are fine.
+      const refused = path[0] === "projects" && path.length === 2 && BANNED.has(k) && Object.keys(value ?? {}).some((f) => f !== "say_name" && f !== "spoken_name");
+      const error = refused ? BANNED_HELP : path[0] === "projects" && path.length === 2 && !projectName(k) ? "Project names must have 1 to 80 characters."
         : reserved(name) && name !== "answer.popup" && !(name === "answer" && own(value, "popup") !== undefined) ? ANSWER_HELP : name === modelName ? LOCAL_MODEL_HELP
         : row ? null : parents.has(key) ? (!isObject(value) && "Use a JSON object.") : "Unknown setting.";
       if (row || error) yield { name, row, value, error };
@@ -542,7 +668,9 @@ function fieldsIn(file) {
 function checkFile(file) {
   const issues = [], voices = voiceIds(file);
   for (const { name, row, value, error } of fieldsIn(file)) {
-    const message = error || valueIssue(row, value, voices);
+    // A removed library voice isn't a mistake in an override: it follows the level above.
+    const gone = row?.[2] === "voice?" && /^(el|sarvam|local)-[\w-]+$/.test(value);
+    const message = error || (!gone && valueIssue(row, value, voices));
     if (message) issues.push({ name, message });
   }
   function compare(path, legacy, present, old, fallback, wording = false) {
@@ -575,13 +703,14 @@ function checkFile(file) {
 function readValue(c, row) {
   const [name, fallback, , , , path] = row;
   if (name === modelName) return installedModel() ?? fallback;
+  if (row[8]) return get(c, path) ?? null;
   if (path) return path[2] === "say_name" ? !c.project_names.muted.includes(path[1])
     : own(c.project_names.aliases, path[1]) ?? fallback;
   return get(c, memoryPath(row)) ?? fallback;
 }
 function change(c, row, value) {
   const path = row[5];
-  if (!path) put(c, memoryPath(row), value);
+  if (!path || row[8]) put(c, memoryPath(row), value);
   else if (path[2] === "say_name") {
     const muted = c.project_names.muted.filter((k) => k !== path[1]);
     c.project_names.muted = value ? muted : [...muted, path[1]];
@@ -599,15 +728,62 @@ function closest(name) {
     }
     return line.at(-1);
   };
-  return rows.map(([key]) => [key, distance(key)]).reduce((a, b) => a[1] <= b[1] ? a : b)[0];
+  // Every alert's own settings are built only when asked for: at load they'd slow every start.
+  const alerts = TEMPLATES.flatMap(({ id }) => overrideRows("alert", ["alerts", id]).map((row) => row[0]));
+  return [...setting.keys(), ...alerts].map((key) => [key, distance(key)]).reduce((a, b) => a[1] <= b[1] ? a : b)[0];
 }
 function parseValue(text, allowed) {
   if (text === undefined) return undefined;
-  if (["bool", "aliases", "muted", "locations", "voices"].includes(allowed) || numeric(allowed) || (allowed === "date" && text === "null")) {
+  if (["bool", "aliases", "muted", "locations", "voices", "quiet_times"].includes(allowed) || numeric(allowed) || (allowed === "date" && text === "null")) {
     try { return JSON.parse(text); } catch { return undefined; }
   }
   return text;
 }
+
+// A setting by name. Project names may hold dots, spaces and quotes, so the field is read
+// from the end of the name, the longest form first.
+function rowFor(name = "") {
+  if (reserved(name)) throw new ConfigValueError(ANSWER_HELP);
+  if (setting.has(name)) return setting.get(name);
+  const id = name.match(/^alerts\.(\w+)\./)?.[1];
+  const own = Object.hasOwn(STATUSES, id) && overrideRows("alert", ["alerts", id]).find((r) => r[0] === name);
+  if (own) return own;
+  const fields = (level) => LEVELS[level].join("|").replaceAll(".", "\\.");
+  const inAlert = name.match(new RegExp(`^projects\\.([\\s\\S]*)\\.alerts\\.(${Object.keys(STATUSES).join("|")})\\.(?:${fields("projectAlert")})$`));
+  const match = inAlert ?? name.match(new RegExp(`^projects\\.([\\s\\S]*)\\.(?:say_name|spoken_name|${fields("project")})$`));
+  if (match && (inAlert || !/\.alerts\.[^.]+$/.test(match[1]))) {
+    const project = match[1];
+    if (BANNED.has(project)) throw new ConfigValueError(BANNED_HELP);
+    if (!projectName(project)) throw new ConfigValueError("Project names must have 1 to 80 characters.");
+    const all = inAlert ? overrideRows("projectAlert", ["projects", project, "alerts", inAlert[2]])
+      : [...projectRows(project), ...overrideRows("project", ["projects", project])];
+    const row = all.find((r) => r[0] === name);
+    if (row) return row;
+  }
+  const suggestion = closest(name);
+  throw new ConfigValueError(`Unknown setting "${name}". Did you mean ${suggestion}? Allowed: ${allowedText(rowFor(suggestion)[2], builtinVoices())}.`);
+}
+
+// Clear one setting, on an open config: a default comes back, an override is removed.
+export function resetSetting(c, name) {
+  const row = rowFor(name);
+  if (row[0] === modelName) throw new ConfigValueError(LOCAL_MODEL_HELP);
+  if (row[0].startsWith("tray.")) throw new ConfigValueError(`${name}: Use headsup config reset, or the menu bar switch.`);
+  change(c, row, row[1]);
+  if (row[0].startsWith("volume.")) validateVolume(c);
+  return c;
+}
+
+const CONFIG_EXAMPLES = `${configHelp}
+Change anything for everything, one alert (alerts.<alert>.), one project (projects.<name>.) or one
+alert inside a project (projects.<name>.alerts.<alert>.). The most specific value wins.
+  headsup config set greeting.text "Hey"
+  headsup config set alerts.error.chime bell
+  headsup config set projects.kosh.voice british-female
+  headsup config set projects.kosh.alerts.review.repeat 2
+  headsup config set quiet_times '[{"days":["sat","sun"],"start":"00:00","end":"00:00"}]'
+reset <name> goes back to the level above. list shows the names, get <name> shows one.`;
+const NOT_SET = "Not set, so not listed: alerts.<alert>.<field>, projects.<name>.<field> and projects.<name>.alerts.<alert>.<field> follow the level above. See one with headsup config get <name>, set it with headsup config set <name> <value>, and see headsup config help.";
 
 export function configCommand(args, setTray) {
   const values = [...args], prefix = values.indexOf("--json");
@@ -624,27 +800,19 @@ export function configCommand(args, setTray) {
     return error ? 1 : 0;
   };
   try {
+    if (["help", "--help", "-h"].includes(cmd)) return print({ help: CONFIG_EXAMPLES }, [CONFIG_EXAMPLES]);
     if (cmd === "check") {
       const { problems } = inspectConfig();
       return print({ path: CONFIG_PATH, problems }, problems.length ? problems.map((p) => `${p.name}: ${p.message}`) : ["Config is valid."], problems.length > 0);
     }
-    const match = name?.match(/^projects\.(.*)\.(say_name|spoken_name)$/);
-    const row = setting.get(name) ?? (match && projectName(match[1]) ? projectRows(match[1]).find((r) => r[0] === name) : null);
-    if (["get", "set", "reset"].includes(cmd)) {
-      if (reserved(name ?? "")) throw new Error(ANSWER_HELP);
-      if (match && !projectName(match[1])) throw new Error("Project names must have 1 to 80 characters.");
-      if (!row) {
-        const suggestion = closest(name ?? "");
-        throw new Error(`Unknown setting "${name ?? ""}". Did you mean ${suggestion}? Allowed: ${allowedText(setting.get(suggestion)[2], builtinVoices())}.`);
-      }
-    }
+    const row = ["get", "set", "reset"].includes(cmd) ? rowFor(name) : null;
     if (cmd === "set" || cmd === "reset") {
       if (row[0] === modelName) throw new Error(LOCAL_MODEL_HELP);
       const value = cmd === "reset" ? row[1] : parseValue(parts.length ? parts.join(" ") : undefined, row[2]);
       let old, warning;
       const edit = (c) => {
         warning = configProblem()?.message;
-        validateEdit(row, value, c);
+        if (!(row[8] && cmd === "reset")) validateEdit(row, value, c);
         old = readValue(c, row);
         change(c, row, value);
         if (row[0].startsWith("volume.")) validateVolume(c);
@@ -671,16 +839,24 @@ export function configCommand(args, setTray) {
     if (problem) throw new Error(problem.message);
     if (cmd === "get") {
       const value = readValue(c, row);
-      return print({ name: row[0], value }, [JSON.stringify(value)]);
+      if (!row[8] || value !== null) return print({ name: row[0], value }, [JSON.stringify(value)]);
+      const path = row[5];
+      const inProject = path[0] === "projects";
+      const alert = inProject ? (path[2] === "alerts" ? path[3] : undefined) : path[1];
+      const field = path.slice(!inProject ? 2 : alert ? 4 : 2);
+      const { value: follows, from } = get(resolve(c, { alert, project: inProject ? path[1] : undefined }), field);
+      return print({ name: row[0], value, follows: follows ?? null, from },
+        [`not set (follows ${from}${follows == null ? "" : `: ${JSON.stringify(follows)}`})`]);
     }
     const projects = ["<name>", ...projectKeys(c)];
-    const all = [...rows, ...projects.flatMap(projectRows)].map((r) => ({
-      name: r[0], value: readValue(c, r), default: r[1], allowed: allowedText(r[2], r[2] === "voice" ? voiceIds(c) : []), description: r[3],
+    const all = [...rows, ...projects.flatMap(projectRows), ...setOverrides(c)].map((r) => ({
+      name: r[0], value: readValue(c, r), default: r[1] ?? null, allowed: allowedText(r[2], String(r[2]).startsWith("voice") ? voiceIds(c) : []), description: r[3],
     }));
     const settings = cmd === "list" ? all : all.filter((r) => !equal(r.value, r.default));
-    return print({ path: CONFIG_PATH, settings }, [CONFIG_PATH, ...settings.map((r) => cmd === "list"
+    const note = cmd === "list" ? NOT_SET : null;
+    return print({ path: CONFIG_PATH, settings, ...(note && { note }) }, [CONFIG_PATH, ...settings.map((r) => cmd === "list"
       ? `${r.name}: ${JSON.stringify(r.value)} (default ${JSON.stringify(r.default)}). ${r.allowed}. ${r.description}`
-      : `${r.name}: ${JSON.stringify(r.value)}`)]);
+      : `${r.name}: ${JSON.stringify(r.value)}`), ...(note ? [note] : [])]);
   } catch (e) {
     return print({ error: e.message }, [e.message], true);
   }
