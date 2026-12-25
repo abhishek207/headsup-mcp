@@ -117,3 +117,9 @@ Rules: `resolve(config, {alert, project})` is the only copy of the winning order
 - `font-variant-numeric: tabular-nums` widens punctuation in some faces; keep it to number fields.
 - macOS redacts the Wi-Fi name without Location permission; locations use the router MAC instead.
 - Focus detection reads `~/Library/DoNotDisturb/DB/*.json`: manual Focus and enabled schedules only; Sleep and smart triggers aren't visible there.
+
+## Status and open items (26 Dec 2026)
+
+- 1.11.0 is released (per-alert and per-project settings, new settings page).
+- Open: Product Hunt relaunch (possible from 30 Dec; fix "Mac only" text and old violet pictures first); Glama claim (Abhishek); never heard on a real Windows PC; Safari, Firefox and the new chimes untried.
+- Open work is in Linear, team Brand Bakery, project "Heads-up".
